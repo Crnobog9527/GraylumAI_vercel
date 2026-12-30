@@ -2,7 +2,8 @@
 import { expect, it } from 'vitest';
 import { analyze, allocate, collect, goalChoices } from './goals';
 import { sample, sequences } from './samples';
-import { schedule } from './schedule';
+import { customPlan } from './schedule';
+import { calendar } from './samples/calendar';
 
 const data = sample('上涨');
 const posts = collect(data);
@@ -46,9 +47,12 @@ it('allocates the remaining total only and distinguishes platforms', () => {
   expect(allocate({...data,facts:{...data.facts,stage:null}},20000,'all')).toBeNull();
 });
 it('filters actual weekends and protects occupied slots and weekly capacity', () => {
-  expect(schedule(data,true,2).dates).toEqual(['2026-12-19','2026-12-20','2026-12-26','2026-12-27']);
-  expect(schedule(data,true,1).dates).toEqual(['2026-12-19','2026-12-26']);
-  expect(schedule(sample('无空位'),true,2).dates).toEqual([]);
+  const base=calendar();
+  const dates=(n:number)=>customPlan(base,true,n).detail.match(/2026-12-\d+/g)??[];
+  expect(dates(2)).toEqual(['2026-12-19','2026-12-20','2026-12-26','2026-12-27']);
+  expect(dates(1)).toEqual(['2026-12-19','2026-12-26']);
+  base.slots.forEach(s=>s.reason='protected');
+  expect(dates(2)).toEqual([]);
 });
 
 it('projects later months using the remaining pace, not a ratio diluted by closed weeks',()=>{
@@ -64,4 +68,13 @@ it('cannot infer a trend from simulated, undated, deleted or mixed-metric rows',
     {...source,metric:'impressions' as const},{...source,platform:'x' as const}];
   expect(collect({...data,details:[{...current,posts}]})).toEqual([]);
   expect(collect({...data,details:[{...current,businessId:'B',posts:[source]}]})).toEqual([]);
+});
+
+it('skips unread posts before evaluating the ordinary sample',()=>{
+  for(const xs of Object.values(sequences)) {
+    const known=xs.filter(n=>n!==null);
+    expect(analyze([null,...xs,null],1000)).toEqual(analyze(known,1000));
+  }
+  expect(goalChoices(sample('有效后缺数')).map(v=>v.total)).toEqual(['15600','13800','12000']);
+  expect(goalChoices(sample('不足')).map(v=>v.id)).toEqual(['keep','push','ease']);
 });

@@ -43,7 +43,7 @@ export function checkRepairs(open:(content?:string)=>ReturnType<typeof openTab>)
     await click(p,'采用到预览');
     expect(await p.evaluate('window.chat.thread.accepted.map(x=>x.text).sort()')).toEqual(['一','二']);
   });
-  for(const phrase of ['可以','不用改了','不用那么正式','不像我平时说话，再直接一点']) {
+  for(const phrase of ['可以','不用太长','不用改了','不用那么正式','不像我平时说话，再直接一点']) {
     check('understands '+phrase,'voice',async p=>{
       await click(p,'更专业一点');
       await p.locator('ins').first().waitFor();
@@ -51,7 +51,8 @@ export function checkRepairs(open:(content?:string)=>ReturnType<typeof openTab>)
       if(phrase==='可以') expect(await p.locator('ins').count()).toBe(0);
       const profile=await p.getByLabel('文风预览').locator('dl').innerText();
       expect(profile).not.toContain('家人们、');
-      expect(profile.includes('专业，少用口头语')).toBe(phrase==='可以');
+      expect(profile.includes('专业，少用口头语')).toBe(phrase==='可以'||phrase==='不用太长');
+      if(phrase==='不用太长') expect(profile).toContain('短句，一句一件事');
       if(phrase.includes('正式')) expect(profile).toContain('像朋友聊天');
       if(phrase.includes('直接')) expect(profile).toContain('直接，少铺垫');
     });

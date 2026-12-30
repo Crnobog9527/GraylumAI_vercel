@@ -14,7 +14,7 @@ export type Values = Record<string,string>;
 type Suggestion = { source:string; values:Values };
 type Thread = {
   draft:string; log:Exchange[]; failedQuestion?:string; values:Values; basis?:string;
-  history?:{question:string;options:Suggestion[];selected:number[]}[]; highlight?:string;
+  highlight?:string;
   pending?:{id:string; question:string; source:string};
   options:Suggestion[]; selected:number[]; accepted?:Values[]; notice?:string;
 };
@@ -44,11 +44,15 @@ function decide(thread:Thread, source:string, verdict:Verdict):Partial<Thread> {
   return {...clear,accepted:picked.map(item=>item.values),values:picked[0].values,basis:source,notice:'已采用到预览，未保存。'};
 }
 
-function suggestions(current:Thread, choices:Values[], source:string, selection:Scope['selection']) {
+function suggestions(current:Thread, choices:Values[], source:string, selection:Scope['selection'], auto?:string, clear?:boolean) {
   const options=choices.map(values=>({source,values}));
   if(!selection && options.length===1) return {options,selected:[0]};
   const id=(v:Values)=>v.id ?? v.text ?? v.label;
+  if(clear) return {options,selected:[]};
+  const added=choices.findIndex(v=>!v.disabled && auto && v.id===auto);
+  if(added>=0 && selection!=='multiple') return {options,selected:[added]};
   const keep=current.selected.map(i=>current.options[i]).filter(item=>item?.source===source).map(item=>id(item.values));
+  if(added>=0) keep.push(auto!);
   const selected=choices.flatMap((v,i)=>!v.disabled && id(v) && keep.includes(id(v)) ? [i] : []);
   return {options,selected:selection==='multiple'?selected:selected.slice(0,1)};
 }
@@ -74,24 +78,14 @@ export function useThread({actor,brand,work,platform,node,field,source,selection
     });
   }
   const thread={...current,values,accepted,proposed:stale ? undefined : selected?.values};
-  function restore() {
-    change(t=>{
-      const last=t.history?.at(-1);
-      if(!last || t.pending || t.failedQuestion || stale) return null;
-      const options=last.options;
-      const retained=suggestions(t,options.map(o=>o.values),source,selection).selected;
-      return {options,selected:retained,history:t.history?.slice(0,-1),accepted:undefined,
-        highlight:undefined,notice:'已撤回「'+last.question+'」，请核对选择。'};
-    });
-  }
-  return {key,source,thread,stale,change,selection,toggle,restore,
+  return {key,source,thread,stale,change,selection,toggle,
     choose:(verdict:Verdict)=>change(latest=>latest.pending || latest.failedQuestion ? null : decide(latest,source,verdict))};
 }
 
 type Conversation = ReturnType<typeof useThread>;
-type Answer = {reply:string; highlight?:string; options?:Values[]; proposal?:Values; values?:Values; verdict?:Verdict};
+type Answer = {reply:string; auto?:string; clear?:boolean; highlight?:string; options?:Values[]; proposal?:Values; values?:Values; verdict?:Verdict};
 type Props = {
-  chat: Conversation; role: string; subject: string; intro: string; quick: string[];
+  chat: Conversation; role: string; subject: string; intro: string; quick: string[]; onInput?:(text:string)=>boolean;
   answer: (text:string) => Answer | Promise<Answer>;
   children?: ReactNode; placeholder?: string;
 };
@@ -113,7 +107,7 @@ export function Decision({chat,voice=false}: {chat: Conversation; voice?: boolea
   </div>;
 }
 
-function ConversationPanel({chat,role,subject,intro,quick,answer,children,placeholder}:Props) {
+function ConversationPanel({chat,role,subject,intro,quick,onInput,answer,children,placeholder}:Props) {
   const {thread,change,source}=chat;
   const {draft,log,failedQuestion,pending}=thread;
   const list=useRef<HTMLDivElement>(null);
@@ -124,6 +118,11 @@ function ConversationPanel({chat,role,subject,intro,quick,answer,children,placeh
     const question=text.trim();
     if (pending || !question) return;
     if (!navigator.onLine) { change({failedQuestion:question,notice:'网络不可用。'}); return; }
+    if(onInput?.(question)) {
+      change(t=>({draft:typed?'':t.draft,notice:undefined,failedQuestion:undefined,
+        log:[...t.log,{question,reply:''}]}));
+      return;
+    }
     const id=crypto.randomUUID();
     change({...(typed && {draft:''}),pending:{question,id,source},failedQuestion:undefined,notice:undefined});
     setTimeout(async()=>{
@@ -137,11 +136,10 @@ function ConversationPanel({chat,role,subject,intro,quick,answer,children,placeh
           return {pending:undefined,failedQuestion:undefined,notice:undefined,
             highlight:result.highlight,
             ...(choices && chat.selection && {
-              history:[...(t.history??[]),{question,options:t.options,selected:t.selected}],
               accepted:undefined,
             }),
             log:[...t.log,{question,reply:result.reply}],
-            ...(choices && suggestions(t,choices,source,chat.selection)),
+            ...(choices && suggestions(t,choices,source,chat.selection,result.auto,result.clear)),
             ...(result.values && {values:result.values,basis:source}),
             ...(result.verdict && decide(t,source,result.verdict))};
         });
@@ -154,13 +152,13 @@ function ConversationPanel({chat,role,subject,intro,quick,answer,children,placeh
     <header><Feather size={18}/><strong>AI 教练</strong><small>{role}</small><span>{subject}</span></header>
     <div className={s.log} role="log" ref={list}>
       <p>{intro}</p>
-      {log.map(({question,reply},i)=><div key={i}><p className={s.mine}>{question}</p><p>{reply}</p></div>)}
+      {log.map(({question,reply},i)=><div key={i}><p className={s.mine}>{question}</p>{reply && <p>{reply}</p>}</div>)}
       {pending && <><p className={s.mine}>{pending.question}</p><p role="status">正在回复…</p></>}
       {failedQuestion && draft.trim()!==failedQuestion && <p className={s.mine}>{failedQuestion}</p>}
       {thread.notice && <p role="status">{thread.notice}</p>}
       {!pending && <div className={s.actions}>{failedQuestion ?
         <button onClick={()=>send(failedQuestion,draft.trim()===failedQuestion)}>重试</button>
-        : quick.map(q=><button key={q} onClick={()=>send(q)}>{q}</button>)}</div>}
+        : quick.map(q=><button key={q} onClick={()=>{if(!onInput?.(q)) send(q);}}>{q}</button>)}</div>}
     </div>
     <fieldset disabled={!!pending || !!failedQuestion}>{children}</fieldset>
     <div className={s.composer}>

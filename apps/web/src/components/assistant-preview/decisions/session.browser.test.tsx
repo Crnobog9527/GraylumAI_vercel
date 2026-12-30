@@ -49,8 +49,8 @@ it('requires an explicit choice and keeps multiple angles, drafts and focus with
     await ui(box).toHaveValue('还没发');
     await btn('模拟换版').click();
     await ui(apply).toBeDisabled();
-    await ui(page.getByRole('alert')).toContainText('过期');
-    await btn('重新预览').click();
+    await ui(page.getByRole('alert')).toHaveCount(0);
+    await ui(choices).toHaveCount(4);
     await ui(box).toHaveValue('还没发');
     await page.getByLabel('身份').selectOption('乙');
     await ui(box).toHaveValue('');
@@ -81,3 +81,34 @@ it('keeps the twelve answers independent, including same-name accounts on differ
     expect(errors).toEqual([]);
   } finally {await close();}
 },20000);
+
+it('selects a new proposal, splits experiments, keeps checked angles and advances four answers',async()=>{
+  const {page,errors,close}=await openTab(browser,html,{width:1440});
+  const box=page.getByLabel('给教练发消息');
+  const click=(name:string)=>page.getByRole('button',{name,exact:true}).click();
+  const selected=page.locator('button[aria-pressed=true]');
+  const ask=async(text:string)=>{await box.fill(text);await box.press('Enter');await page.getByText('正在回复…').waitFor({state:'hidden'});};
+  try {
+    await page.goto(ORIGIN);
+    await click('改平台分工');
+    await page.getByText('各有侧重').click();
+    await ask('客人故事也发 X');
+    await ui(selected).toContainText('客人故事 → Instagram、X');
+    await ui(selected).not.toContainText('过程揭秘 → TikTok、Instagram');
+    await ui(selected).toContainText('新');
+    await click('先不定');await click('下一条验证什么');
+    await ask('开头改成先报价格，结尾改成提问');
+    await ui(page.getByText('确认想法')).toBeDisabled();
+    await page.getByRole('button',{name:/结尾改成提问/}).click();
+    await ui(selected).toHaveCount(1);
+    await ui(selected).not.toContainText('开头改成');
+    await click('先不定');await click('换个角度，再做几条');
+    await page.getByLabel('可多选').locator('button').first().click();await ask('讲给新手听');
+    await ui(selected).toHaveCount(2);
+    await click('先不定');await click('平台适配');
+    for(const name of ['拉新','30 秒内的过程短视频','每周 4 条','置顶播放最好的一条，简介写明在湾区']) await click(name);
+    await ui(page.getByText('你定的',{exact:true})).toHaveCount(4);
+    await ui(page.getByText('确认想法')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {await close();}
+},30000);

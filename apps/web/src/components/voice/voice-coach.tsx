@@ -37,6 +37,7 @@ function intensify(proposal:Values, previous:Values) {
 }
 
 function suggest(text:string, current:Values) {
+  if (/^不用(太|那么|这么)?长[。！! ]*$/.test(text)) text='句子再短一点';
   const changes: Values = {};
   const platform=text.match(/TikTok|Instagram|YouTube|小红书|抖音|微博|微信|\bX\b/i);
   const word=text.match(/(别说|不用|别用|不要用|禁用|常说|多用|多说|喜欢说)[「“" ]*([^」”"，。,！!]+)/);

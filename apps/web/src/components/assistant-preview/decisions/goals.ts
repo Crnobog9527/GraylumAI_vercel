@@ -56,7 +56,7 @@ export function analyze(sequence:(number|null)[], per:number) {
   const recent=after.slice(-5);
   const level=recent.length ? median(recent) : null;
   const wait=hit<0 ? 0 : Math.max(0,3-after.length);
-  const uncertain=!(per>0) || !Number.isFinite(per) || before===0 || sequence.length!==known.length;
+  const uncertain=!(per>0) || !Number.isFinite(per) || before===0;
   const kind:'unknown'|'fresh'|'up'|'once'|'normal'|'low'=uncertain ? 'unknown' : wait ? 'fresh' : level===null ? 'unknown' :
     before!==undefined ? (level>=before*1.5 && level>per*1.2 ? 'up':'once') :
     recent.length<5 ? 'unknown' : level>=per*1.5 ? 'up' : level<per*0.6 ? 'low':'normal';
@@ -69,7 +69,7 @@ export function status(b:Basis) {
   const weekly=b.weekly[b.platform];
   const per=week && row && weekly ? sum(row.weeks.slice(week-1))/((5-week)*weekly) : 0;
   const posts=collect(b);
-  const incomplete=b.facts.unknown.some(u=>u.platform===b.platform && ['numbers_incomplete','never_read','not_connected'].includes(u.code));
+  const incomplete=b.facts.unknown.some(u=>u.platform===b.platform && ['never_read','not_connected'].includes(u.code));
   const trend=analyze(posts.map(p=>p.reach),incomplete ? 0 : per);
   return {row,week,per,posts,...trend};
 }
@@ -112,7 +112,8 @@ export function proposal(b:Basis,id:string,title:string,n:number,scope:GrowthPla
       const round=estimate<1000?20:estimate<20000?100:1000;
       return num(Math.round(estimate/round)*round);
     });
-    const missing=g.value===null || g.state==='unknown' ? null : Math.max(0,g.total-g.value);
+    const missing=g.value===null || g.state==='unknown'
+      || trend.posts.some(p=>p.reach===null && p.postedAt.slice(0,10)>=b.facts.stage!.startsOn) ? null : Math.max(0,g.total-g.value);
     const gap=missing===null || !slots?'实际差额未知':'还差 '+num(missing)+'，平均每条需 '+num(Math.ceil(missing/slots));
     return [g.platform+' '+num(g.target)+' → '+num(g.total)+'，四周 '+g.weeks.map(num).join(' / '),
       gap,'计划每条 '+(per===null?'未知':num(Math.round(per)))+(ratio===null?'，难度未知':'，日常的 '+ratio.toFixed(2)+' 倍'+(ratio>1.2?'，较难':'，可尝试')),
@@ -154,10 +155,21 @@ export function goalChoices(b:Basis) {
     keep('先改开头，目标不变');
   } else {
     keep();
-    if(kind==='normal') {
-      high();
-      add('ease','放低两成',0.8,'先稳住频率');
-    }
+    high();
+    add('ease','放低两成',0.8,'先稳住频率');
   }
   return options;
+}
+
+export function combinedChoices(b:Basis) {
+  const week=b.facts.stage?.week;
+  const rows=b.facts.goal?.platforms;
+  if(!week || !rows?.length) return [];
+  const past=sum(rows.map(row=>sum(row.weeks.slice(0,week-1))));
+  const rest=sum(rows.map(row=>row.target))-past;
+  return [1,1.2,0.8].flatMap((factor,i)=>{
+    const choice=proposal(b,'combined'+i,['维持原数','冲高两成','放低两成'][i],
+      past+Math.round(rest*factor),'all','各平台按剩余目标比例分配');
+    return choice?[choice]:[];
+  });
 }
