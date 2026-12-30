@@ -28,16 +28,22 @@ beforeAll(async () => {
       const data = {title:'标题',businessId:brand.id,workItemId:'${work}',primary:'x',form:'article',
         view:{targets,manifestRevision:1},shared:null,choices:[],
         details:targets.map(t=>({targetId:t.targetId,targetRevision:1,selectedId:sessionStorage.version||'v1',content,media:[]}))};
+      const restored = structuredClone(data);
+      if (sessionStorage.revoked) {
+        Object.assign(data.details[1], {content:null,canReplaceMedia:true});
+        Object.assign(restored.details[1], {targetRevision:2,selectedId:'v2'});
+      }
+      const io = { change: async cmd => { sessionStorage.sent = JSON.stringify(cmd); }, load: async () => restored };
       const mount = document.body.appendChild(document.createElement('main'));
       mount.style.height='95dvh';
-      createRoot(mount).render(createElement(PlatformCanvas,{initial:data,io:{},actor:sessionStorage.actor||'one'}));
+      createRoot(mount).render(createElement(PlatformCanvas,{initial:data,io,actor:sessionStorage.actor||'one'}));
     }
   `);
   browser = await chromium.launch();
 }, 60000);
 afterAll(async () => { await browser?.close(); });
 
-for (const scenario of ['return','actor','version','locked','removed']) it('keeps edits on a library trip: ' + scenario, async () => {
+for (const scenario of ['return','actor','version','locked','removed','revoked']) it('keeps edits on a library trip: ' + scenario, async () => {
   const { page, close, errors } = await openTab(browser, html);
   try {
     const dialogs: string[] = [];
@@ -55,7 +61,16 @@ for (const scenario of ['return','actor','version','locked','removed']) it('keep
     await page.locator('#trip').click();
     await page.waitForURL(href);
     if (scenario === 'actor') await ui(body).toHaveValue('原稿');
-    else if (scenario === 'removed') {
+    else if (scenario === 'removed' || scenario === 'revoked') {
+      if (scenario === 'revoked') {
+        await ui(body).toHaveValue('图片说明\n ');
+        await page.getByRole('button',{name:'移除失效素材并另存'}).click();
+        await ui(page.getByText(/已另存稿件并更新素材/)).toBeVisible();
+        const sent = await page.evaluate(() => JSON.parse(sessionStorage.sent));
+        expect(sent).toMatchObject({targetId:'instagram',assets:[]});
+        expect(sent.fields).toEqual({});
+        await ui(body).toBeDisabled();
+      }
       await page.getByText(/Instagram.*取回未保存的修改/).click();
       await ui(page.locator('details textarea[readonly]')).toHaveValue('图片说明\n ');
       await page.getByRole('button',{name:/X · v1/}).click();

@@ -33,7 +33,7 @@ type Props = {
 };
 type Task = {
   attempt?: { publicationId: string; revision: number };
-  send: () => Promise<CanvasResult | void>; message: string; clear?: string; command?: CanvasCommand; hashtags?: boolean };
+  send: () => Promise<CanvasResult | void>; message: string; clear?: string; mediaOnly?: boolean; command?: CanvasCommand; hashtags?: boolean };
 
 export function PlatformCanvas(props: Props) {
   const Canvas = calendarEnabled ? CalendarEditor : Editor;
@@ -132,10 +132,13 @@ function Editor({ actor, filter, day, initial, focus, io, readOnly, back, open, 
     });
   }
 
-  function discard(key: string) {
+  function discard(key: string, mediaOnly = false) {
     setDrafts(prev => {
       const next = { ...prev };
-      delete next[key];
+      const item = prev[key];
+      if (mediaOnly && item && Object.keys(item.changes).length) {
+        next[key] = { ...item, assets: undefined, basis: 'recover-only' };
+      } else delete next[key];
       return next;
     });
   }
@@ -190,7 +193,7 @@ function Editor({ actor, filter, day, initial, focus, io, readOnly, back, open, 
       const result = await task?.send();
       if (!current.current) return;
       saved = !!task;
-      if (task?.clear) discard(task.clear);
+      if (task?.clear) discard(task.clear, task.mediaOnly);
       setRetry(undefined);
       const cmd = task?.command;
       if (task?.hashtags && cmd?.op === 'save' && cmd.selectedId && result && 'versionId' in result) {
@@ -245,7 +248,9 @@ function Editor({ actor, filter, day, initial, focus, io, readOnly, back, open, 
       attempted = true;
       return io.media.save(media, retry);
     };
-    void perform({ command: cmd, send, message, clear, hashtags });
+    const mediaOnly = input.op === 'save' && !!d?.canReplaceMedia && !Object.keys(input.fields).length;
+    if (mediaOnly && draft && Object.keys(draft.changes).length) message += '未保存的文字请在下方取回。';
+    void perform({ command: cmd, send, message, clear, hashtags, mediaOnly });
   }
   function save() {
     if (!t && shared) execute({ ...command(data), op: 'shared', fields: changed, previewHash: shared.previewHash },
