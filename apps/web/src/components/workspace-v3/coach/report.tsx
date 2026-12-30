@@ -50,7 +50,7 @@ export function CoachReport({ id, draft, step, active, published }: Props) {
     },
     refetchInterval: query => {
       const row = query.state.data;
-      return !working && ((row && (row.state !== 'closed' || row.settlement === 'pending')) || pending) ? 3000 : false;
+      return !working && ((row && row.state !== 'closed') || pending) ? 3000 : false;
     },
   });
   const current = report.isFetchedAfterMount && !report.isError ? report.data : undefined;
@@ -61,7 +61,7 @@ export function CoachReport({ id, draft, step, active, published }: Props) {
       remember(null);
     }
   }, [current, pending, slot]);
-  const offer = current === null || (current?.state === 'closed' && !current.delivered && current.settlement === 'done');
+  const offer = current === null || (current?.state === 'closed' && current.delivered === false);
   const enabled = !!offer && !working;
   const available = trpc.runtime.reportAvailable.useQuery(undefined, { ...fresh, enabled });
   const check = trpc.runtime.reportPreflight.useQuery({ sessionId, projectId, roundId }, { ...fresh, enabled });
@@ -100,8 +100,7 @@ export function CoachReport({ id, draft, step, active, published }: Props) {
   if (current === undefined) return <p role="status">{report.isError ? <>暂时无法核对报告。{retry}</> : '正在核对报告…'}</p>;
 
   if (status && current) {
-    if (current.state !== 'closed' || current.settlement === 'pending')
-      return <p role="status">{current.state === 'closed' ? '正在核对报告费用…' : '报告生成中…'}{retry}</p>;
+    if (current.state !== 'closed') return <p role="status">报告生成中…{retry}</p>;
     if (status.restricted && status.candidate) return <ReportDiagnosis value={status.diagnosis} refresh={async () => {
       const result = await report.refetch();
       return { data: result.isSuccess && result.data ? turnReportStatus(result.data) : null };

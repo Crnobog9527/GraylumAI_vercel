@@ -26,14 +26,14 @@ const parse = <T,>(key: string): T | undefined => {
   return value ? JSON.parse(value) : undefined;
 };
 
-export function useInterview(id: Identity, io: CoachIO, selected?: string, hasResearch = false) {
+export function useInterview(id: Identity, io: CoachIO, selected?: string) {
   const { draftId, businessId, sessionId, roundId, actor, projectId } = id;
   const key = ['coach', actor, businessId, draftId, projectId, roundId, sessionId, selected].filter(Boolean).join(':');
   const retryKey = ['coach', actor, businessId, draftId, projectId, roundId, sessionId, 'choices'].join(':');
   const [openFailed, allowFirstMessage] = useState(false);
   const [published, setPublished] = useState(false);
   const [data, setData] = useState<Loaded>();
-  const [problem, warn] = useState<string | { atCard: boolean; text: string; lastSeq?: number; settlementId?: number }>('');
+  const [problem, warn] = useState<string | { atCard: boolean; text: string; lastSeq?: number }>('');
   const clearCardFailure = useCallback(() => warn(value => typeof value !== 'string' && value.atCard ? '' : value), []);
   const [busy, status] = useState('');
   const [live, show] = useState<Live>();
@@ -105,22 +105,8 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string, hasRe
       const { last, messages } = next.log;
       const lastSeq = messages.at(-1)?.seq;
       const state = recovery(next.log, p);
-      // A closed turn can still be settling. Keep its origin and request until the
-      // session read confirms settlement. The same finite sync loop handles both.
-      if (last?.settlement === 'pending') {
-        block(true);
-        retryAllowed(false);
-        if (p) {
-          show({ atCard: !!(p.confirmationId || p.search), text: p.text, reply: '', phase: checking });
-        } else {
-          // Another tab has no request receipt. Only explain this particular
-          // interruption when it settles, never a historical failure on mount.
-          warn({ atCard: hasResearch, settlementId: last.turnId, lastSeq,
-            text: last.failureCode && last.closeKind !== 'completed' ? sendReason(last.failureCode, true) : '' });
-        }
-        return;
-      }
-      const unknown = state === 'unknown' && !failure;
+      // A stream error after opening cannot prove that the closing write succeeded.
+      const unknown = state === 'unknown' && (!!p?.turnId || !failure);
       const canRetry = unknown && !!p && !p.turnId
         && next.current === next.stepId && !next.draft.snapshot.steps[next.stepId]?.valid;
       retryAllowed(canRetry, p?.confirmationId);
@@ -137,7 +123,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string, hasRe
       if (p) {
         if (state !== 'saved') {
           // A refusal before opening did not consume the request id.
-          if (p.confirmationId && p.turnId && (failure || state === 'failed')) {
+          if (p.confirmationId && p.turnId && state === 'failed') {
             sessionStorage.setItem(retryKey + ':' + p.confirmationId, nextChoiceAttempt(p.requestId));
           }
           if (!p.text) {
@@ -152,7 +138,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string, hasRe
           const atCard = !!(p.confirmationId || p.search);
           const reason = sendReason(code, !!p.turnId);
           const text = atCard ? (p.search ? '续搜没成功。' : '选择没发成。') + reason
-            : !p.text && code.toUpperCase() === 'TURN_FAILED' ? '' : reason;
+            : p.text ? reason : reason.split(/[。，]/, 1)[0] + '。请直接输入第一句话。';
           warn({ atCard, text, lastSeq });
         } else warn('');
         pending.current = undefined;
@@ -160,8 +146,6 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string, hasRe
       } else if (recoveredNote) warn('修改已保存。');
       else warn(previous => {
         if (typeof previous === 'string' || previous.lastSeq !== lastSeq) return '';
-        if (previous.settlementId && (last?.turnId !== previous.settlementId
-          || !last.failureCode || last.closeKind === 'completed')) return '';
         return previous;
       });
       show(undefined);
@@ -185,7 +169,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string, hasRe
         block(true);
       }
     }
-  }, [read, key, write, retryAllowed, retryKey, hasResearch]);
+  }, [read, key, write, retryAllowed, retryKey]);
 
   const sync = useCallback(async () => {
     if (lock.current) return;
@@ -227,10 +211,8 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string, hasRe
   const confirmed = done && edit ? data?.draft.information[data.stepId]?.values?.[edit.field] : undefined;
   const unsaved = done && edit && (confirmed?.value !== edit.text.trim() || (confirmed.status === 'deferred') !== edit.defer)
     ? edit : undefined;
-  const last = data?.log.last;
-  const settling = last?.settlement === 'pending';
-  const atCard = blocked && !done && (live?.atCard ?? (settling && hasResearch));
-  const disabled = !!busy || blocked || !data || (!!selected && selected !== data.current) || !!done || settling;
+  const atCard = blocked && !done && !!live?.atCard;
+  const disabled = !!busy || blocked || !data || (!!selected && selected !== data.current) || !!done;
   const perform = async (label: string, work: (current: Loaded) => Promise<void>) => {
     if (!data || disabled || lock.current) return;
     lock.current = true;
@@ -258,7 +240,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string, hasRe
       if (confirmationId && log.choiceSent(confirmationId)) return;
       const requestId = opening ? openingRequestId(draftId, roundId, stepId, 'coach')
         : confirmationId ? sessionStorage.getItem(retryKey + ':' + confirmationId) ?? confirmationId : crypto.randomUUID();
-      const line = opening ? '' : input;
+      const line = opening ? '' : raw;
       const answer = action === 'reply' && log.card ? { sourceSeq: log.card.sourceSeq, optionIndex } : undefined;
       let item: Pending = { confirmationId, search: action === 'search', requestId, text: line, version: draft.snapshot.steps[stepId]!.version, answer };
       // Only cross failed replays that were already closed when the user clicked.
@@ -278,7 +260,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string, hasRe
   }
 
   async function retry() {
-    if (!retryable || !pending.current || lock.current || !data || settling || done) return;
+    if (!retryable || !pending.current || lock.current || !data || done) return;
     lock.current = true;
     status(checking);
     try {
@@ -296,7 +278,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string, hasRe
     const { text: line, requestId, answer, version } = item;
     const atCard = !!item.confirmationId || item.search;
     show({ atCard, text: line, reply: '', phase: waiting });
-    const input = line || OPENING_INPUT;
+    const input = line.trim() || OPENING_INPUT;
     const scope = { draftId, businessId, projectId, roundId, version };
     const result = await streamTurn({ kind: 'mentor', moduleId: draft.moduleId, sessionId, stepId, requestId,
       text: input, coach: scope, organizeAfter: true, answer }, io.request, turnId => {
@@ -311,7 +293,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string, hasRe
     const next = await restore(failure);
     if (next && item.confirmationId && end?.type === 'error' && end.code === 'TURN_REQUEST_REPLAYED' && end.turnId === item.turnId
       && next.current === stepId && !next.draft.snapshot.steps[stepId]?.valid && next.draft.snapshot.steps[stepId]?.version === version
-      && next.log.last?.settlement !== 'pending' && recovery(next.log, item) === 'failed') return item.turnId;
+      && recovery(next.log, item) === 'failed') return item.turnId;
     if (next && end?.type === 'result') {
       const capture = end.kindResult as { result?: string; discarded?: unknown[] } | undefined;
       if (!['applied', 'suggested'].includes(capture?.result ?? '') || capture?.discarded?.length)
@@ -373,13 +355,11 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string, hasRe
     sessionStorage.removeItem(slot);
   });
   return { data, published, openFailed, busy, text, write, edit, modify,
-    atCard, settling,
-    problem: settling ? (last.closeKind === 'completed' ? '上次回复已保存。' : '上次回复中断，没完成。')
-      + '正在核对费用，核对期间不能再发。' : typeof problem === 'string' ? problem : '',
-    sendFailure: typeof problem === 'string' || settling ? undefined : problem,
+    atCard, problem: typeof problem === 'string' ? problem : '',
+    sendFailure: typeof problem === 'string' ? undefined : problem,
     clearCardFailure,
     disabled, done, unsaved, live, send, save, resolve, confirm, sync, retryable, retry, canConfirm: !!io.confirm,
-    blocked: blocked || settling,
+    blocked,
     open: () => send(OPENING_INPUT, undefined, 'open') };
 }
 export type Session = ReturnType<typeof useInterview>;

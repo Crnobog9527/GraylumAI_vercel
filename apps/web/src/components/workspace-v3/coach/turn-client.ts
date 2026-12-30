@@ -43,7 +43,8 @@ export function recovery(log: Log, pending?: Pending) {
   if (pending.confirmationId && log.choiceSent(pending.confirmationId)) return 'saved';
   if (log.messages.some(m => m.requests.includes(pending.requestId))) return 'saved';
   if (pending.turnId && log.last) {
-    if (log.last.turnId === pending.turnId && log.last.failureCode) return 'failed';
+    if (log.last.turnId === pending.turnId && log.last.closeKind !== 'completed'
+      && (log.last.failureCode || log.last.closeKind === 'interrupted' || log.last.closeKind === 'failed')) return 'failed';
     if (log.last.turnId > pending.turnId) return 'failed';
   }
   return 'unknown';

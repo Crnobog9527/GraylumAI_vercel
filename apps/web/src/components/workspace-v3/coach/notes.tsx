@@ -71,7 +71,7 @@ export function Notes({ session, confirmBlocked, verify }: { session: Session; c
           <button type="button" disabled={locked} onClick={() => resolve(id, withdrawn, 'dismiss')}>知道了</button></div>}
       </article>;
     })}
-    {!live && (!session.settling || done) && <div role="status">{busy || session.problem}</div>}
+    {!live && <div role="status">{busy || session.problem}</div>}
     {done && <div ref={receipt} className={s.update}>
       {unsaved ? <>
         <p role="alert">这一步已经确认，但本页的修改未保存。请复制保留。</p>

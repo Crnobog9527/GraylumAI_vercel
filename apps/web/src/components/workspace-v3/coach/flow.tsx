@@ -38,7 +38,7 @@ function Summary({ draft, step }: { draft: Draft; step: string }) {
 
 function Phase({ id, io, stepIds, step, minimum, select, published }: Props & { published: () => void; step: string; select: (step: string) => void }) {
   const index = stepIds.indexOf(step);
-  const session = useInterview(id, io, step, index > 0);
+  const session = useInterview(id, io, step);
   const { data, done, busy, unsaved, blocked } = session;
   const next = stepIds[index + 1];
   const status = trpc.research.shortfall.useQuery({ sessionId: id.sessionId },

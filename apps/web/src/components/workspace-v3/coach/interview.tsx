@@ -71,7 +71,7 @@ export function Dialogue({ session }: { session: Session }) {
         <p>{m.seq === card?.sourceSeq && !done && !ready && m.message.endsWith(card.value.question)
           ? m.message.slice(0, -card.value.question.length) : m.message}</p>
       </div>)}
-      {live && !session.settling && <div className={s.exchange}>
+      {live && <div className={s.exchange}>
         {live.text && <p className={s.mine}>{live.text}</p>}
         {live.reply && <p>{live.reply}</p>}
         <small>本轮尚未确认保存</small>
@@ -110,7 +110,7 @@ export function Composer({ session, phase = 1, needsEvidence }: { session: Sessi
       : !started ? <button type="button" className={s.primary} disabled={frozen} onClick={open}>{phase === 1 ? '开始对话'
         : phase === 2 ? '开始诊断与对标' : '讨论定位与执行方案'} · 消耗积分</button>
       : <>
-        {session.openFailed && !data!.log.messages.length && <p>开场未完成。请直接输入第一句话，发送后教练会接着聊。</p>}
+        {session.openFailed && !data!.log.messages.length && !session.sendFailure && !live && <p>开场未完成。请直接输入第一句话。</p>}
         {ready && needsEvidence && <a href="#coach-sources">还要核对对标来源，去查看</a>}
         {ready && !needsEvidence && <div role="status" className={s.update}>{phase === 1 ? '七项' : '本步资料'}已齐，请核对笔记。
           <a href="#coach-confirm">{session.canConfirm ? '去核对并确认' : '查看笔记 · 暂不能确认'}</a>

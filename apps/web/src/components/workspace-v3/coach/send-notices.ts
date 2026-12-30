@@ -80,7 +80,7 @@ const reasons: Record<string, string> = {
   TURN_CALL_TOO_LARGE: '请求超过单次处理上限。请核对已有资料，或提交工单。',
   RESEARCH_TOOLS_CONTEXT_CAPACITY: '对话内容太长，无法继续查询对标。请核对已有资料，或提交工单。',
   RESEARCH_TOOLS_LINK_CONTEXT_CAPACITY: '对话内容太长，无法查询链接。请核对已有资料，或提交工单。',
-  RESEARCH_TOOLS_LINK_UNAVAILABLE: '暂时无法查询这个链接。请核对账号主页链接后再试。',
+  RESEARCH_TOOLS_LINK_UNAVAILABLE: '暂时无法查询账号，请稍后再试。',
   RESEARCH_TOOLS_UNAVAILABLE: '暂时无法查询对标。请稍后重试，或先核对已有资料。',
   TURN_BENCHMARK_ACCOUNTS_UNAVAILABLE: '暂时无法查询对标账号。请稍后重试。',
   TURN_KIND_INVALID: configuration,

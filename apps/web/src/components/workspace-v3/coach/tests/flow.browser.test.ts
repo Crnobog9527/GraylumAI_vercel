@@ -34,7 +34,7 @@ const labels=Object.fromEntries(fields.flatMap(f=>Object.keys(f)).map((k,i)=>[k,
 const initial=params.has('report')?3:params.has('third')?2:params.has('second')?1:0;
 const shared=params.get('shared')?'coach-test:'+params.get('shared'):null;
 const snapshot=()=>JSON.parse((shared?localStorage.getItem(shared):sessionStorage.fixture)||'null');
-let state=snapshot()||{created:!!initial,count:initial,filled:params.has('ready')?initial+1:initial,posts:[],confirms:[],messages:[],
+let state=snapshot()||{created:!!initial||params.has('first'),count:initial,filled:params.has('ready')?initial+1:initial,posts:[],confirms:[],messages:[],
   qualified:params.has('unfinished')?0:params.has('ready')?(params.has('short')?1:3):initial===3?3:0,finalized:false,report:null,finals:0,edited:{},edits:[0,0,0],revision:1};
 const save=()=>{sessionStorage.fixture=JSON.stringify(state);if(shared)localStorage.setItem(shared,sessionStorage.fixture)};
 const transaction=fn=>shared?navigator.locks.request(shared,()=>{state=snapshot()||state;return fn()}):fn();
@@ -135,7 +135,10 @@ window.fetch=async (url,init)=>{
   if(!navigator.onLine)throw new TypeError('offline');
   const address=new URL(url,location.href);
   const writing=state.report&&Date.now()<state.finishAt;
-  if(address.pathname==='/api/turn/report')return json({report:writing?{...state.report,delivered:false,body:null,state:'running',settlement:'pending'}:state.report});
+  if(address.pathname==='/api/turn/report'){
+    sessionStorage.reportReads=String(Number(sessionStorage.reportReads||0)+1);
+    return json({report:writing?{...state.report,delivered:false,body:null,state:'running',settlement:'pending'}:state.report});
+  }
   if(address.pathname!=='/api/turn')throw Error('unexpected transport');
   if(!init?.body&&state.last?.settlement==='pending'){
     state.checks++;
@@ -149,7 +152,7 @@ window.fetch=async (url,init)=>{
   const card=input.text?.startsWith('我确认了这些关键词')||input.text==='我选择继续找对标账号'||input.text?.startsWith('我选择先用现有的');
   const search=input.text==='继续搜索对标账号';
   const refusal=params.get('refuse');
-  if(refusal&&!state.rejected&&(card||search||input.text==='模拟普通消息')){
+  if(refusal&&!state.rejected&&(params.has('opening')||card||search||input.text==='模拟普通消息')){
     state.rejected=true;save();
     return new Response('data: '+JSON.stringify({type:'error',code:refusal})+'\n\n');
   }
@@ -169,10 +172,11 @@ window.fetch=async (url,init)=>{
     state.active={turnId,state:'running'};
   }
   const failCount=params.has('cardthree')?3:params.has('cardtwice')?2:params.has('cardfail')?1:0;
-  const settle=params.get('settle')&&!state.settledOnce&&(card||search||message)&&!previous;
+  const outcome=params.get('settle');
+  const settle=outcome&&!state.settledOnce&&(card||search||message||params.has('opening'))&&!previous;
   const code=params.get('openedError')||'TURN_CALL_UNKNOWN';
   const openedError=params.get('openedError')&&!state.failures&&(card||search||message)&&!previous;
-  const failed=(settle?params.get('settle')!=='success':!!openedError)
+  const failed=(settle?outcome!=='success'&&outcome!=='cut':!!openedError)
     ||(search&&params.has('searchfail')&&!state.failures)||(params.has('openfail')&&!state.failures)||(card&&(state.failures||0)<failCount);
   if(input.kind==='mentor'&&!previous){
     opened[input.requestId]=turnId;
@@ -181,6 +185,8 @@ window.fetch=async (url,init)=>{
       state.checks=0;state.settledOnce=true;
       Object.assign(state.last,{settlement:'pending',closeKind:failed?'interrupted':'completed',failureCode:failed?code.toLowerCase():null});
     }
+    if(outcome==='uncertain'&&settle)state.last=null;
+    if(outcome==='active'&&settle){state.last=null;state.active={turnId,state:'running'};}
     if(failed)state.failures=(state.failures||0)+1;
   }
   if(input.kind==='mentor' && (previous||failed)){
@@ -206,10 +212,23 @@ window.fetch=async (url,init)=>{
     if(params.has('refused')&&turnId===1){save();return new Response(JSON.stringify({code:'TURN_CONFIGURATION'}),{status:503})}
     if(params.has('slow'))state.finishAt=Date.now()+37000;
     state.report={requestId:input.requestId,turnId,state:'closed',delivered:true,settlement:'done',fixedCredits:350,chargedCredits:350,body};
+    if(outcome&&!state.settledOnce){
+      state.settledOnce=true;
+      const delivered=outcome==='success';
+      Object.assign(state.report,{settlement:'pending',closeKind:delivered?'completed':'interrupted',delivered,
+        chargedCredits:null,body:delivered?body:null});
+      state.last={turnId,closeKind:state.report.closeKind,settlement:'pending',failureCode:delivered?null:'turn_call_unknown'};
+      state.checks=0;
+    }
     if(params.has('unresolved')){state.report=null;save();throw Error('unknown')}
     if(params.has('restricted'))Object.assign(state.report,{restricted:true,body:null,diagnosis:{statement:'仅诊断',verdict:'建议尝试',platform:'YouTube',reasons:['适合本地'],sample:'样例'}});
   }
   save();
+  if(settle&&outcome==='cut'){
+    state.last.failureCode='turn_reply_cut';save();
+    return new Response([{type:'opened',turnId},{type:'error',code:'TURN_REPLY_CUT',turnId}]
+      .map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''));
+  }
   if(card&&params.has('cardlost'))throw Error('lost response');
   if(params.has('lost')&&input.kind==='report')throw Error('lost response');
   return new Response([{type:'opened',turnId},{type:'result',turnId,kindResult:{result:'applied'}}].map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''));
@@ -754,11 +773,15 @@ async function sentOnce(p:Page,words=draftText){
   if(words)await ui(button(p,/^发送 ·/)).toBeEnabled();
   else await ui(button(p,/^发送 ·/)).toBeDisabled();
 }
-async function another(p:Page){
+async function newTab(p:Page){
   const q=await p.context().newPage();
   q.setDefaultTimeout(7000);
   await q.route('**/*',r=>r.request().isNavigationRequest()?r.fulfill({contentType:'text/html',body:html}):r.fulfill({status:204}));
   await q.goto(p.url());
+  return q;
+}
+async function another(p:Page){
+  const q=await newTab(p);
   await ui(reply(q)).toHaveValue('');
   await reply(q).fill('另一个窗口');
   return q;
@@ -1515,9 +1538,14 @@ it('adding a keyword never reveals the previous action on a background read',asy
 });
 
 const settlementPage='?second&ready&unfinished&keywords&';
-const costMessage=/正在核对费用/;
+const costMessage=/核对费用|费用核对|核对报告费用|核对期间不能再发/;
+const noSettlementLock=async(p:Page)=>{
+  await ui(p.getByText(costMessage)).toHaveCount(0);
+  await ui(button(p,/只查(报告)?结果/)).toHaveCount(0);
+  await ui(retry(p)).toHaveCount(0);
+};
 for(const width of [390,1280]){
-  it('settlement keeps search locked across reload and tabs, then explains the failure at '+width,async()=>{
+  it('pending cost does not lock search or change the draft at '+width,async()=>{
     const {page:p,close}=await start(width,settlementPage+'settle=fail&checks=100&shared=cost');
     try{
       await choose(p,'keywords');
@@ -1525,72 +1553,161 @@ for(const width of [390,1280]){
       await reply(p).fill(draft);
       const search=button(p,/^继续搜索对标账号 ·/);
       await search.click();
-      const locked=async(tab:Page)=>{
-        const actions=tab.locator('[data-coach-actions]');
-        await ui(actions).toContainText(costMessage,{timeout:2000});
-        await ui(actions).toContainText(/没完成/);
-        await ui(actions).toContainText(/不能再发/);
-        await ui(tab.getByText(costMessage)).toHaveCount(1);
-        await ui(tab.getByRole('button',{name:'只查结果'})).toHaveCount(1);
-        await ui(actions.getByRole('button',{name:'只查结果'})).toBeInViewport({ratio:1});
-        await ui(tab.locator('button:enabled').filter({hasText:'消耗积分'})).toHaveCount(0);
-        await ui(retry(tab)).toHaveCount(0);
-      };
-      await locked(p);
-      await button(p,/只查结果/).click();
-      await p.reload();
-      await locked(p);
-      const q=await another(p);
-      await locked(q);
-      await p.bringToFront();
-      await locked(p);
-      await ui(reply(p)).toHaveValue(draft);
-      await p.evaluate(()=>{
-        const s=JSON.parse(localStorage.getItem('coach-test:cost')!);
-        s.checks=99;
-        localStorage.setItem('coach-test:cost',JSON.stringify(s));
-      });
-      await button(p,/只查结果/).click();
-      for(const tab of [p,q]){
-        await ui(tab.locator('[data-coach-actions]').getByRole('alert')).toContainText('回复中断');
-        await ui(tab.getByText(costMessage)).toHaveCount(0);
-        await ui(pay(tab)).toBeEnabled();
-      }
+      const alert=p.locator('[data-coach-actions]').getByRole('alert');
+      await ui(alert).toContainText('续搜没成功。本轮回复中断');
+      await ui(alert).toBeInViewport({ratio:1});
+      await ui(p.getByText(/回复中断/)).toHaveCount(1);
+      await p.evaluate(()=>window.dispatchEvent(new Event('focus')));
       await ui(search).toBeEnabled();
+      await ui(alert).toBeVisible();
+      const q=await another(p);
+      await p.reload();
+      await p.bringToFront();
+      for(const tab of [p,q]){
+        await ui(pay(tab)).toBeEnabled();
+        await ui(button(tab,/^继续搜索对标账号 ·/)).toBeEnabled();
+        await ui(button(tab,/^发送 ·/)).toBeEnabled();
+        await noSettlementLock(tab);
+        await ui(tab.getByText(/回复中断/)).toHaveCount(0);
+      }
       await ui(reply(p)).toHaveValue(draft);
-      expect(await p.evaluate(()=>JSON.parse(localStorage.getItem('coach-test:cost')!).posts.length)).toBe(2);
+      const before=await state(p);
+      expect(before.posts).toHaveLength(2);
+      await search.click();
+      await ui(p.getByText(/已核实 3 个/)).toBeVisible();
+      const after=await state(p);
+      expect(after.posts).toHaveLength(3);
+      expect(after.posts[2].requestId).not.toBe(before.posts[1].requestId);
+      await ui(reply(p)).toHaveValue(draft);
     }finally{await close();}
   },16000);
-  it('settlement automatically unlocks a saved choice without another post at '+width,async()=>{
-    const {page:p,close}=await start(width,settlementPage+'settle=success&checks=2');
+  for(const outcome of ['fail','success']){
+    const mode='&settle='+outcome+'&checks=100&shared=cost';
+    it('pending cost on a choice: '+outcome+' at '+width,async()=>{
+      const {page:p,close}=await start(width,settlementPage+mode);
+      try{
+        await choose(p,'keywords');
+        await pay(p).click();
+        if(outcome==='fail'){
+          await ui(p.locator('[data-coach-actions]').getByRole('alert')).toContainText('选择没发成。本轮回复中断');
+          await ui(pay(p)).toBeEnabled();
+        }else{
+          await sentOnce(p);
+          await ui(p.getByText(/选择没发成/)).toHaveCount(0);
+        }
+        await noSettlementLock(p);
+        await ui(button(p,/^继续搜索对标账号 ·/)).toBeEnabled();
+        await ui(button(p,/^发送 ·/)).toBeEnabled();
+        expect((await state(p)).posts).toHaveLength(2);
+        const q=await another(p);
+        if(outcome==='fail'){
+          await ui(pay(q)).toBeEnabled();
+          await pay(q).click();
+        }
+        await sentOnce(q,'另一个窗口');
+        await p.reload();
+        await sentOnce(p);
+        expect((await state(p)).messages.filter((m:{content:string})=>choiceText.test(m.content))).toHaveLength(1);
+      }finally{await close();}
+    },15000);
+    for(const [step,open] of [['first',/开始对话/],['second',/开始诊断与对标/],['third',/讨论定位与执行方案/]] as const){
+      it('pending cost on typed '+step+' '+outcome+' at '+width,async()=>{
+        const {page:p,close}=await start(width,'?ready&'+step+mode);
+        try{
+          await button(p,open).click();
+          const original='  模拟普通消息 \n';
+          await sendText(p,original);
+          if(outcome==='fail'){
+            await ui(p.getByText(/回复中断/)).toHaveCount(1);
+            await ui(reply(p).locator('..')).toContainText('回复中断');
+            if(step!=='first')await ui(p.locator('[data-coach-actions]')).not.toContainText('回复中断');
+            await ui(reply(p)).toHaveValue(original);
+          }else await ui(p.getByRole('log').getByText('模拟普通消息')).toHaveCount(1);
+          const check=async(tab:Page)=>{
+            await ui(button(tab,/^修改$/).first()).toBeEnabled();
+            await ui(button(tab,/核对无误/)).toBeEnabled();
+            await noSettlementLock(tab);
+          };
+          await check(p);
+          const q=await another(p);
+          await check(q);
+          await p.reload();
+          await check(p);
+          await ui(reply(p)).toHaveValue(outcome==='fail'?original:'');
+          expect((await state(p)).posts).toHaveLength(2);
+          await button(p,/核对无误/).click();
+          await ui(button(p,step==='first'?/开始诊断与对标/:step==='second'?/讨论定位与执行方案/:/生成完整报告/)).toBeEnabled();
+        }finally{await close();}
+      },16000);
+    }
+    it('pending cost on a closed report: '+outcome+' at '+width,async()=>{
+      const {page:p,close}=await start(width,'?report'+mode);
+      try{
+        await button(p,/生成完整报告/).click();
+        await button(p,/确认生成/).click();
+        const check=async(tab:Page)=>{
+          await ui(button(tab,outcome==='fail'?/重新生成/:/^定稿$/)).toBeEnabled();
+          await noSettlementLock(tab);
+        };
+        await check(p);
+        const q=await newTab(p);
+        await check(q);
+        await p.reload();
+        await check(p);
+        const reads=await p.evaluate(()=>sessionStorage.reportReads);
+        await p.waitForTimeout(3300);
+        expect(await p.evaluate(()=>sessionStorage.reportReads)).toBe(reads);
+        expect((await state(p)).posts).toHaveLength(1);
+      }finally{await close();}
+    },18000);
+  }
+  it('pending cost with a saved partial reply never offers the choice twice at '+width,async()=>{
+    const {page:p,close}=await start(width,settlementPage+'settle=cut&checks=100');
     try{
       await choose(p,'keywords');
       await pay(p).click();
-      await ui(p.locator('[data-coach-actions]')).toContainText(costMessage,{timeout:1500});
-      await ui(retry(p)).toHaveCount(0);
-      await ui(button(p,/^继续搜索对标账号 ·/)).toBeDisabled();
-      await ui(button(p,/^发送 ·/)).toBeDisabled();
-      await ui(p.getByText(costMessage)).toHaveCount(0);
+      await sentOnce(p);
+      await noSettlementLock(p);
+      const reads=(await state(p)).checks;
+      await p.waitForTimeout(2300);
+      expect((await state(p)).checks).toBe(reads);
+      await p.reload();
       await sentOnce(p);
       await ui(p.getByText(/选择没发成/)).toHaveCount(0);
       expect((await state(p)).posts).toHaveLength(2);
     }finally{await close();}
   },12000);
-  it('settlement of a typed message stays in the composer at '+width,async()=>{
-    const {page:p,close}=await start(width,settlementPage+'settle=fail&checks=2');
+  for(const outcome of ['uncertain','active'])it('does not release an unconfirmed turn after a stream error: '+outcome+' at '+width,async()=>{
+    const {page:p,close}=await start(width,settlementPage+'settle='+outcome);
     try{
       await choose(p,'keywords');
-      await sendText(p,'模拟普通消息');
-      await ui(p.getByText(costMessage)).toHaveCount(1,{timeout:1500});
-      await ui(p.locator('[data-coach-actions]')).not.toContainText(costMessage);
-      await ui(pay(p)).toBeDisabled();
-      await button(p,/只查结果/).click();
-      await ui(reply(p)).toHaveValue('模拟普通消息');
-      await ui(p.getByText(/回复中断/)).toHaveCount(1);
-      await ui(p.locator('[data-coach-actions]')).not.toContainText('回复中断');
-      expect((await state(p)).posts).toHaveLength(2);
+      await pay(p).click();
+      for(let i=0;i<2;i++){
+        await ui(button(p,/只查结果/)).toBeEnabled();
+        await ui(retry(p)).toHaveCount(0);
+        await ui(p.locator('button:enabled').filter({hasText:'消耗积分'})).toHaveCount(0);
+        await ui(p.getByText(/选择没发成/)).toHaveCount(0);
+        await button(p,/只查结果/).click();
+        await ui(reply(p)).toHaveValue(draftText);
+        expect((await state(p)).posts).toHaveLength(2);
+        if(i===0)await p.reload();
+      }
     }finally{await close();}
-  },12000);
+  },16000);
+  for(const [mode,reason] of [['refuse=TURN_OPEN_FAILED','服务未接受'],['settle=fail','回复中断']]){
+    it('opening gives just one instruction '+mode+' at '+width,async()=>{
+      const {page:p,close}=await start(width,'?first&opening&'+mode);
+      try{
+        await button(p,/开始对话/).click();
+        await ui(reply(p)).toBeEnabled();
+        await ui(p.getByText(/请直接输入第一句话/)).toHaveCount(1);
+        await ui(p.locator('body')).toContainText(reason!);
+        await ui(p.getByText(/请重试|查看最新对话|稍后重试/)).toHaveCount(0);
+        await ui(p.getByRole('status').filter({hasText:reason!})).toContainText('请直接输入第一句话。');
+        await noSettlementLock(p);
+      }finally{await close();}
+    });
+  }
 }
 it('preserves the failure on focus and clears it on a new send',async()=>{
   const {page:p,close}=await start(390,settlementPage+'refuse=TURN_OPEN_FAILED');

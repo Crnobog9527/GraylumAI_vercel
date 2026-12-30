@@ -10,7 +10,7 @@ for (const [code, expected] of [
   ['TURN_INPUT_TOO_LARGE', '整段对话'],
   ['TURN_CALL_UNKNOWN', '回复中断'],
   ['TURN_ANSWER_SOURCE_DENIED', '提问卡'],
-  ['RESEARCH_TOOLS_LINK_UNAVAILABLE', '链接'],
+  ['RESEARCH_TOOLS_LINK_UNAVAILABLE', '暂时无法查询账号，请稍后再试'],
 ] as const) {
   it('matches stream and stored codes exactly for ' + code, () => {
     expect(sendReason(code, true)).toContain(expected);
