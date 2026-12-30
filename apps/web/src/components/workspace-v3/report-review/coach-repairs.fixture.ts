@@ -149,12 +149,12 @@ export function checkRepairs(open:(content?:string)=>ReturnType<typeof openTab>)
     await ui(box(p)).toHaveValue('第二章');
   });
   it('keeps overrides separate from coach activation',async()=>{
-    const built=await buildWorkspacePage('',"import v from 'fixture-override'; window.check=[v,process.env.NEXT_PUBLIC_COACH_PREVIEW]",
-      false,false,{'fixture-override':"export default 'stub-ok'"},false);
+    const entry="import v from 'fixture-override'; import { coachPreviewEnabled } from '@/lib/site-config'; window.check=[v,coachPreviewEnabled()]";
+    const built=await buildWorkspacePage('',entry,false,false,{'fixture-override':"export default 'stub-ok'"},false);
     const {page,close}=await open(built);
     try {
       await page.goto(ORIGIN);
-      expect(await page.evaluate("window.check")).toEqual(['stub-ok','0']);
+      expect(await page.evaluate("window.check")).toEqual(['stub-ok',false]);
     } finally {await close();}
   },30000);
 }

@@ -2,9 +2,10 @@
 'use client';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUp, Feather, Square } from 'lucide-react';
+import { coachPreviewEnabled } from '@/lib/site-config';
 import s from './panel.module.css';
 
-export const previewOn = process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_COACH_PREVIEW === '1';
+export const previewOn = coachPreviewEnabled();
 
 type Scope = { actor: string; brand: string; work: string; platform: string; node: string; field: string; source: string };
 type Exchange = { question: string; reply: string };
