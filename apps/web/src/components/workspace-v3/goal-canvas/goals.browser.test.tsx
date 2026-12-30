@@ -104,7 +104,31 @@ const client = `
       businessId, sourceVersionId: version, accounts: [{ platform: 'youtube', account: '手作', items: [] }],
     }] }) };
   }
+  import { QueryClient, useQuery } from '@tanstack/react-query';
+  const clientCache = new QueryClient();
+  const key = input => ['library', input];
+  if (new URLSearchParams(location.search).has('race')) {
+    window.readLog = [];
+    window.created = [];
+    window.workCount = () => items.size;
+    trpc.opc.library.useQuery = (input, options) => useQuery({
+      ...options, queryKey: key(input), queryFn: async () => {
+        const rows = [...items.values()];
+        window.readLog.push('request:' + rows.length);
+        if (rows.length === 1 && location.search.includes('tab=topics') && !window.releaseList) {
+          await new Promise(resolve => window.releaseList = resolve);
+        }
+        if (window.listFailure) throw Error('offline');
+        if (window.denied) throw Error('FORBIDDEN');
+        const owner = window.otherBrand ? 'other' : businessId;
+        if (window.hidden) rows.forEach(row => row[window.hidden] = true);
+        window.readLog.push('return:' + rows.length);
+        return { businesses: [{ businessId: owner, accounts: [{ items: rows }] }] };
+      },
+    }, clientCache);
+  }
   trpc.useUtils = () => ({
+    opc: { library: { cancel: input => clientCache.cancelQueries({ queryKey: key(input), exact: true }) } },
     client: {
       opc: { businesses: { query: async () => brands } },
       growth: { summary: { query: async () => {
@@ -115,15 +139,25 @@ const client = `
     growth: { summary: { invalidate: refresh, setData: refresh } },
   });
   const mutation = apply => ({ useMutation: () => ({ mutateAsync: async input => apply(input) }) });
+  const starts = new Map();
   trpc.growth.startWork = mutation(input => {
+    window.created?.push(input.requestId);
+    if (starts.has(input.requestId)) return starts.get(input.requestId);
     const workItemId = crypto.randomUUID();
     items.set(workItemId, { title: input.title, workItemId, sourceAvailable: true, contentType: 'image_text', content: [] });
     snapshot = { ...snapshot, slots: snapshot.slots.map(row => row.id === input.slotId ?
       { ...row, title: input.title, revision: 2, state: 'taken', workItemId } : row),
       tries: snapshot.tries.map(t => t.targetSlotId === input.slotId ? { ...t, targetWorkItemId: workItemId } : t) };
+    starts.set(input.requestId, { workItemId });
+    window.readLog?.push('created:' + items.size);
+    if (window.dropReceipt) {
+      window.dropReceipt = false;
+      throw Error('offline');
+    }
+    if (window.holdStart) return new Promise(resolve => window.finishStart = () => resolve({ workItemId }));
     return { workItemId };
   });
-  trpc.growth.workCopy = { useQuery: ({ workItemId }) => answer({ copy: copies.get(workItemId) ?? null }) };
+  trpc.growth.workCopy = { useQuery: ({ workItemId }) => ({ ...answer({ copy: copies.get(workItemId) ?? null }), refetch: async () => {} }) };
   trpc.growth.saveCopy = mutation(input => {
     const copy = { ...copies.get(input.workItemId), ...input, version: input.expectedVersion + 1, id: crypto.randomUUID() };
     copies.set(input.workItemId, copy);
@@ -611,3 +645,89 @@ it.each(['shortNames', 'firstOnly', 'latePlan', 'directions=1', 'directions=3'])
       expect(errors).toEqual([]);
     } finally { await close(); }
   }, 20000);
+
+it.each([1440, 1280])('opens six consecutive works despite the previous directory response at %i', async width => {
+  const { page, close, errors } = await openTab(browser, html, { width, summary });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const topics = page.getByRole('navigation', { name: '账号页面' }).getByText('选题', { exact: true });
+  try {
+    page.setDefaultTimeout(5000);
+    await page.goto(ORIGIN + '/app/workspace?sixTopics&race');
+    await button('查看首月目标和计划').click();
+    await button('确认目标，预览计划').click();
+    const titles = await page.getByRole('dialog').locator('li strong[title]').allTextContents();
+    expect(titles).toHaveLength(6);
+    await button('就按这个来').click();
+    await ui(button('去定选题')).toBeVisible();
+    for (const [i, title] of titles.entries()) {
+      await topics.click();
+      if (i === 1) await page.waitForFunction('!!window.releaseList');
+      await page.getByRole('button', { name: /^定了没做/ }).click();
+      const card = page.getByRole('article').filter({ has: button(title) });
+      await card.getByRole('button', { name: '开始做' }).click();
+      if (i === 2) await page.evaluate('window.listFailure = true');
+      if (i === 3) await page.evaluate('window.dropReceipt = true');
+      await button('就做这条').evaluate((el: HTMLButtonElement) => { el.click(); el.click(); });
+      if (i === 3) {
+        await ui(page.getByText(/还没确认创建结果/)).toBeVisible();
+        await button('就做这条').click();
+      }
+      await ui(page).toHaveURL(/tab=works/);
+      if (i === 1) {
+        await page.evaluate('window.releaseList()');
+        await page.waitForFunction("window.readLog.filter(x => x === 'return:1').length === 2");
+      }
+      if (i === 2) {
+        await ui(page.getByText(/无法读取作品/)).toBeVisible();
+        await page.evaluate('window.listFailure = false');
+        await button('重新读取').click();
+      }
+      await ui(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+      await ui(button('作品卡')).toBeVisible();
+      expect(await page.evaluate('window.workCount()')).toBe(i + 1);
+      if (process.env.WORKSPACE_V3_SHOTS) {
+        await page.screenshot({ path: process.env.WORKSPACE_V3_SHOTS + '/work-' + width + '-' + (i + 1) + '.png' });
+      }
+    }
+    const calls = await page.evaluate<string[]>('window.created');
+    expect(calls).toHaveLength(7);
+    expect(calls[3]).toEqual(calls[4]);
+    expect(new Set(calls).size).toBe(6);
+    expect(errors).toEqual([]);
+  } finally {
+    if (process.env.WORKSPACE_V3_SHOTS) console.log(width, await page.evaluate('window.readLog'));
+    await close();
+  }
+}, 30000);
+
+it.each(['otherBrand', 'archived', 'deleted', 'denied', 'leave'])(
+  'does not open an inaccessible or abandoned work after creation: %s', async mode => {
+    const { page, close, errors } = await openTab(browser, html, { summary });
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    try {
+      page.setDefaultTimeout(5000);
+      await page.goto(ORIGIN + '/app/workspace?sixTopics&race');
+      await button('查看首月目标和计划').click();
+      await button('确认目标，预览计划').click();
+      await button('就按这个来').click();
+      await button('去定选题').click();
+      await page.evaluate(value => {
+        Object.assign(window, { holdStart: value === 'leave', denied: value === 'denied',
+          otherBrand: value === 'otherBrand', hidden: ['deleted', 'archived'].includes(value) ? value : '' });
+      }, mode);
+      await button('就做这条').click();
+      if (mode === 'leave') {
+        await page.waitForFunction('!!window.finishStart');
+        await button('返回选题目录').click();
+        await page.evaluate('window.finishStart()');
+        await ui(page.getByRole('button', { name: /^定了没做\s*5$/ })).toBeVisible();
+        await ui(page).toHaveURL(/tab=topics/);
+      } else {
+        await ui(page.getByText(mode === 'denied' ? /无法读取作品/ : /作品暂不可用/)).toBeVisible();
+      }
+      await ui(button('作品卡')).toHaveCount(0);
+      expect(await page.evaluate('window.created.length')).toBe(1);
+      expect(errors).toEqual([]);
+    } finally { await close(); }
+  }, 15000,
+);

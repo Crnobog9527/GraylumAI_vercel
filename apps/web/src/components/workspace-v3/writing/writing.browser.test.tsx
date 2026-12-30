@@ -28,7 +28,10 @@ beforeAll(async () => {
         { id: 'first', title:sessionStorage.topic || '如何种好薄荷', platforms:[platform], plannedOn:'2026-12-26',
         state: sessionStorage.work ? 'taken' : 'open', workItemId: sessionStorage.work || null, revision: 1 }],
     }));
-    trpc.useUtils = () => ({growth: {summary: {invalidate: async () => {}}}});
+    trpc.useUtils = () => ({
+      opc: { library: { cancel: async () => {} } },
+      growth: { summary: { invalidate: async () => {} } },
+    });
     trpc.growth.simulationReceipt = query(() => ({ contentVersion: 4, copyVersion: 3 }));
     trpc.growth.decideReview = mutation(async () => { throw Error(); });
     trpc.growth.settleTry = mutation(async () => { throw Error(); });

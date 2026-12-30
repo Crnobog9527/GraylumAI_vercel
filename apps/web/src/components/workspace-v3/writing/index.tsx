@@ -59,6 +59,10 @@ function Choose({ facts, view, slot, open, readOnly, brief }: Selection) {
         businessId: facts.businessId, platform, slotId: slot.id, expectedRevision: revision,
         requestId: request.current.id, title: text, ...(bindingId ? { bindingId } : {}),
       });
+      // The canvas must not join a directory read that started before this work existed.
+      if (mounted.current && location.href === origin) {
+        await utils.opc.library.cancel({ search: '', from: null, to: null });
+      }
       await utils.growth.summary.invalidate({ businessId: facts.businessId });
       if (mounted.current && location.href === origin) open('works', slot.id);
     } catch (error) {
