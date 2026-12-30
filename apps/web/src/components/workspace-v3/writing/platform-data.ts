@@ -25,6 +25,7 @@ export const forms: Record<Platform, Form[]> = {
 type WorkKey = Pick<CanvasData, 'businessId' | 'workItemId'>;
 export type CanvasIO = {
   media?: {
+    preview: (documentId:string, video:boolean)=>Promise<{url:string}>;
     page: (input:WorkKey & {targetId:string;afterId?:string})=>Promise<GrantPage>;
     save: (input:MediaEdit,retry:boolean)=>Promise<{versionId:string;revision:number}>;
   };
