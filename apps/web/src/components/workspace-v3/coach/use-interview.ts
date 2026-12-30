@@ -20,12 +20,14 @@ const publishedDraft = Symbol('published');
 const unavailable = '暂时不能核对这份定位，请检查连接和账号权限。';
 const checking = '正在核对保存结果…';
 const waiting = '教练在回复…';
-function notice(code: string) {
+function notice(code: string, pending: Pending) {
   if (code.includes('LINK')) return '这条带链接的消息未能发出，未查询账号。原话已保留，请稍后再试。';
   if (code.includes('RESEARCH_TOOLS')) return '暂时无法查询对标。已保留原话，请稍后再试。';
   if (code.includes('LOSS') || code.includes('LIMIT')) return '本次已到限，未确认保存，请稍后再试。';
   if (code.includes('CREDIT')) return '积分不足，未确认保存。';
   if (code.includes('ANSWER')) return '这张提问卡已失效，请核对最新对话。';
+  if (!pending.text) return ''; // The composer gives the first-message instructions.
+  if (pending.confirmationId) return '选择尚未发送成功。';
   return '本次回复未确认保存，已保留输入。请先核对对话。';
 }
 const parse = <T,>(key: string): T | undefined => {
@@ -131,7 +133,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
             write(unsent);
           }
           const code = failure ?? next.log.last?.failureCode ?? '';
-          warn(p.confirmationId ? notice(code) + ' 请在选择卡上重试。' : notice(code));
+          warn(notice(code, p) + (p.confirmationId ? '请在选择卡上重试。' : ''));
         } else warn('');
         pending.current = undefined;
         sessionStorage.removeItem(key + ':pending');

@@ -536,6 +536,7 @@ for(const failure of ['cardfail','cardlimit','openfail']) it('permits explicit n
     const reply=p.getByLabel('给教练的回复');
     if(failure==='openfail'){
       await ui(reply).toBeEnabled();
+      await ui(p.getByText(/已保留输入|请先核对对话/)).toHaveCount(0);
       await ui(p.getByText(/点击下方按钮开始/)).toHaveCount(0);
       await p.reload();
       await ui(p.getByText(/开场未完成/)).toBeVisible();
@@ -548,6 +549,7 @@ for(const failure of ['cardfail','cardlimit','openfail']) it('permits explicit n
       await send.click();
       await ui(send).toBeEnabled();
       await ui(reply).toHaveValue('');
+      await ui(p.getByText(/已保留输入|请先核对对话/)).toHaveCount(0);
       await ui(button(p,/^发送 ·/)).toBeDisabled();
       await p.reload();
       await ui(send).toBeEnabled();
