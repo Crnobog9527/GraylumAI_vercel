@@ -35,7 +35,7 @@ function directory({ page, slots, brief }: Props) {
   const plans: Idea[] = slots.map(slot => {
     const ids = slot.platforms.filter(p => view.platform === 'all' || view.platform === p);
     const linked = ids.some(p => platforms.includes(p));
-    const { topic, suggestion } = linked ? topicEvidence(brief, planTitle(slot) ?? '', slot.direction) : {};
+    const { topic, suggestion } = linked ? topicEvidence(brief, planTitle(slot) ?? '', slot, facts) : {};
     const details = fields(topic, linked);
     if (suggestion) details.why = '验证「' + suggestion + '」';
     return {

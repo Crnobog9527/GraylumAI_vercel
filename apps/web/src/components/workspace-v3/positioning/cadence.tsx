@@ -14,6 +14,12 @@ export type Rate = keyof typeof frequencies;
 const rates = Object.keys(frequencies) as Rate[];
 const week = (start: string, date: string) => Math.floor((Date.parse(date) - Date.parse(start)) / 604800000);
 
+export function trialPurpose(start: string | undefined, slot: PlanRow, rows: PlanRow[]) {
+  const repeat = start && week(start, slot.plannedOn) > 0 && rows.some(row =>
+    row.plannedOn < slot.plannedOn && row.direction === slot.direction && row.platforms.some(p => slot.platforms.includes(p)));
+  return repeat ? '换个例子能否再有回应' : '这个方向能否吸引人';
+}
+
 export function calendar(start: string, today: string) {
   const three = firstPlanDates(start, today);
   const weeks = Array.from({ length: 4 }, (_, i) => three.filter(day => week(start, day) === i));

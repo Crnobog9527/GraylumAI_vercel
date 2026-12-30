@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { suggestedQuestion } from '@repo/api/src/shared/firstPlanDates';
-import { metricName, coverNote, liveReviewEnabled, reviewSources, slotName, type Slot } from '../delivery/plan';
+import { trialPurpose } from '../positioning/cadence';
+import { reportPillar, suggestedQuestion } from '@repo/api/src/shared/firstPlanDates';
+import { planSlots, metricName, coverNote, liveReviewEnabled, reviewSources, slotName, type Slot } from '../delivery/plan';
 import type { LoopPageProps } from '../loop-page';
 import { PLATFORMS } from '../platforms';
 import type { PlatformId } from '../workspace-types';
@@ -43,12 +44,14 @@ function Reasons({ audience, tests, watch }: { audience?: string; tests?: string
 }
 
 // A title may be edited or appear more than once in a report. Never guess which evidence belongs to it.
-export function topicEvidence(brief: Brief, title: string, direction: string | null) {
+export function topicEvidence(brief: Brief, title: string, slot: Slot, facts: Context['facts']) {
+  const direction = slot.direction?.trim();
   const matches = brief.topics.filter(topic => text(topic.title) === title.trim());
   const match = matches.length === 1 ? matches[0] : undefined;
-  const topic = match && (!match.pillar || text(match.pillar) === direction) ? match : undefined;
+  const pillar = reportPillar(match?.pillar, brief.pillars);
+  const topic = !direction || !pillar || pillar === direction ? match : undefined;
   const suggestion = !matches.length && direction && suggestedQuestion(title.trim(), direction)
-    ? direction + '这个方向能否吸引人' : '';
+    ? trialPurpose(facts.stage?.startsOn, slot, planSlots(facts, 'all')) : '';
   return { topic, suggestion };
 }
 
@@ -57,7 +60,7 @@ export function TopicBasis({ brief, facts, platform, title, slot }: Pick<Context
 }) {
   const version = facts.goals.find(g => g.platform === platform)?.positioningVersionId;
   if (!version || version !== brief.version) return <Reasons />;
-  const { topic, suggestion } = topicEvidence(brief, title, slot.direction);
+  const { topic, suggestion } = topicEvidence(brief, title, slot, facts);
   if (brief.local) return <Reasons audience={brief.local.audience} tests={suggestion} />;
   return <Reasons tests={text(topic?.tests) || suggestion} watch={text(topic?.watch)}
     audience={text(topic?.forWhom) || (brief.audience ? `账号核心受众 · ${brief.audience}` : '')} />;

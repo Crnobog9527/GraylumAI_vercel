@@ -11,13 +11,18 @@ export function firstPlanDates(start: string, today: string) {
 
 export type PlanTopic = { title: string; pillar?: string };
 
+// The model may abbreviate a pillar or return its number. Preserve the topic as unlabelled.
+export function reportPillar(value: unknown, directions: readonly string[]) {
+  const name = typeof value === 'string' ? value.trim() : '';
+  return directions.includes(name) ? name : '';
+}
+
 // Opening a work accepts 160 UTF-16 units even though a plan can store 200.
 export function reportTopics(topics: readonly PlanTopic[], directions: string[]) {
   return topics.flatMap(topic => {
     const title = typeof topic?.title === 'string' ? topic.title.trim() : '';
-    const pillar = typeof topic?.pillar === 'string' ? topic.pillar.trim() : '';
-    if (!title || title.length > 160 || (pillar && !directions.includes(pillar))) return [];
-    return [{ title, pillar }];
+    if (!title || title.length > 160) return [];
+    return [{ title, pillar: reportPillar(topic.pillar, directions) }];
   });
 }
 

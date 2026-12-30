@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { addDays, type GrowthPlatform } from '@repo/api/src/shared/growth';
 import { displayDate } from '../display-date';
 import { PLATFORMS } from '../platforms';
-import { experiments } from './cadence';
+import { experiments, trialPurpose } from './cadence';
 import s from './month-grid.module.css';
 
 export type PlanRow = { plannedOn: string; title: string | null; direction: string | null; platforms: GrowthPlatform[] };
@@ -68,8 +68,7 @@ export function MonthGrid<T extends PlanRow>({ startsOn, slots, compact, directi
             </> : <>
             <strong>{slot.title && slot.title !== slot.direction ? slot.title : (slot.direction ? '方向 · ' + slot.direction : pending)}</strong>
             {slot.title && slot.direction && slot.title !== slot.direction && <span>方向 · {slot.direction}</span>}
-            <span>{slot.direction ? i === 0 || ordered.find(r => r.direction === slot.direction) === slot
-              ? '试一试 · 这个方向能否吸引人' : '试一试 · 换个例子能否再有回应' : '试验点待定'}</span>
+            <span>{slot.direction ? '试一试 · ' + trialPurpose(startsOn, slot, ordered) : '试验点待定'}</span>
             {action?.(slot)}
             </>}
             {suggestion && <small>按方向补题</small>}

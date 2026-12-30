@@ -105,7 +105,7 @@ it('uses distinct examples for sparse reports and identifies suggestions without
 
 it('links only current usable report titles to their declared directions and respects edited fields', () => {
   const data = { platforms: [{ platform: 'Instagram', role: 'main' }], content: { pillars: ['过程', '问题', '过程 '] },
-    topics: [{ title: '不可用', pillar: '过期' }, { title: '😀'.repeat(81) }, { title: ' 气泡 ', pillar: '问题' },
+    topics: [{ title: ' ', pillar: '过期' }, { title: '😀'.repeat(81) }, { title: ' 气泡 ', pillar: '问题' },
       { title: '拉坯', pillar: '过程' }, { title: '气泡', pillar: '问题' }, { title: '修坯' }] };
   const report = (textEdited: string[]) => ({ available: true, id: positioningVersionId,
     report: { generatedReport: { data: { data, textEdited } } } });

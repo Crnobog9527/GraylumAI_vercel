@@ -23,6 +23,14 @@ const client = `
     data.topics = ['一只杯子怎么做', '拉坯要用哪种刀', '透明釉怎么调', '怎样接稳杯把', '修坯刀怎么磨', '釉面为什么开裂'].map((title,i) =>
       ({ title, pillar:data.content.pillars[i % 3], forWhom:'陶艺爱好者', tests:'试验 ' + (i + 1), watch:'收藏数' }));
   }
+  if (location.search.includes('shortNames') || sessionStorage.shortNames) {
+    sessionStorage.shortNames = 'yes';
+    data.content.pillars = data.content.pillars.map(name => name + '（入门）');
+  }
+  if (location.search.includes('firstOnly') || sessionStorage.firstOnly) {
+    sessionStorage.firstOnly = 'yes';
+    data.topics[0].pillar = '①';
+  }
   const brands = [{ name: '手作', businessId, drafts: [{ draftId: 'earlier' }, { draftId: 'draft' }], currentSourceVersionId: version, isArchived: false }];
   const readers = new Set();
   let snapshot = {
@@ -55,6 +63,7 @@ const client = `
   trpc.growth.acceptGoals = { useMutation: () => ({ mutateAsync: async input => {
     snapshot = { ...snapshot, goals: input.goals.map(goal => ({ ...goal, version: 1 })),
       stage: { ...input.stage, id: '20000000-0000-4000-a000-000000000000', revision: 1, planRevision: 0 } };
+    if (location.search.includes('latePlan')) snapshot.stage.startsOn = '2026-12-13';
     sessionStorage.testGoal = JSON.stringify(snapshot);
   } }) };
   trpc.growth.saveSlots = { useMutation: () => ({ mutateAsync: async input => {
@@ -558,3 +567,47 @@ it('carries the six report topics into individually actionable slots after reloa
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 30000);
+
+it.each(['shortNames', 'firstOnly', 'latePlan', 'directions=1', 'directions=3'])(
+  'keeps trial evidence consistent between the plan, directory and chosen topic for %s', async mode => {
+    const { page, close, errors } = await openTab(browser, html, { summary });
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    const supplied = !mode.startsWith('directions');
+    try {
+      page.setDefaultTimeout(4000);
+      await page.goto(ORIGIN + '/app/workspace?' + (supplied ? 'sixTopics&' : '') + mode);
+      await button('查看首月目标和计划').click();
+      await button('确认目标，预览计划').click();
+      const dialog = page.getByRole('dialog');
+      await ui(dialog.locator('li strong[title]').first()).toHaveText('一只杯子怎么做');
+      if (mode === 'shortNames' || mode === 'firstOnly') {
+        await ui(dialog.getByText('报告未标方向，按顺序安排')).toHaveCount(mode === 'shortNames' ? 6 : 1);
+      }
+      const title = supplied ? '一只杯子怎么做' : '手作 · 最容易在哪一步出错？';
+      const reason = supplied ? '试验 1' : '换个例子能否再有回应';
+      await button('就按这个来').click();
+      await ui(button('去定选题')).toBeVisible();
+      if (!supplied) {
+        await button('看整个月').click();
+        await ui(dialog.locator('li').filter({ hasText: title })).toContainText(reason);
+        await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+      }
+      await page.goto(ORIGIN + '/app/workspace?business=' + id + '&platform=all&tab=topics&' + mode);
+      await page.getByRole('button', { name: /^定了没做/ }).click();
+      const card = page.getByRole('article').filter({ has: button(title) });
+      await ui(card).toContainText('验证「' + reason + '」');
+      await card.getByRole('button', { name: '开始做' }).click();
+      await ui(page.getByText('可以验证「' + reason + '」')).toBeVisible();
+      if (supplied) {
+        await ui(page.getByText('陶艺爱好者', { exact: true })).toBeVisible();
+        await ui(page.getByText('收藏数', { exact: true })).toBeVisible();
+        if (mode === 'firstOnly') {
+          // A different real pillar must still block an accidental title match.
+          await page.getByLabel('定下选题').fill('拉坯要用哪种刀');
+          await ui(page.getByText(/可以验证「试验/)).toHaveCount(0);
+          await ui(page.getByText('收藏数', { exact: true })).toHaveCount(0);
+        }
+      }
+      expect(errors).toEqual([]);
+    } finally { await close(); }
+  }, 20000);
