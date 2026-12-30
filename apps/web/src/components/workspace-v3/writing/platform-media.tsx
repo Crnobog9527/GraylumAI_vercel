@@ -1,0 +1,77 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+'use client';
+
+import { useState } from 'react';
+import type { CanvasCommand, CanvasData } from '@repo/api/src/shared/growth';
+import type { GrantPage } from '@repo/api/src/shared/libraryGrants';
+import { PLATFORMS } from '../platforms';
+import { keyOf, type Asset, type CanvasIO, type Target } from './platform-data';
+import s from './platform.module.css';
+
+export function prepareMedia(input: Extract<CanvasCommand, {op:'save'}>) {
+  const assets: Asset[] = input.assets ?? [];
+  const pending = assets.flatMap(item => item.grant ? [item.grant] : []);
+  if (!assets.some(item => item.grant || item.label)) return;
+  const labels = pending.map(item => item.name).join('、');
+  if (pending.length && !window.confirm('将「' + labels + '」归到' + pending[0].destination + '，并保存平台稿？')) return false;
+  const claims = pending.map(({id,version,revision}) => ({id,version,revision}));
+  const command = {...input, assets:assets.map(asset => {
+    const copy = {...asset};
+    delete copy.grant;
+    delete copy.label;
+    return copy;
+  })};
+  return { command, claims, confirmed:true as const };
+}
+
+export function MediaPicker({ data, target, io, assets, update }: {
+  data:CanvasData; target:Target; io:NonNullable<CanvasIO['media']>; assets:Asset[]; update:(next:Asset[])=>void;
+}) {
+  const [page, show] = useState<GrantPage>();
+  const [busy, wait] = useState(false);
+  const [error, warn] = useState('');
+  const video = target.form === 'video';
+  const kind = video ? '成片' : '图片';
+  const brand = page?.brands.find(row => row.id === data.businessId);
+  const account = brand?.accounts.find(row => row.id === target.accountId && row.platform === target.platform);
+  const destination = brand && account && '品牌「' + brand.name + '」，允许' + PLATFORMS[target.platform].name + ' 账号「' + account.name + '」使用';
+  async function read(afterId?:string) {
+    wait(true);
+    warn('');
+    try {
+      const next = await io.page({...keyOf(data),targetId:target.targetId,afterId});
+      show(next);
+    } catch {
+      show(undefined);
+      warn('暂时无法读取素材，请核对账号后重试。');
+    } finally { wait(false); }
+  }
+  return <div className={s.list}>
+    <div className={s.buttons}>
+      <button disabled={busy} onClick={() => void read()}>{busy ? '读取中…' : page ? '回到第一页' : '选' + kind}</button>
+      {page?.more && <button disabled={busy} onClick={() => void read(page.items.at(-1)?.id)}>下一页</button>}
+      {page && <button disabled={busy} onClick={() => show(undefined)}>收起</button>}
+    </div>
+    {error && <p role="alert">{error}</p>}
+    {page && !destination && <p>平台账号已变化，请刷新后重新选择。</p>}
+    {destination && page && <>
+      <small>选择未归属的{kind}后，保存时需确认归到{destination}。</small>
+      <small>想在其他平台使用同一份素材，请在「我的文档」的授权管理里勾选对应账号。</small>
+      {!page.items.length && <p>暂无可用的{kind}，可先保存草稿。</p>}
+      <div className={s.buttons}>{page.items.map(item => {
+        const name = item.filename || kind + ' ' + item.id.slice(0,6);
+        const unclaimed = !item.businessId;
+        const asset: Asset = {
+          id:item.id, version:item.version, accessRevision:item.accessRevision + (unclaimed ? 1 : 0),
+          source:'library', order:video ? 1 : assets.length+1, usage:video ? 'finished_video' : 'slide',
+          accountId:target.accountId, platform:target.platform, label:name,
+          ...(unclaimed && {grant:{name,destination,id:item.id,version:item.version,revision:item.revision}}),
+        };
+        return <button key={item.id} disabled={busy || assets.length >= 20 || assets.some(a => a.id === item.id)}
+          onClick={() => update(video ? [asset] : [...assets,asset])}>
+          {video && assets.length ? '替换为' : '选择'} {name} · {unclaimed ? '未归属' : '已授权'}
+        </button>;
+      })}</div>
+    </>}
+  </div>;
+}

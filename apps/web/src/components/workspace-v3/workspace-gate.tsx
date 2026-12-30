@@ -1,15 +1,16 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import dynamic from 'next/dynamic';
+import type { WorkspaceData } from './workspace-data';
 import { notFound } from 'next/navigation';
-import { SignedInShell } from '@/components/opc/signed-in-shell';
+import { useEffect, useState, type ComponentProps } from 'react';
+import { WorkspaceFailure, WorkspaceLoading } from './workspace-loading';
+import { AccountReads, useAccountReads } from './account-reads';
+import { PlanReads } from './plan-reads';
+import { SAMPLE_WORKSPACE } from './sample-data';
+import { viewFromSearch, type WorkspaceView } from './workspace-url';
 import { trpc } from '@/trpc/client';
 import { READ_RETRY, statusOf } from '@/trpc/read-retry';
 import { useWorkspaceHistory } from './workspace-history';
-
-// The shell and its sample data are a file of their own, asked for only after the server said yes.
-const WorkspaceData = dynamic(() => import('./workspace-data').then(module => module.WorkspaceData),
-  { ssr: false, loading: () => <SignedInShell /> });
 
 /**
  * WORKSPACE-V3 (unfinished): /app/workspace is the ordinary 404 for everyone the server does not list.
@@ -36,13 +37,56 @@ export function WorkspaceGate() {
 // Summary enforces the same allowlist on the server. Start both reads on mount, but keep
 // the shell behind the fresh grant. Losing the grant also unmounts this summary observer.
 function WorkspaceRead({ admitted }: { admitted: boolean }) {
-  const business = new URLSearchParams(useWorkspaceHistory().search).get('business');
-  // Leave sample URLs to the lazy module that knows the actual sample ids.
-  if (business?.startsWith('sample-')) return admitted ? <WorkspaceData /> : <SignedInShell />;
-  return <LiveRead admitted={admitted} />;
+  const { search } = useWorkspaceHistory();
+  const requested = new URLSearchParams(search).get('business');
+  const sample = SAMPLE_WORKSPACE.brands.some(b => b.id === requested);
+  return <Visit key={String(sample)} admitted={admitted} sample={sample} search={search} requested={requested} />;
 }
 
-function LiveRead({ admitted }: { admitted: boolean }) {
-  const summary = trpc.workspaceV3.summary.useQuery(undefined, { ...READ_RETRY, refetchOnMount: 'always' });
-  return admitted ? <WorkspaceData summary={summary} /> : <SignedInShell />;
+function Visit({ admitted, sample, search, requested }: {
+  admitted: boolean; sample: boolean; search: string; requested: string | null;
+}) {
+  const summary = trpc.workspaceV3.summary.useQuery(undefined, {
+    ...READ_RETRY, refetchOnMount: 'always', enabled: !sample,
+  });
+  const current = sample ? SAMPLE_WORKSPACE : summary.isFetchedAfterMount && !summary.isError ? summary.data : undefined;
+  const view = current && viewFromSearch(search, current.brands);
+  // An explicit id is only a hint for the server-checked read. Never select a brand from stale data.
+  const hint = requested && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requested) ? requested : undefined;
+  const businessId = current ? view?.brand.id : hint;
+  // Resolving the first default brand keeps the observers already in flight. A switch must start fresh.
+  const [account, setAccount] = useState({ id: businessId, visit: 0 });
+  if (account.id !== businessId) {
+    setAccount({ id: businessId, visit: account.visit + (account.id ? 1 : 0) });
+  }
+  return <Account key={account.visit} admitted={admitted} current={!!current} summary={summary} sample={sample}
+    businessId={current?.source === 'sample' ? undefined : businessId} view={view ?? undefined} />;
+}
+
+function Account({ admitted, current, sample, summary, businessId, view }: ComponentProps<typeof WorkspaceData> & {
+  admitted: boolean; current: boolean; businessId?: string; view?: WorkspaceView;
+}) {
+  // Fetch the module alongside admission. Mount it directly once loaded so
+  // Suspense cannot delay the shell while the first report finishes warming.
+  const [workspace, setWorkspace] = useState<typeof import('./workspace-data') | null>();
+  useEffect(() => {
+    void import('./workspace-data').then(setWorkspace, () => setWorkspace(null));
+  }, []);
+  const reads = useAccountReads(admitted && current);
+  const { membership, checked } = reads;
+  if (admitted && membership.isError) {
+    const denied = statusOf(membership.error) === 403 || membership.error?.data?.code === 'FORBIDDEN';
+    return <WorkspaceFailure message={denied ? '当前账号没有访问权限。' : '暂时无法核对会员资格。'}
+      fetching={membership.isFetching} retry={() => void membership.refetch()} />;
+  }
+  const ready = admitted && checked;
+  if (ready && workspace === null) {
+    return <WorkspaceFailure message="工作区未能加载，请再试一次。" retry={() => window.location.reload()} />;
+  }
+  const content = ready && workspace ? <workspace.WorkspaceData summary={summary} sample={sample} /> : <WorkspaceLoading />;
+  return <AccountReads.Provider value={reads}>
+    {businessId ? <PlanReads businessId={businessId} view={view} admitted={ready && current}>
+      {content}
+    </PlanReads> : content}
+  </AccountReads.Provider>;
 }

@@ -19,7 +19,10 @@ const fresh = { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry:
 type StartProps = { businessId?: string; recovery?: never } | { recovery: { canSwitch: boolean; origin: string }; businessId?: never };
 
 function Create({ businessId, actor, created, recovery }: StartProps & { actor: string; created: (id: string, existing: boolean) => Promise<void> }) {
-  const access = trpc.firstLoop.access.useQuery(undefined, { ...fresh, gcTime: 0, enabled: !businessId });
+  // A recovery can create a different account. Only that path needs its own fresh grant.
+  const { grant } = useGoalReads();
+  const recoveryAccess = trpc.firstLoop.access.useQuery(undefined, { ...fresh, gcTime: 0, enabled: !!recovery });
+  const access = recovery ? recoveryAccess : grant;
   const warm = useVerifiedRead('catalog') && !!businessId;
   const catalog = trpc.opc.catalog.useQuery(undefined, { ...fresh, refetchOnMount: !warm && 'always' });
   const start = trpc.opc.start.useMutation({ retry: false });
@@ -77,12 +80,6 @@ function Create({ businessId, actor, created, recovery }: StartProps & { actor: 
     </div> : <p>当前没有可用的定位方式。</p>}
     {problem && <p role="alert">{problem}</p>}
   </div>]} />;
-}
-
-export function EmptyPositionStart() {
-  const brands = trpc.opc.businesses.useQuery(undefined, fresh);
-  const profile = trpc.user.getUserProfile.useQuery(undefined, fresh);
-  return <Start reads={{ brands, profile }} />;
 }
 
 export function PositionStart(props: StartProps) {

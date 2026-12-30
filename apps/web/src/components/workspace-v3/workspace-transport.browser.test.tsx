@@ -1,0 +1,101 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { chromium, expect as ui, type Browser } from '@playwright/test';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { buildWorkspacePage, openTab, ORIGIN } from './__tests__/workspace-test-harness';
+
+const businessId = '30000000-0000-4000-a000-000000000000';
+const today = '2026-12-28';
+let browser: Browser;
+let html: string;
+
+beforeAll(async () => {
+  html = await buildWorkspacePage('', `
+    import { createElement as h } from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+    import { trpc } from '@/trpc/client';
+    import { transportLink } from '@/trpc/transport-link';
+    import AppLayout from '@/app/(zh-hans)/app/layout';
+    import { WorkspaceGate } from '@/components/workspace-v3/workspace-gate';
+    const client = trpc.createClient({links:[transportLink({url:'/api/trpc',maxItems:10,headers:()=>({})})]});
+    const queryClient = new QueryClient({defaultOptions:{queries:{retry:false}}});
+    createRoot(document.getElementById('root')).render(h(trpc.Provider,{client,queryClient},
+      h(QueryClientProvider,{client:queryClient},h(AppLayout,null,h(WorkspaceGate)))));
+  `);
+  browser = await chromium.launch();
+}, 60000);
+afterAll(async () => { await browser?.close(); });
+
+async function open(blank: boolean, plan = true, together = false) {
+  const tab = await openTab(browser, html);
+  const results: Record<string, unknown> = {
+    'workspaceV3.access': { enabled: true },
+    'workspaceV3.summary': { source: 'live', brands: blank ? [] : [
+      { id: businessId, name: '手作', platforms: [{ platform: 'instagram', name: '手作', fans: 1 }], works: [], asOf: today },
+    ] },
+    'user.getEntitlements': { level: 'pro' },
+    'user.getUserProfile': { id: 'new', nickname: '测试' },
+    'firstLoop.access': { actor: 'new', localSimulation: false },
+    'opc.businesses': blank ? [] : [{ businessId, currentSourceVersionId: 'v1', drafts: [{ draftId: 'd' }] }],
+    'opc.catalog': [{ id: 'manual' }],
+    'growth.summary': { businessId, today, stage: plan ? { id: 's', number: 1, planRevision: 1, startsOn: today } : null,
+      goals: [{ id: 'g', platform: 'instagram', version: 1, weeks: [100, 200, 300, 400], positioningVersionId: 'v1' }],
+      days: [], slots: [], lessons: [], tries: [], publications: [], connections: [], undated: [], waiting: [] },
+    'opc.library': { businesses: [] },
+    'opc.read': { draftId: 'd', snapshot: { state: 'published' }, report: { id: 'v1', available: true } },
+  };
+  const batches: string[][] = [];
+  const directory = Promise.withResolvers<void>();
+  await tab.page.route('**/api/trpc/**', async route => {
+    const url = new URL(route.request().url());
+    const paths = decodeURIComponent(url.pathname.split('/api/trpc/')[1]).split(',');
+    batches.push(paths);
+    if (together && batches.flat().includes('growth.summary') && batches.flat().includes('opc.read')) directory.resolve();
+    if (paths.includes('opc.library') || paths.includes('opc.read') || (together && paths.includes('growth.summary'))) {
+      await directory.promise;
+    }
+    const data = paths.map(path => ({ result: { data: results[path] } }));
+    await route.fulfill({ json: url.searchParams.has('batch') ? data : data[0] });
+  });
+  return { ...tab, batches, release: directory.resolve };
+}
+
+it('renders the plan while the actual transport still waits for the library and report', async () => {
+  const { page, batches, release, close, errors } = await open(false);
+  try {
+    await page.goto(ORIGIN + '/app/workspace');
+    await expect.poll(() => batches.flat()).toEqual(expect.arrayContaining(['growth.summary', 'opc.library', 'opc.read']));
+    await ui(page.getByText(/这一段的目标/)).toBeVisible();
+    expect(batches.find(paths => paths.includes('growth.summary'))).toEqual(['growth.summary']);
+    expect(errors).toEqual([]);
+  } finally {
+    release();
+    await close();
+  }
+}, 20000);
+
+it('uses the current first-loop grant only once when an empty account opens positioning', async () => {
+  const { page, batches, close, errors } = await open(true);
+  try {
+    await page.goto(ORIGIN + '/app/workspace');
+    await ui(page.getByRole('button', { name: '建立定位草稿' })).toBeVisible();
+    expect(batches.flat().filter(path => path === 'firstLoop.access')).toHaveLength(1);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 20000);
+
+for (const tab of ['topics', 'works', 'goals']) it('shares the first report when opening ' + tab, async () => {
+  // Open the default goals page before a plan exists, when it also needs the published report.
+  const goals = tab === 'goals';
+  for (const together of [false, true, true, true]) {
+    const { page, batches, release, close, errors } = await open(false, !goals, together);
+    try {
+      if (!together) release();
+      await page.goto(ORIGIN + '/app/workspace' + (goals ? '' : '?tab=' + tab));
+      await ui(page.getByLabel(goals ? '定位画布' : '账号资料和定位')).toBeVisible();
+      await page.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
+      expect(batches.flat().filter(path => path === 'opc.read')).toHaveLength(1);
+      expect(errors).toEqual([]);
+    } finally { release(); await close(); }
+  }
+}, 30000);

@@ -325,12 +325,13 @@ async function routeRequest(request: NextRequest): Promise<NextResponse> {
     }
   );
 
-  // 获取用户会话
+  // The maintenance flag uses its own client. Only the admin exception needs the verified user.
+  const workspaceMaintenance = pathname === '/app/workspace' ? isMaintenanceModeEnabled() : undefined;
   const { data: { user } } = await supabase.auth.getUser();
   // API handlers enforce their own maintenance policy. Other APIs still receive refreshed cookies.
   if (pathname === '/api' || pathname.startsWith('/api/')) return supabaseResponse;
   const userIsVerified = isEmailVerified(user);
-  const maintenanceModeEnabled = await isMaintenanceModeEnabled();
+  const maintenanceModeEnabled = await (workspaceMaintenance ?? isMaintenanceModeEnabled());
   let isAdminUser = false;
 
   if (maintenanceModeEnabled && user) {

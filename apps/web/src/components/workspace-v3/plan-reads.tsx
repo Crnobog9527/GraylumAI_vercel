@@ -1,0 +1,47 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { createContext, useMemo, type ReactNode } from 'react';
+import { trpc } from '@/trpc/client';
+import { useDelayedRefresh, useGoalReads, useNavigationRefresh } from './account-reads';
+import { DirectoryReads, useWorkLibrary, WorkLibrary } from './directory-reads';
+import { WorkspaceLoading } from './workspace-loading';
+import { withWorkNames } from './writing/model';
+import { useWorkspaceHistory } from './workspace-history';
+import type { WorkspaceView } from './workspace-url';
+
+function usePlan(businessId: string, editing: boolean) {
+  const query = trpc.growth.summary.useQuery({ businessId }, {
+    refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
+  });
+  const hasWorks = query.isFetchedAfterMount && query.data?.businessId === businessId
+    && (query.data.slots.some(slot => !!slot.workItemId) || !!query.data.independentWorks?.length);
+  const library = useWorkLibrary(editing);
+  const delayed = useDelayedRefresh(library);
+  const verified = library.isFetchedAfterMount && (!library.isError || delayed);
+  const failed = hasWorks && !verified && library.isError;
+  const names = !hasWorks ? undefined : verified && library.data ? library.data
+    : failed ? '作品名暂不可用' : '正在读取作品名…';
+  const facts = useMemo(() => query.data && withWorkNames(query.data, names), [query.data, names]);
+  return { query, facts, library, retryNames: failed ? () => void library.refetch() : undefined };
+}
+
+export const Plan = createContext<ReturnType<typeof usePlan> | null>(null);
+
+export function PlanReads({ businessId, view, admitted, children }: {
+  businessId: string; view?: WorkspaceView; admitted: boolean; children: ReactNode;
+}) {
+  const { search } = useWorkspaceHistory();
+  const editing = view?.tab === 'works' && !!new URLSearchParams(search).get('slot');
+  const { membership, profile, brands, grant } = useGoalReads();
+  const plan = usePlan(businessId, editing);
+  const { query, library } = plan;
+  const visit = view ? view.tab + ':' + view.platform : '';
+  useNavigationRefresh(visit, [membership, profile, brands, grant, query, library]);
+  const facts = query.isFetchedAfterMount && query.data?.businessId === businessId ? plan.facts : undefined;
+  const content = !query.isFetchedAfterMount && !query.isError
+    ? <WorkspaceLoading label="正在读取目标和计划…" /> : children;
+  return <Plan.Provider value={plan}>
+    <WorkLibrary.Provider value={library}>
+      {view && admitted ? <DirectoryReads facts={facts} view={view} visit={visit}>{content}</DirectoryReads> : children}
+    </WorkLibrary.Provider>
+  </Plan.Provider>;
+}

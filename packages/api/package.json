@@ -50,6 +50,7 @@
     "./src/services/analytics/a7s": "./src/services/analytics/a7s.ts",
     "./src/services/artifacts/public": "./src/services/artifacts/public.ts",
     "./src/services/artifacts/chat": "./src/services/artifacts/chat.ts",
+    "./src/shared/libraryGrants": "./src/shared/libraryGrants.ts",
     "./src/shared/opcRequests": "./src/shared/opcRequests.ts",
     "./src/shared/mainlandPhone": "./src/shared/mainlandPhone.ts",
     "./src/shared/publishMonitorManual": "./src/shared/publishMonitorManual.ts",
