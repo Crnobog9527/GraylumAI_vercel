@@ -16,3 +16,5 @@ export type { LegacyPreview, LegacyConfirm, BasisDetailKey, BasisDetail, Platfor
   Preparation, WorkBasisCommand } from './workBasis';
 export type { CanvasData, CanvasCommand, CanvasResult, WorkStart, StartPreview, AttemptPage, TargetReceipt } from './workCanvas';
 export type { ScheduleRow, ScheduleWall, ScheduleChange, ScheduleProposal, ScheduleData } from './schedule';
+
+export type { ArtworkKey, ArtworkSave, ArtworkPage, ArtworkChoices, ArtworkImage } from './artwork';

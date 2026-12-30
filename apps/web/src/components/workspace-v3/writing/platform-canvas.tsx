@@ -8,6 +8,7 @@ import { DraftButton, useDraftQuery } from '../schedule/calendar';
 import { calendarEnabled } from '../schedule/time';
 import { useWorkspaceLeaveGuard } from '../workspace-history';
 import { PLATFORMS } from '../platforms';
+import { ArtworkEntry } from './artwork';
 import { PlatformHashtags } from './platform-hashtags';
 import { CanvasView } from './canvas-view';
 import { Node } from './canvas-parts';
@@ -342,6 +343,8 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
           </details>}
           <label>简介<textarea aria-label="简介" disabled={disabled} rows={2} maxLength={5000} value={text('description')}
             onChange={e => update({ description: e.target.value })}/></label>
+          {t && io.media && !readOnly && <ArtworkEntry key={id + basis + ':' + generation}
+            data={data} target={t} detail={d} dirty={!!draft || basisDirty} disabled={disabled || unavailable} />}
           {t && !disabled && !basisDirty && d.content && t.version && t.state !== 'unavailable' && t.state !== 'locked' &&
             <PlatformHashtags key={id + basis} platform={t.platform} text={d.content} version={t.version} dirty={!!draft} final={d.final}
               apply={description => execute({ ...command(data), op: 'save', ...ref(d), action: 'edit', fields: { description } },

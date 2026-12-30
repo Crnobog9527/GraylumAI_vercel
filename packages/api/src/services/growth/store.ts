@@ -1,4 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { artworkChoices, artworkPage, artworkReceipt, type artworkHistory, type artworkPicker,
+  type artworkPreview, type ArtworkSave } from '../../shared/growth/artwork';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { basisDetail, type BasisDetailKey, cancelledRequest, preparation, platformBasisResult, sharedBasisResult,
   legacyPreview, type LegacyConfirm, platformHistory, type PlatformHistoryKey,
@@ -413,4 +415,35 @@ export async function readPlanReceipt(db: Db, actor: string, input: z.output<typ
   const { data, error } = await db.rpc('growth_plan_receipt', { a: actor, b: input.businessId, req: input.requestId });
   if (error) throw refused('growth_plan_receipt', error);
   return planReceipt.nullable().parse(data);
+}
+
+export function artwork(db: Db, actor: string) {
+  async function call<T>(name: 'growth_artwork_read' | 'growth_artwork_save', p: object, schema: z.ZodType<T>) {
+    const {data,error} = await db.rpc(name, {a:actor,p});
+    const parsed = error ? null : schema.safeParse(data);
+    if (!parsed?.success) throw refused(name,error);
+    return parsed.data;
+  }
+  const read = 'growth_artwork_read';
+  return {
+    history: (p:z.output<typeof artworkHistory>) => call(read,{...p,op:'history'},artworkPage),
+    choices: (p:z.output<typeof artworkPicker>) => call(read,{...p,op:'choices'},artworkChoices),
+    lookup: (requestId:string) => call(read,{requestId,op:'receipt'},artworkReceipt.nullable()),
+    save: (p:ArtworkSave) => call('growth_artwork_save',p,artworkReceipt),
+    async preview<T>(input:z.output<typeof artworkPreview>, sign:(id:string)=>Promise<T>) {
+      const {image,...key} = input;
+      const verify = async () => {
+        const page = await call(read,{...key,op:'choices',documentId:image.id},artworkChoices);
+        const current = page.items[0];
+        if (!current || current.id !== image.id || current.version !== image.version ||
+          current.accessRevision !== image.accessRevision || current.claimRevision !== image.claimRevision) {
+          throw new GrowthRefused('GROWTH_VERSION_CONFLICT');
+        }
+      };
+      await verify();
+      const result = await sign(image.id);
+      await verify();
+      return result;
+    },
+  };
 }

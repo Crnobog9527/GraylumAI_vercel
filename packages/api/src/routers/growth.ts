@@ -1,4 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { artworkHistory, artworkLookup, artworkPicker, artworkPreview, artworkSave } from '../shared/growth/artwork';
+import { artwork } from '../services/growth/store';
+import { libraryService } from '../services/library/service';
+import { imageConfig } from '../services/library/productionImage';
 import { historyListInput, historyList, historyInput, historyDetail, receiptInput } from '../shared/growth/history';
 import { transitionCommand, transitionDetail } from '../shared/growth/transition';
 import { confirmTransition, readStageHistory, readStageReceipts } from '../services/growth/store';
@@ -84,7 +88,18 @@ function requireDayTasks() {
 function requirePlanChanges() {
   if (!planChangesOn()) throw toTrpc(new GrowthRefused('GROWTH_OFF'));
 }
+const packaging = memberProcedure.use(({ctx,next}) => {
+  if (!imageConfig()) throw toTrpc(new GrowthRefused('GROWTH_OFF'));
+  return next({ctx:{...ctx, art:artwork(ctx.supabaseAdmin,ctx.profileId)}});
+});
+
 export const growthRouter = router({
+  artworkHistory: packaging.input(artworkHistory).query(({ctx,input}) => guarded(ctx.art.history(input))),
+  artworkChoices: packaging.input(artworkPicker).query(({ctx,input}) => guarded(ctx.art.choices(input))),
+  artworkReceipt: packaging.input(artworkLookup).query(({ctx,input}) => guarded(ctx.art.lookup(input.requestId))),
+  artworkSave: packaging.input(artworkSave).mutation(({ctx,input}) => guarded(ctx.art.save(input))),
+  artworkPreview: packaging.input(artworkPreview).mutation(({ctx,input}) =>
+    guarded(ctx.art.preview(input,id => libraryService(ctx.supabaseAdmin,ctx.profileId).signedUrl(id,true)))),
   planCalendar: growthProcedure.input(planKey).query(({ ctx, input }) => {
     requirePlanChanges();
     return guarded(readPlan(ctx.supabaseAdmin, ctx.profileId, input));

@@ -93,7 +93,8 @@ describe('growth router', () => {
   });
 
   it('is registered on the app router with every contract entry', () => {
-    expect(Object.keys(appRouter._def.procedures).filter(name => name.startsWith('growth.')).sort()).toEqual(['growth.acceptGoals', 'growth.attachPost',
+    expect(Object.keys(appRouter._def.procedures).filter(name => name.startsWith('growth.')).sort()).toEqual(['growth.acceptGoals',
+      'growth.artworkChoices', 'growth.artworkHistory', 'growth.artworkPreview', 'growth.artworkReceipt', 'growth.artworkSave', 'growth.attachPost',
       'growth.basisDetail', 'growth.canvas', 'growth.canvasPreview', 'growth.changeCanvas', 'growth.changeWorkBasis',
       'growth.confirmLegacyWork', 'growth.createCanvas', 'growth.dayApply', 'growth.dayReceipt', 'growth.decideReview',
       'growth.planCalendar', 'growth.planConfirm', 'growth.planPreview', 'growth.planReceipt', 'growth.platformHistory',
@@ -629,4 +630,17 @@ it('gates calendar edits locally, binds the actor and returns only an owned rece
       { client:'admin', name:'growth_plan_receipt', args:{ a:id(1), b:id(2), req:write.requestId } },
     ]);
   } finally { vi.unstubAllEnvs(); }
+});
+
+it('keeps all artwork routes closed outside isolated image runs', async () => {
+  const f = fixture();
+  const key = { ...write, workItemId:id(4),targetId:id(5),accountId:id(6),bindingId:id(7),selectedId:id(8),
+    manifestRevision:1,targetRevision:1 };
+  const {requestId,...scope} = key;
+  for (const task of [
+    f.caller.artworkReceipt({requestId}), f.caller.artworkHistory(scope), f.caller.artworkChoices(scope),
+    f.caller.artworkSave({...key,parentId:null,confirmed:true,action:'save',direction:'',images:[]}),
+    f.caller.artworkPreview({...scope,image:{id:id(10),version:1,accessRevision:1,claimRevision:null}}),
+  ]) await expect(task).rejects.toThrow('GROWTH_OFF');
+  expect(f.growthCalls()).toEqual([]);
 });
