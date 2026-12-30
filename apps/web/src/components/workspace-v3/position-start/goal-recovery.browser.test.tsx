@@ -358,3 +358,57 @@ it('retires an unanswered publish when the profile switches away and back', asyn
     expect(errors).toEqual([]);
   } finally { await close(); }
 },15000);
+
+for (const receipt of ['success','lost']) {
+  it.each(['platform','text','field','import','single','paste','untouched'])('auto-displayed D with %s and a '+receipt+' B receipt', async edit => {
+    const {page,close,errors}=await openTab(browser,html,{width:receipt==='success'?1440:1280});
+    try {
+      await delayReceipt(page,false);
+      const origin=page.url();
+      await page.evaluate("window.others=['D'];window.refreshList()");
+      const picker=page.getByLabel('选择定位记录');
+      await ui(picker).toHaveValue('draftD');
+      const field=button(page,'平台');
+      await ui(field).toBeVisible();
+      const answer=page.getByRole('textbox',{name:'回答教练'});
+      if (edit==='platform') {
+        await field.click();
+        await button(page,'YouTube').click();
+        await button(page,'就这些').click();
+        await ui(field).toContainText('YouTube');
+        await ui(page.getByText('正在填写 · 对标')).toBeVisible();
+      } else if (edit==='text') {
+        await answer.fill('D 的目标');
+      } else if (edit==='field') {
+        await page.getByRole('textbox',{name:'目标',exact:true}).fill('D 的目标');
+      } else if (edit!=='untouched') {
+        await button(page,'我已有定位').click();
+        await page.getByLabel('已有定位内容').fill(edit==='import'?'目标：D 的目标':'D 的目标');
+        if (edit==='import') await button(page,'填入这一步').click();
+        if (edit==='single') await button(page,'填入「目标」').click();
+      }
+      if (edit!=='untouched' && edit!=='paste') await ui(picker).toBeDisabled();
+      await page.evaluate(receipt==='success'?'window.delayed()':'window.drop()');
+      await settle(page);
+      expect(await page.evaluate('window.writes')).toBe(1);
+      if (edit==='untouched') {
+        await checkGoal(page);
+      } else {
+        expect(page.url()).toBe(origin);
+        await ui(picker).toHaveValue('draftD');
+        if (edit==='platform') {
+          await ui(field).toContainText('YouTube');
+          await answer.fill('D 的对标账号');
+          await ui(page.getByRole('textbox',{name:'对标',exact:true})).toHaveValue('D 的对标账号');
+          await ui(field).toContainText('YouTube');
+        } else if (edit==='paste') {
+          await ui(page.getByLabel('已有定位内容')).toHaveValue('D 的目标');
+        } else {
+          await ui(page.getByRole('textbox',{name:'目标',exact:true})).toHaveValue('D 的目标');
+        }
+        expect(page.url()).toBe(origin);
+      }
+      expect(errors).toEqual([]);
+    } finally { await close(); }
+  },15000);
+}

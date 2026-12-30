@@ -164,7 +164,7 @@ function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof
     ? <Pilot key={actor + (chosen?.draftId ?? '')} actor={actor} created={created}
         target={chosen && { draftId: chosen.draftId, businessId: chosen.businessId }}>{fallback}</Pilot>
     : fallback;
-  return <section className={s.canvas} aria-label="定位资料" onChangeCapture={() => abandon(chosen?.draftId)}>
+  return <section className={s.canvas} aria-label="定位资料">
     <header>
       <h2>梳理账号定位</h2><small>回答右边的问题，左边会自动填好</small>
       {chosen && !recovery && <select aria-label="选择定位记录" disabled={dirty || !!pending} value={chosen.draftId}
