@@ -14,6 +14,7 @@ export type Values = Record<string,string>;
 type Suggestion = { source:string; values:Values };
 type Thread = {
   draft:string; log:Exchange[]; interrupted?:string; values:Values; basis?:string;
+  history?:{question:string;options:Suggestion[];selected:number[]}[]; highlight?:string;
   pending?:{id:string; question:string; source:string};
   options:Suggestion[]; selected:number[]; accepted?:Values[]; notice?:string;
 };
@@ -78,12 +79,22 @@ export function useThread({actor,brand,work,platform,node,field,source,selection
     });
   }
   const thread={...current,values,accepted,proposed:stale ? undefined : selected?.values};
-  return {key,source,thread,stale,change,selection,toggle,
+  function restore() {
+    change(t=>{
+      const last=t.history?.at(-1);
+      if(!last || t.pending || t.interrupted || stale) return null;
+      const options=last.options;
+      const retained=suggestions(t,options.map(o=>o.values),source,selection).selected;
+      return {options,selected:retained,history:t.history?.slice(0,-1),accepted:undefined,
+        highlight:undefined,notice:'已撤回「'+last.question+'」，请核对选择。'};
+    });
+  }
+  return {key,source,thread,stale,change,selection,toggle,restore,
     choose:(verdict:Verdict)=>change(latest=>latest.pending || latest.interrupted ? null : decide(latest,source,verdict))};
 }
 
 type Conversation = ReturnType<typeof useThread>;
-type Answer = {reply:string; options?:Values[]; proposal?:Values; values?:Values; verdict?:Verdict};
+type Answer = {reply:string; highlight?:string; options?:Values[]; proposal?:Values; values?:Values; verdict?:Verdict};
 type Props = {
   chat: Conversation; role: string; subject: string; intro: string; quick: string[]; material: string;
   answer: (text:string) => Answer | Promise<Answer>;
@@ -135,6 +146,11 @@ function ConversationPanel({chat,role,subject,intro,quick,material,answer,select
           if(t.pending?.id!==id) return null;
           const choices=result.options ?? (result.proposal && [result.proposal]);
           return {pending:undefined,interrupted:undefined,notice:undefined,
+            highlight:result.highlight,
+            ...(choices && chat.selection && {
+              history:[...(t.history??[]),{question,options:t.options,selected:t.selected}],
+              accepted:undefined,
+            }),
             log:[...t.log,{question,reply:result.reply}],
             ...(choices && suggestions(t,choices,source,chat.selection)),
             ...(result.values && {values:result.values,basis:source}),

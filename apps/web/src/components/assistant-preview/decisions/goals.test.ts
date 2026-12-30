@@ -1,0 +1,67 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { expect, it } from 'vitest';
+import { analyze, allocate, collect, goalChoices } from './goals';
+import { sample, sequences } from './samples';
+import { schedule } from './schedule';
+
+const data = sample('上涨');
+const posts = collect(data);
+it('matches a single stage across a stage boundary and drops unauthorized and duplicate observations', () => {
+  expect(posts.map(p=>p.reach)).toEqual([900,1000,1100,10000,1500,1600,1700]);
+  const current = data.details[1];
+  const duplicate = {...current,posts:[...current.posts,{...current.posts[0],id:'unrelated',connectionId:'another'}]};
+  expect(collect({...data,details:[...data.details,duplicate,{...current,businessId:'other'}]})).toEqual(posts);
+  expect(collect({...data,details:[{...current,connections:[]}]})).toEqual([]);
+  expect(analyze(posts.map(p=>p.reach),1000)).toEqual(analyze(sequences.上涨,1000));
+});
+it('distinguishes missing values, genuine zero and threshold boundaries', () => {
+  expect(analyze([null,0,0,0,0],1000).kind).toBe('unknown');
+  expect(analyze([0,0,0,0,0],1000).kind).toBe('low');
+  expect(analyze([900,1000,1100,4999],1000).kind).toBe('unknown');
+  expect(analyze([900,1000,1100,5000],1000).kind).toBe('fresh');
+  expect(analyze([900,1000,1100,5000,6000,900],1000).wait).toBe(2);
+  expect(analyze([100,200,300,2999],200).kind).toBe('unknown');
+  expect(analyze([900,1000,1100,5000,1500,1500,1500],1250).kind).toBe('once');
+  expect(analyze([900,1000,1100,5000,1500,1500,1500],1000).kind).toBe('up');
+  expect(analyze([0,0,0,10000,2000,2000,2000],1000).kind).toBe('unknown');
+  expect(analyze([500,500,500,500,500],0).kind).toBe('unknown');
+});
+it('waits for three ordinary posts and leaves closed weeks untouched', () => {
+  for(const [n,s] of ['观察','再看两条','再看一条'].entries()) expect(analyze(sequences[s],1000).wait).toBe(3-n);
+  expect(goalChoices(data).map(o=>o.total)).toEqual(['15600','13800','12000']);
+  expect(goalChoices(data)[0].detail).toContain('3,000 / 3,000 / 4,800 / 4,800');
+  expect(goalChoices(sample('偶发'))[2].label).toContain('不建议');
+  expect(goalChoices(sample('仅一空位'))[0].label).toContain('1 条');
+  expect(goalChoices(sample('无空位'))[0].label).toContain('0 条');
+});
+it('handles five ordinary posts, missing reads and four samples', () => {
+  for(const [s,k] of Object.entries({五条上涨:'up',偏低:'low',临界:'normal',不足:'unknown',缺数:'unknown'}))
+    expect(analyze(sequences[s],1000).kind).toBe(k);
+});
+it('allocates the remaining total only and distinguishes platforms', () => {
+  expect(allocate(data,20000,'all')?.map(x=>x.total)).toEqual([15000,5000]);
+  expect(allocate(data,20000,'tiktok')?.map(x=>x.total)).toEqual([20000]);
+  expect(allocate(data,8100,'all')).toBeNull();
+  expect(allocate(data,20001,'all')?.reduce((n,x)=>n+x.total,0)).toBe(20000);
+  expect(allocate({...data,facts:{...data.facts,stage:null}},20000,'all')).toBeNull();
+});
+it('filters actual weekends and protects occupied slots and weekly capacity', () => {
+  expect(schedule(data,true,2).dates).toEqual(['2026-12-19','2026-12-20','2026-12-26','2026-12-27']);
+  expect(schedule(data,true,1).dates).toEqual(['2026-12-19','2026-12-26']);
+  expect(schedule(sample('无空位'),true,2).dates).toEqual([]);
+});
+
+it('projects later months using the remaining pace, not a ratio diluted by closed weeks',()=>{
+  expect(goalChoices(data)[0].detail).toContain('24,000、29,000');
+  expect(goalChoices(data)[1].detail).toContain('19,500、23,000');
+  expect(goalChoices(sample('少发'))[1].detail).toContain('还差 7,000');
+  expect(goalChoices(sample('缺数'))[0].detail).toContain('难度未知');
+});
+it('cannot infer a trend from simulated, undated, deleted or mixed-metric rows',()=>{
+  const current=data.details[1];
+  const source=current.posts[0];
+  const posts=[{...source,deleted:true},{...source,simulated:true},{...source,postedAt:''},
+    {...source,metric:'impressions' as const},{...source,platform:'x' as const}];
+  expect(collect({...data,details:[{...current,posts}]})).toEqual([]);
+  expect(collect({...data,details:[{...current,businessId:'B',posts:[source]}]})).toEqual([]);
+});

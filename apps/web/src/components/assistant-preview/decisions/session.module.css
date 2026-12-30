@@ -1,0 +1,39 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.stage { background:#e8e8e5; min-height:100vh; padding:0 24px 24px; color:#242424; font:14px/1.55 system-ui,sans-serif }
+.stage nav,.head,.foot { display:flex; align-items:center; gap:12px; padding:14px 20px; flex-wrap:wrap }
+.stage nav { max-width:1080px; margin:auto }
+.stage nav span,.head span,.foot span { font-size:13px; color:#656460 }
+.stage nav span { margin-right:auto }
+.stage button,.stage select,.dialog button { cursor:pointer; font:inherit }
+.stage nav button,.stage select,.foot button,.context button { border:1px solid #dededa; background:white; border-radius:9px; padding:6px 10px }
+.stage button:disabled,.dialog button:disabled { cursor:default; opacity:.68 }
+.list button:disabled[aria-pressed=true] { opacity:1 }
+.dialog,.menu { background:white; border-radius:18px; margin:clamp(14px,5vh,54px) auto 0; max-width:1040px; box-shadow:0 10px 38px #342d2314 }
+.menu { max-width:690px; padding:24px 32px }
+.menu h1 { font-size:22px; font-weight:600; margin-bottom:6px }
+.menu p { margin-bottom:16px; color:#646460 }
+.menu button { display:flex; justify-content:space-between; border-top:1px solid #eee; width:100%; padding:11px 4px }
+.menu button:hover,.list button:hover:enabled,.fields button:hover { background:#f8f8f6 }
+.dialog { height:min(760px,calc(100vh - 148px)); display:flex; flex-direction:column; min-height:520px; overflow:hidden }
+.head { border-bottom:1px solid #eee }
+.head h2 { font-size:17px; font-weight:600 }
+.head button { font-size:21px; margin-left:auto; line-height:1; padding:4px; color:#666 }
+.body { display:grid; grid-template-columns:1.17fr 1fr; padding:20px; gap:12px; flex:1; min-height:0 }
+.left { overflow:auto; min-width:0; overflow-wrap:anywhere }
+.context,.list small,.list b { white-space:pre-line; display:block }
+.context { background:#f7f6f3; padding:12px 14px; border-radius:10px; line-height:1.7; margin-bottom:10px }
+.context summary { cursor:pointer; font-weight:550 }
+.list,.fields { display:grid; gap:8px }
+.list button,.fields button { display:flex; text-align:left; gap:10px; border:1px solid #ddd; padding:12px; border-radius:11px }
+.list button[data-highlight=true] { border-color:#c79d50 }
+.list button[aria-pressed=true],.fields button[aria-pressed=true] { border-color:#246052; background:#edf6f2; color:#163f36 }
+.list b { font-weight:550 }
+.list small,.list em { color:#62615e; margin-top:4px; font-size:13px }
+.fields { grid-template-columns:1fr 1fr; margin-bottom:10px; gap:4px }
+.fields button { padding:6px; justify-content:space-between; font-size:12px; gap:3px }
+.fields small { color:#326258; white-space:nowrap }
+.foot { border-top:1px solid #eee; justify-content:flex-end }
+.foot button.primary { background:#232323; color:white; border-color:#232323 }
+.bars { display:flex; align-items:end; gap:5px; font-size:11px; margin:6px 0 }
+.bars span { flex:1; text-align:center }
+.bars i { display:block; background:#487d70; border-radius:4px 4px 0 0; margin:2px auto; width:70% }
