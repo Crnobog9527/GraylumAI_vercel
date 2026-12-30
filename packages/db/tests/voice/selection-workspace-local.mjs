@@ -29,13 +29,9 @@ try {
   const doc = (name,p='authored') => one('select voice_test.doc($1,$2,$3) did',a,name,p).then(r=>r.did);
   const chosen = await doc('CHOSEN'), skipped = await doc('OTHER'), personal = await doc('PRIVATE');
   await doc('REFERENCE','reference');
-  const assign = async did => {
-    if ((await one("select to_regprocedure('library_grant_write(uuid,jsonb)') is not null ok")).ok) {
-      return rpc(db,'library_grant_write',a,{kind:'scope',businessId:b,requestId:id(),id:did,version:1,revision:0,mode:'shared',targets:{}});
-    }
-    await db.query(`insert into library_item_scopes(actor_id,source_kind,source_id,document_id,business_id,source_version,source_purpose,access_mode)
-      values($1,'document',$2,$2,$3,1,'authored','shared')`,[a,did,b]);
-  };
+  const assign = (did,mode='shared',revision=0) => rpc(db,'library_grant_write',a,{
+    kind:'scope',businessId:b,requestId:id(),id:did,version:1,revision,mode,targets:{}
+  });
   await assign(chosen);
   await assign(skipped);
   const start = {kind:'start',requestId:id()};
@@ -76,7 +72,7 @@ try {
   assert.equal(prior.history.length,1);
   await apply({kind:'enable',revision:prior.revision,enabled:false});
   await assert.rejects(apply({kind:'enable',revision:prior.revision,enabled:true}),/VOICE_REVISION_CONFLICT/);
-  await db.query("update library_item_scopes set access_mode='private',revision=revision+1,access_revision=access_revision+1 where document_id=$1",[chosen]);
+  await assign(chosen,'private',1);
   const revoked = await state();
   assert.equal(revoked.confirmed,null);
   assert.equal(revoked.revoked.some(v=>v.id===version.id),true);

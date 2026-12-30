@@ -276,6 +276,13 @@ it('我的文风只提交当前品牌勾选的文章，断线查回原请求，�
     await start();
     await ui(page.getByText('拉坯',{exact:true})).toBeVisible();
     await ui(page.getByText('别的品牌',{exact:true})).toHaveCount(0);
+    const brand = page.getByRole('combobox',{name:'文章所属品牌'});
+    await brand.selectOption('b2');
+    await page.getByRole('checkbox',{name:/别的品牌/}).click();
+    await start();
+    await ui(brand).toHaveValue('b2');
+    await ui(page.getByRole('checkbox',{name:/别的品牌/})).not.toBeChecked();
+    await brand.selectOption('b1');
     expect(writes).toEqual([]);
     await page.getByRole('checkbox',{name:/拉坯/}).click();
     await page.getByRole('button',{name:/预览所选文章/}).click();

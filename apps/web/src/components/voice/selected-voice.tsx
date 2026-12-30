@@ -37,8 +37,12 @@ export function SelectedVoice(props: Props) {
   return <Selection key={key} {...props} />;
 }
 
-function Selection({ state, accountNames, preview, submit, compare }: Props) {
-  const [brand, choose] = useState('');
+function Selection({ scopeKey, state, accountNames, preview, submit, compare }: Props) {
+  const brandKey = 'voice:selected-brand:' + scopeKey;
+  const [brand, choose] = useState(() => {
+    try { return sessionStorage.getItem(brandKey) ?? ''; }
+    catch { return ''; }
+  });
   const brands = state.brands ?? [];
   const businessId = brands.find(b=>b.id===brand)?.id ?? state.documents[0]?.businessId ?? brands[0]?.id ?? '';
   const documents = state.documents.filter(d=>!d.businessId || d.businessId===businessId);
@@ -190,6 +194,8 @@ function Selection({ state, accountNames, preview, submit, compare }: Props) {
       <h2>选择你写的文章</h2>
       <p className={styles.hint}>只学习勾选的文章，最多 {MAX_PREFERRED} 篇。参考资料和未授权的文章不会出现在这里。</p>
       {!!brands.length && <label>文章所属品牌 <select disabled={locked} value={businessId} onChange={e=>{
+        try { sessionStorage.setItem(brandKey, e.target.value); }
+        catch { /* Storage is optional. Keep selection usable in memory. */ }
         choose(e.target.value); setIds([]); setPlan(undefined); setFailure(undefined);
       }}>{brands.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}
       <ul className={styles.docs}>{documents.map(d => <li key={d.id}><label>
