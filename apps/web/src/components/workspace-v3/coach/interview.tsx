@@ -85,14 +85,38 @@ export function Dialogue({ session }: { session: Session }) {
   </div>;
 }
 
-export function SendStatus({ session }: { session: Session }) {
+export function SendStatus({ session, loading = false }: { session: Session; loading?: boolean }) {
   const { live, busy, problem, blocked, sync } = session;
   const retryChoice = session.retryable === 'choice';
   const atCard = blocked && live?.choice;
   const notice = useRef<HTMLDivElement>(null);
+  const moved = useRef(false);
   useEffect(() => {
-    if (atCard) notice.current?.scrollIntoView({ block: 'center' });
-  }, [atCard, retryChoice]);
+    const node = notice.current;
+    if (!atCard || !node || moved.current) return;
+    // After reload the benchmark table above this notice may arrive later than the turn.
+    // Wait for the research reads and a quiet layout, then leave scrolling to the user.
+    let timer: number;
+    const cancel = () => { moved.current = true; };
+    const settle = () => {
+      window.clearTimeout(timer);
+      if (!loading && !moved.current) timer = window.setTimeout(() => {
+        if (moved.current) return;
+        moved.current = true;
+        node.scrollIntoView({ block: 'center' });
+      }, 100);
+    };
+    const resize = new ResizeObserver(settle);
+    resize.observe(node.closest('section') ?? node);
+    window.addEventListener('wheel', cancel);
+    window.addEventListener('touchmove', cancel);
+    return () => {
+      window.clearTimeout(timer);
+      resize.disconnect();
+      window.removeEventListener('wheel', cancel);
+      window.removeEventListener('touchmove', cancel);
+    };
+  }, [atCard, loading]);
   return (
     <div ref={notice} id={atCard ? 'coach-choice' : undefined} role="status" className={retryChoice ? s.status + ' ' + s.row : s.status}>
       {blocked ? problem : live?.phase || busy || problem}

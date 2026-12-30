@@ -58,7 +58,7 @@ const doc=()=>({executionId:state.report.requestId,body:state.body||body,revisio
 const api=(path,input)=>{
   const stepId=stepIds[Math.min(state.count,2)];
   const cycle=state.cycle||0;
-  const shortfall={rounds:state.qualified?2:0,qualified:state.qualified,card:state.qualified===1||(state.choice==='generate'&&!params.has('nocard'))?{cardId:id(81+cycle),required:3,offeredQualified:1,
+  const shortfall={rounds:state.qualified?2:0,qualified:state.qualified,card:state.qualified===1||(state.choice&&!params.has('nocard'))?{cardId:id(81+cycle),required:3,offeredQualified:1,
     offeredRounds:2,confirmationId:state.choice?id(90+cycle):null,choice:state.choice||null,chosenQualified:state.choice?1:null}:null};
   switch(path){
     case 'getUserProfile':return {id:actor};
@@ -193,6 +193,7 @@ const client=trpc.createClient({links:[httpLink({url:'/trpc',fetch:async(url,ini
   const u=new URL(url,location.href);
   if(params.has('keywords')&&u.pathname.endsWith('.shortfall'))await new Promise(r=>setTimeout(r,300));
   const path=u.pathname.split('.').pop();
+  if(params.has('layoutlag')&&['benchmarks','cards'].includes(path))await new Promise(r=>setTimeout(r,620));
   if(path==='read'&&state.finalized&&params.has('lag'))await new Promise(r=>setTimeout(r,250));
   const result=await transaction(()=>api(path,JSON.parse(init.body||u.searchParams.get('input')||'null')));
   if(path==='information'&&params.has('notelag'))await new Promise(r=>setTimeout(r,1500));
@@ -964,3 +965,97 @@ it('never offers a pending keyword payment while loading a remotely confirmed st
     expect(await p.locator('body').getAttribute('data-stale-payment')).toBeNull();
   }finally{await close()}
 },25000);
+
+for(const scenario of ['enough','generate-first','keywords-first','continue-enough','third']) {
+  it('restores only the latest choice: '+scenario,async()=>{
+    const {page:p,close}=await start(390,'?second&keywords&short&cardfail&shared='+scenario);
+    try{
+      await button(p,/开始诊断与对标/).click();
+      await button(p,/继续搜索对标账号/).click();
+      const keyword=async()=>button(p,/确认关键词/).click();
+      const chooseExisting=async()=>{
+        await p.getByRole('radio',{name:/用现有 1 个/}).check();
+        await button(p,/确认选择/).click();
+      };
+      if(scenario==='keywords-first'){
+        await keyword();await ui(pay(p)).toBeEnabled();await chooseExisting();
+      }else if(scenario==='generate-first'){
+        await chooseExisting();await ui(pay(p)).toBeEnabled();await keyword();
+      }else{
+        if(scenario==='continue-enough')await button(p,/确认选择/).click();
+        await sendText(p,'补足对标');
+        await ui(p.getByText(/已核实 3 个/)).toBeVisible();
+        if(scenario==='third'){
+          await button(p,/核对无误/).click();
+          await button(p,/讨论定位与执行方案/).click();
+        }
+        if(scenario!=='continue-enough')await keyword();
+      }
+      const expected=scenario==='keywords-first'?/我选择先用现有的/:scenario==='continue-enough'?/我选择继续找对标账号/:/我确认了这些关键词/;
+      const verify=async(tab:Page)=>{
+        await ui(pay(tab)).toBeEnabled();
+        await ui(pay(tab).locator('..')).toContainText(expected);
+      };
+      await verify(p);
+      await p.reload();await verify(p);
+      const q=await another(p);await verify(q);
+      await pay(q).click();
+      await verify(q);await q.reload();await verify(q);
+      await pay(q).dblclick();
+      await sentOnce(q,'另一个窗口');
+      await p.reload();
+      await ui(p.getByRole('log').getByText(expected)).toHaveCount(1);
+      await ui(pay(p)).toHaveCount(0);
+      const saved=await p.evaluate(key=>JSON.parse(localStorage['coach-test:'+key]),scenario);
+      const attempts=saved.posts.filter((x:{text:string})=>choiceText.test(x.text));
+      expect(attempts).toHaveLength(2);
+      expect(attempts.every((x:{text:string})=>expected.test(x.text))).toBe(true);
+    }finally{await close()}
+  },30000);
+}
+for(const kind of ['short','keywords'])it('scrolls to the restored retry once after layout: '+kind,async()=>{
+  const {page:p,close}=await start(390,'?second&cardunknown&layoutlag&'+kind);
+  try{
+    await choose(p,kind);
+    await pay(p).click();
+    await ui(retry(p)).toBeEnabled();
+    await p.addInitScript(()=>{
+      const original=Element.prototype.scrollIntoView;
+      Element.prototype.scrollIntoView=function(options){
+        if(this.id==='coach-choice')document.body.dataset.moves=String(Number(document.body.dataset.moves||0)+1);
+        original.call(this,options);
+      };
+    });
+    await p.reload();
+    await ui(retry(p)).toBeEnabled();
+    await ui(p.getByText(kind==='short'?/已分析 24 条作品/:/生日蛋糕/).first()).toBeVisible();
+    const area=p.locator('#coach-choice');
+    await ui(area).toBeInViewport({ratio:1});
+    await ui(p.locator('body')).toHaveAttribute('data-moves','1');
+    await p.waitForTimeout(850);
+    await ui(area).toBeInViewport({ratio:1});
+    await p.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
+    await p.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await p.waitForTimeout(1900);
+    expect(await p.locator('body').getAttribute('data-moves')).toBe('1');
+    expect(await p.evaluate(()=>window.scrollY)).toBe(0);
+    await retry(p).click();
+    await sentOnce(p);
+  }finally{await close()}
+},25000);
+
+it('keeps the latest choice when a previous shortfall read finishes late',async()=>{
+  const {page:p,close}=await start(390,'?second&keywords&short&shared=fast');
+  try{
+    await button(p,/开始诊断与对标/).click();
+    await button(p,/继续搜索对标账号/).click();
+    await p.getByRole('radio',{name:/用现有 1 个/}).check();
+    await button(p,/确认选择/).click();
+    await button(p,/确认关键词/).click();
+    await ui(pay(p)).toBeEnabled();
+    await p.waitForTimeout(700);
+    await ui(pay(p).locator('..')).toContainText(/我确认了这些关键词/);
+    await p.reload();
+    await ui(pay(p).locator('..')).toContainText(/我确认了这些关键词/);
+  }finally{await close()}
+},20000);

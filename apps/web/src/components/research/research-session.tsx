@@ -162,9 +162,10 @@ export function ResearchSessionBenchmarks({ sessionId, disabled = false, onRefre
  * The shortfall choice card (0320), once the host offered it. The choice is stored once; `onChosen` then lets the
  * page tell the coach what the user picked.
  */
-export function ResearchShortfallCard({ sessionId, disabled, onChosen }: {
+export function ResearchShortfallCard({ sessionId, disabled, onChosen, onStored }: {
   sessionId: string;
   disabled: boolean;
+  onStored?: (id: string) => void;
   onChosen?: (choice: ShortfallChoice, qualified: number, id: string) => void;
 }) {
   const utils = trpc.useUtils();
@@ -175,6 +176,8 @@ export function ResearchShortfallCard({ sessionId, disabled, onChosen }: {
   return (
     <ShortfallCardView card={card} disabled={disabled} onChoose={async choice => {
       const saved = await choose.mutateAsync({ cardId: card.cardId, choice });
+      // Record the receipt before a slow refetch can overtake a newer confirmation.
+      if (saved.confirmationId) onStored?.(saved.confirmationId);
       await utils.research.shortfall.invalidate({ sessionId });
       await utils.runtime.reportPreflight.invalidate({ sessionId });
       onChosen?.(choice, saved.chosenQualified ?? card.offeredQualified, saved.confirmationId ?? card.cardId);
@@ -191,9 +194,11 @@ export const SETTLE_REREAD_MS = [1500, 4000, 9000] as const;
  * `onSend` sends one mentor message on the page's behalf: after a card is confirmed, and for a refresh (with the
  * one-time grant the host issued).
  */
-export function ResearchSessionPanel({ settledTurns, onSend, continuation = null, autoContinue, tablePlaced, ...props }:
+export function ResearchSessionPanel({ settledTurns, onSend, continuation = null, autoContinue, tablePlaced, onShortfallStored, ...props }:
   Omit<Parameters<typeof ResearchSessionCards>[0], "onConfirmed"> & {
   tablePlaced?: boolean;
+  /** Manual send: keep the receipt immediately instead of sending after the refresh. */
+  onShortfallStored?: (id: string) => void;
   settledTurns: number;
   onSend: (text: string, researchRefreshId?: string, confirmationId?: string) => void | Promise<void>;
   /** The host's latest "the discovery round goes on" signal (`useResearchCalls().continuation`). */
@@ -275,7 +280,8 @@ export function ResearchSessionPanel({ settledTurns, onSend, continuation = null
         void onSend(researchConfirmedInput(confirmation), undefined, confirmation.confirmationId);
       }}/>
       <ResearchShortfallCard sessionId={sessionId} disabled={Boolean(props.disabled)}
-        onChosen={(choice, qualified, id) => {
+        onStored={onShortfallStored}
+        onChosen={onShortfallStored ? undefined : (choice, qualified, id) => {
           void onSend(shortfallChoiceInput(choice, qualified), undefined, id);
         }}/>
       {!tablePlaced && <ResearchSessionBenchmarks sessionId={sessionId} disabled={Boolean(props.disabled)}

@@ -2,6 +2,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useIsFetching, useIsMutating } from '@tanstack/react-query';
+import { getMutationKey, getQueryKey } from '@trpc/react-query';
+import { choiceForStep, readLatest, rememberLatest, type Choice } from './choice';
 import { trpc } from '@/trpc/client';
 import { ResearchSessionBenchmarks, ResearchSessionPanel } from '@/components/research/research-session';
 import { AUTO_CONTINUE_INPUT, storedUnfinishedRound, researchConfirmedInput,
@@ -67,7 +70,7 @@ function Phase({ id, io, stepIds, step, minimum, select, published }: Props & { 
         {!done && Object.keys(draft.information[step]?.values ?? {}).length > 0 && '本步笔记待复核，请对照前面确认的信息。'}</p>}
       {index > 0 && !done && <Corrections session={session} />}
       {index === 0 || done ? <Notes session={session} /> :
-        <Research verify={async () => {
+        <Research identity={id} verify={async () => {
           const fresh = await status.refetch();
           return fresh.isSuccess && !!enough(fresh.data);
         }} compact={index === 2} verified={verified} session={session} minimum={minimum} active={active} />}
@@ -91,8 +94,8 @@ function Corrections({ session }: { session: Session }) {
     </section>);
 }
 
-function Research({ session, minimum, active, verified, compact, verify }: {
-  verify: () => Promise<boolean>;
+function Research({ identity, session, minimum, active, verified, compact, verify }: {
+  identity: Identity; verify: () => Promise<boolean>;
   session: Session; minimum: number; active: boolean; verified: boolean; compact: boolean;
 }) {
   const { draft, log } = session.data!;
@@ -100,23 +103,39 @@ function Research({ session, minimum, active, verified, compact, verify }: {
   const status = trpc.research.shortfall.useQuery(input, { staleTime: 0, retry: false });
   const round = trpc.research.unfinishedRound.useQuery(input, { staleTime: 0, retry: false });
   const cards = trpc.research.cards.useQuery(input, { staleTime: 0, retry: false });
-  const last = toSessionCards((cards.data?.items ?? []) as StoredCard[]).at(-1)?.confirmation;
-  const [selection, suggest] = useState<{ text: string; id: string }>();
-  // Check the whole round, including successful retries from other tabs.
-  // Do not offer a carried-over payment while the new step is still checking its evidence.
+  const step = compact ? 3 : 2;
+  const { actor, businessId, draftId, sessionId, roundId } = identity;
+  const key = ['coach-choice', actor, businessId, draftId, sessionId, roundId].join(':');
+  const [latest, setLatest] = useState(() => readLatest(key));
+  const remember = (id: string) => {
+    const record = { id, step } as const;
+    setLatest(record);
+    rememberLatest(key, record);
+  };
+  const utils = trpc.useUtils();
+  useEffect(() => {
+    const refresh = (event: StorageEvent) => {
+      if (event.key !== key) return;
+      setLatest(readLatest(key));
+      void utils.research.cards.invalidate({ sessionId });
+      void utils.research.shortfall.invalidate({ sessionId });
+    };
+    window.addEventListener('storage', refresh);
+    return () => window.removeEventListener('storage', refresh);
+  }, [key, sessionId, utils]);
+  const confirming = useIsMutating({ mutationKey: getMutationKey(trpc.research.confirmCard) });
+  const choosing = useIsMutating({ mutationKey: getMutationKey(trpc.research.chooseShortfall) });
+  const loading = useIsFetching({ queryKey: getQueryKey(trpc.research) });
   const result = status.isFetchedAfterMount && !status.isError ? status.data : undefined;
   const shortage = result?.card;
-  // Choosing existing samples satisfies the evidence gate before the separate paid message is sent.
-  const resumed = shortage && shortage.choice && shortage.confirmationId && !log.choiceSent(shortage.confirmationId)
-    && (shortage.choice === 'generate' ? !compact && result && result.qualified < minimum : !verified)
-    ? { text: shortfallChoiceInput(shortage.choice, shortage.chosenQualified ?? shortage.offeredQualified), id: shortage.confirmationId }
-    : undefined;
-  const restored = cards.isFetchedAfterMount && !cards.isError && last
-    ? { text: researchConfirmedInput(last), id: last.confirmationId } : undefined;
-  // Never let the local click override the current shortfall count or revive a previous step's choice.
-  const local = selection && selection.id !== shortage?.confirmationId ? selection : undefined;
-  const choice = verified ? resumed : local ?? resumed ?? restored;
-  const suggestion = result && choice && !log.choiceSent(choice.id) ? choice : undefined;
+  const choices: Choice[] = toSessionCards((cards.data?.items ?? []) as StoredCard[]).flatMap(({ confirmation }) =>
+    confirmation ? [{ id: confirmation.confirmationId, kind: confirmation.kind, text: researchConfirmedInput(confirmation) }] : []);
+  if (shortage?.choice && shortage.confirmationId) choices.push({
+    kind: shortage.choice, id: shortage.confirmationId,
+    text: shortfallChoiceInput(shortage.choice, shortage.chosenQualified ?? shortage.offeredQualified),
+  });
+  const suggestion = result && cards.isFetchedAfterMount && !cards.isError
+    ? choiceForStep(choices, latest, step, result.qualified >= minimum, log.choiceSent, session.blocked) : undefined;
   const disabled = !active || session.disabled || !!session.edit;
   const table = <ResearchSessionBenchmarks {...input} disabled interactiveSources note="点击数字旁的编号可查看对应来源。未查到的数据不按零计算。" />;
   const continuation = round.isFetchedAfterMount && !round.isError && storedUnfinishedRound(round.data);
@@ -128,16 +147,21 @@ function Research({ session, minimum, active, verified, compact, verify }: {
         : result && <p role="status">已核实 {result.qualified} 个合格账号，报告需要 {minimum} 个。有效查询 {result.rounds} 轮。
           {!verified && '请补充对标或核对下方选择，之后再确认本步。'}</p>}
       <ResearchSessionPanel {...input} tablePlaced disabled={disabled} settledTurns={log.messages.length}
-        onSend={(text, _, id) => { if (id) suggest({ text, id }); }} />
+        onShortfallStored={remember} onSend={(_, __, id) => { if (id) remember(id); }} />
       {compact && verified
         ? <details><summary>回看对标数据与来源</summary>{table}</details>
         : table}
       <div className={s.panel}>
         {suggestion && <p>{suggestion.text}</p>}
-        {suggestion && <button type="button" disabled={disabled} onClick={() => {
-          session.send(suggestion.text, undefined, 'ask', suggestion.id); suggest(undefined);
+        {suggestion && <button type="button" disabled={disabled || !!choosing || !!confirming || suggestion.action === 'locked'} onClick={() => {
+          const current = readLatest(key);
+          if (current && (current.step !== step || current.id !== suggestion.id)) {
+            setLatest(current);
+            return;
+          }
+          session.send(suggestion.text, undefined, 'ask', suggestion.id);
         }}>将选择发给教练 · 消耗积分</button>}
-        {active && session.blocked && session.live?.choice && <SendStatus session={session} />}
+        {active && session.blocked && session.live?.choice && <SendStatus session={session} loading={!!loading} />}
         {continuation && <button type="button" disabled={disabled || round.isFetching}
           onClick={() => session.send(AUTO_CONTINUE_INPUT, undefined, 'ask')}>继续搜索对标账号 · 消耗积分</button>}
       </div>
