@@ -35,19 +35,22 @@ export async function conversation(sessionId: string, roundId: string, stepId: s
 }
 
 export type Log = Awaited<ReturnType<typeof conversation>>;
-export type Pending = { preview?: string; confirmationId?: string; search?: boolean; requestId: string; text: string; turnId?: number; version: number;
+export type Pending = { refusedTurn?: number; preview?: string; confirmationId?: string; search?: boolean; requestId: string; text: string;
+  turnId?: number; version: number;
   answer?: { sourceSeq: number; optionIndex?: number } };
 export function recovery(log: Log, pending?: Pending) {
   if (log.active) return log.active.state === 'paused' ? 'paused' : 'running';
   if (!pending) return 'idle';
   if (pending.confirmationId && log.choiceSent(pending.confirmationId)) return 'saved';
   if (log.messages.some(m => m.requests.includes(pending.requestId))) return 'saved';
-  if (pending.turnId && log.last) {
-    if (log.last.failureCode === 'resumed') return 'unknown';
-    if (log.last.turnId === pending.turnId && log.last.closeKind !== 'completed'
-      && (log.last.failureCode || log.last.closeKind === 'interrupted' || log.last.closeKind === 'failed')) return 'failed';
-    if (log.last.turnId > pending.turnId) return 'failed';
-  }
+  const last = log.last;
+  // A terminal error on this exact stream plus a later saved exchange proves the
+  // original turn is over. A missing opened event or an unrelated close does not.
+  if (pending.turnId && pending.refusedTurn === pending.turnId && last && last.turnId > pending.turnId
+    && (pending.confirmationId || (last.closeKind === 'completed' && !last.rootRequestId))) return 'failed';
+  if (last && last.failureCode !== 'resumed' && last.closeKind !== 'completed'
+    && (last.rootRequestId ? last.rootRequestId === pending.requestId : last.turnId === pending.turnId)
+    && (last.failureCode || last.closeKind === 'interrupted' || last.closeKind === 'failed')) return 'failed';
   return 'unknown';
 }
 

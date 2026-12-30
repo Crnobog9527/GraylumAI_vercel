@@ -106,9 +106,9 @@ function Editor({ session, edit, title, latest }: { session: Session; edit: Edit
     <label><input type="checkbox" checked={edit.defer} disabled={session.busy === '正在保存笔记…'}
       onChange={e => update({ defer: e.target.checked })} />
       暂缓这一项，请在上面说明原因</label>
-    <small>{edit.text.length} / 400 字 · 保存不会发起新对话</small>
     <PauseWarning session={session} />
-    {!stale && session.problem && <p role="alert">{session.problem}</p>}
+    {!stale && session.problem ? <small role="alert">{session.problem}</small>
+      : <small>{edit.text.length} / 400 字 · 保存不会发起新对话</small>}
     <div className={s.links}>
       {stale ? <button type="button" disabled={disabled} onClick={() => update({ version: latest })}>对照后保留我的输入</button>
         : <button type="button" className={s.primary} disabled={disabled || !edit.text.trim() || edit.text.length > 400}

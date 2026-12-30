@@ -13,6 +13,17 @@ const deps = (rpc: (...args: never[]) => Promise<unknown> = async () => ({ data:
   clients: { read: { rpc }, write: { rpc: vi.fn() } } as unknown as TurnClients, ...over });
 
 describe('GET /api/turn: the refresh-recovery read (V2-5b, #595)', () => {
+  it('resolves only the authenticated coach session last closed mentor request',async()=>{
+    const lastTurn={kind:'mentor',turnId:8,closeKind:'failed',failureCode:'coach_step_changed',settlement:'done',chargedCredits:0,closedAt:'t'};
+    const closed = {...lastTurn, failureCode:'coach_step_changed:'+SESSION};
+    const rpc=vi.fn(async ()=>({data:{...view,activeTurn:null,lastTurn:closed},error:null}));
+    const normal=await handleTurnView(get('?sessionId='+SESSION),deps(rpc));
+    expect((await normal.json()).lastTurn).toEqual(lastTurn);
+    expect(rpc).toHaveBeenCalledTimes(2);
+    const coach=await handleTurnView(get('?coach=1&sessionId='+SESSION),deps(rpc));
+    expect((await coach.json()).lastTurn).toEqual({...lastTurn,rootRequestId:SESSION});
+    expect(rpc).toHaveBeenCalledTimes(4);
+  });
   it('reads the running turn on the read client for the signed-in account', async () => {
     const rpc = vi.fn(async () => ({ data: view, error: null }));
     const res = await handleTurnView(get(`?sessionId=${SESSION}&afterSeq=4`), deps(rpc));

@@ -138,6 +138,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
       setData(next);
       const { last, messages } = next.log;
       const lastSeq = messages.at(-1)?.seq;
+      if (p && last?.rootRequestId === p.requestId && !next.log.active) p.turnId = last.turnId;
       const state = recovery(next.log, p);
       // A stream error after opening cannot prove that the closing write succeeded.
       const unknown = state === 'unknown' && (!!p?.turnId || !failure);
@@ -176,7 +177,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
             const unsent = words.current ? p.text + '\n' + words.current : p.text;
             write(unsent);
           }
-          const stored = last && (last.turnId === p.turnId || (p.preview !== undefined && last.turnId > (p.turnId ?? 0)))
+          const stored = last && last.turnId === p.turnId
             ? last.failureCode : null;
           const code = (p.preview !== undefined && stored) || failure || stored || '';
           const atCard = !!(p.confirmationId || p.search);
@@ -283,7 +284,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     catch {
       const latest = await restore();
       if (latest && !latest.recoveredNote && !latest.draft.stepConfirmation[latest.stepId]?.stepConfirmed)
-        warn('未能核对操作结果。请查看最新笔记，输入仍保留。');
+        warn('未能核对操作结果，输入仍保留。');
     } finally { lock.current = false; status(''); }
   };
 
@@ -375,6 +376,11 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     const end = result.state === 'finished' ? result.last : undefined;
     const failure = result.state === 'refused' && result.status < 500 && result.status !== 408 ? result.code
       : end?.type === 'error' && end.code !== 'TURN_REQUEST_REPLAYED' ? end.code : undefined;
+    if (end?.type === 'error' && end.turnId && end.turnId === item.turnId
+      && ((failure && failure !== 'TURN_PAUSED_FOR_CREDITS') || (item.confirmationId && end.code === 'TURN_REQUEST_REPLAYED'))) {
+      item.refusedTurn = end.turnId;
+      sessionStorage.setItem(key + ':pending', JSON.stringify(item));
+    }
     const next = await restore(failure);
     if (next && item.confirmationId && end?.type === 'error' && end.code === 'TURN_REQUEST_REPLAYED' && end.turnId === item.turnId
       && next.current === stepId && !next.draft.snapshot.steps[stepId]?.valid && next.draft.snapshot.steps[stepId]?.version === version

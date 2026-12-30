@@ -20,7 +20,8 @@ const turnView = z.object({
     coachPause: z.object({ revision: coachRevision.optional(), requestId: z.string().uuid().optional(), stepId: z.string(), version: z.number(),
       preview: z.string(), notes: z.boolean() }).optional(),
     pauseReason: z.string().nullable(), openedAt: z.string(), updatedAt: z.string() }).nullable(),
-  lastTurn: z.object({ turnId: z.number().int().positive(), kind: z.string(), closeKind: z.string(), failureCode: z.string().nullable(),
+  lastTurn: z.object({ rootRequestId: z.string().uuid().optional(), turnId: z.number().int().positive(), kind: z.string(), closeKind: z.string(),
+    failureCode: z.string().nullable(),
     settlement: z.enum(['pending', 'done']).nullable(), chargedCredits: z.number().int().nullable(), closedAt: z.string() }).nullable(),
   messages: z.array(z.object({ seq: z.number().int().positive(), role: z.enum(['user', 'assistant']), turnId: z.number().int().nullable(),
     content: z.string(), /** The turn's request id, a topic reply's handle (V2-10b). */ requestId: z.string().uuid().nullable().optional(),
@@ -73,6 +74,17 @@ export async function handleTurnView(request: Request, deps: TurnViewDeps): Prom
   if (error) return refused(error);
   const view = turnView.safeParse(data);
   if (!view.success) return json(503, { error: 'TURN_VIEW_UNAVAILABLE' });
+  // The original request is stored on the verified, undelivered close. Return the stable
+  // reason everywhere, and expose the correlation id only in the scoped coach view.
+  const last = view.data.lastTurn;
+  if (last?.kind === 'mentor' && last.failureCode && last.closeKind !== 'completed') {
+    const [code, requestId] = last.failureCode.split(':');
+    const root = z.string().uuid().safeParse(requestId);
+    if (code && root.success) {
+      last.failureCode = code;
+      if (input.data.coach) last.rootRequestId = root.data;
+    }
+  }
   const active = view.data.activeTurn;
   if (input.data.coach && active?.kind === 'mentor' && active.state === 'paused' && active.pauseReason === 'waiting_credits') {
     // The hidden pause envelope also contains private input and replay receipts. Only return the visible preview and opaque binding.

@@ -186,7 +186,8 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
   const close = (kind: CloseKind, extra: { messages?: Array<{ role: 'user' | 'assistant'; content: string }>; delivered?: boolean;
     refundAll?: boolean; failureCode?: string; kindResult?: Record<string, unknown> } = {}) =>
     db.close({ actorId: input.actorId, turnId: opened.turnId, kind, messages: extra.messages ?? [], delivered: extra.delivered ?? false,
-      refundAll: extra.refundAll, failureCode: extra.failureCode ?? null, kindResult: extra.kindResult });
+      refundAll: extra.refundAll, kindResult: extra.kindResult, failureCode: extra.failureCode && input.coach && input.resume?.originalId && !extra.delivered
+        ? extra.failureCode + ':' + input.resume.originalId : extra.failureCode ?? null });
   let stopped: TurnStop | undefined, replyStreamed = false;
   // Saves what the user was shown of a reply that was cut off (shownReply.ts); null when nothing was shown.
   let saveShown: ((failureCode?: string) => Promise<Awaited<ReturnType<typeof close>> | null>) | undefined;
@@ -307,7 +308,8 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     benchmark = researchFits ? turnBenchmarkTools({ manualContinuation: !!input.coach, research: research!, prepared: flow!, deps: deps.research,
       ...(input.researchRefreshId ? { refreshId: input.researchRefreshId } : {}), admin, slots: deps.slots,
       calls: { db, actorId: input.actorId, turnId: opened.turnId, nextSeq: () => ++seq }, actorId: input.actorId, sessionId: input.sessionId,
-      requestId: input.resume?.originalId ?? input.requestId, text: benchmarkInput(host, words), deadline: Date.now() + MENTOR_RESEARCH_MS,
+      requestId: input.resume?.originalId ?? input.requestId, executionId: input.requestId, paused: resume?.input,
+      text: benchmarkInput(host, words), deadline: Date.now() + MENTOR_RESEARCH_MS,
       emit: event => { if (event.type === 'research_continue') continuing = true; emit(event); },
       ...(keywordsHeld ? { keywordsHeld } : {}),
       ...(profileLinksDeclined([...opened.history.filter(m => m.role === 'user').map(m => m.content), words], carriesAccountLink)
@@ -464,7 +466,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     const code = imageStopCode(images, stopped ? stopped.code : error instanceof TurnStop ? error.code : error instanceof TurnDatabaseError
       ? error.code : error instanceof Error && /^TURN_[A-Z_]+$/.test(error.message) ? error.message : 'TURN_FAILED');
     if (code === 'TURN_PAUSED_FOR_CREDITS') {
-      if (await storeMentorPause(db, input, opened.turnId, shownText, notes, benchmark?.journal()))
+      if (await storeMentorPause(db, input, opened.turnId, shownText, notes, benchmark?.checkpoint()))
         return emit({ type: 'error', code: 'TURN_RESUME_INPUT_LOST', turnId: opened.turnId });
     } else {
       // The reply's call broke off after the user was shown part of it: that part is saved and the turn closes as delivered
@@ -480,7 +482,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
         const kept = saveShown ? await swallow('turn_balance_cut_save_failed', saveShown(BALANCE_CUT_FAILURE), null, { category: 'ai' }) : null;
         messageKept = Boolean(kept && kept.closeKind !== 'erased');
         if (kept) return emit({ type: 'error', code: kept.closeKind === 'erased' ? 'TURN_TOMBSTONED' : BALANCE_CUT, turnId: opened.turnId });
-        const made = benchmark?.journal();
+        const made = benchmark?.undelivered();
         await swallow('turn_close_failed', close('failed', { refundAll: true, failureCode: 'turn_balance_empty',
           ...(made ? { kindResult: { research: made } } : {}) }), undefined, { category: 'ai' });
         return emit({ type: 'error', code: 'TURN_INSUFFICIENT_CREDITS', turnId: opened.turnId });
@@ -488,8 +490,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
       const plan = CLOSES[code] ?? { kind: 'failed' as const, refundAll: true };
       if (replyStreamed) noteUnsavedAnswer('mentor', opened.turnId, code);
       // A close that fails here is left to recovery (the turn stays open, its freeze kept); logged, never thrown at the client.
-      // Keep the supplier results even after failure or refund, so a retry never pays for them again.
-      const made = benchmark?.journal();
+      const made = benchmark?.undelivered();
       await swallow('turn_close_failed', close(plan.kind, { refundAll: plan.refundAll, failureCode: code.toLowerCase(),
         ...(made ? { kindResult: { research: made } } : {}) }), undefined,
         { category: 'ai' });

@@ -1301,9 +1301,9 @@ it('RUNTIME: Owner 2026-11-28: a fetched candidate off the confirmed niche is sa
 }, 120000);
 
 // A turn whose discovery round its limit stops (it goes on in the next reply); the coach's prose after the search is `said`.
-async function stoppedRound(said: string, manual = false) {
+async function stoppedRound(said: string, manual = false, pause?: string) {
   const f = await setup();
-  await researchOn();
+  await researchOn(pause === 'smaller' ? {maxSubcallsPerRound:12, discoverSubcalls:11} : undefined);
   const quiet = JSON.stringify({ inputKind: 'answer', patches: [], notes: [] });
   const card = transport((body, n) => body.model === ORGANIZER ? organized('gen-org-' + n, quiet)
     : n === 1 ? toolCall('gen-reply-1', 'propose_keywords', { platform: 'tiktok', keywords: ['coffee', 'latte art', 'cafe', 'beans', 'roasting', 'barista'] })
@@ -1318,6 +1318,7 @@ async function stoppedRound(said: string, manual = false) {
     parallel: () => { throw new Error('not used'); }, firecrawl: () => { throw new Error('not used'); },
     tikhub: async (call: { kind: string; keyword?: string; account?: string }) => {
       calls.push(call.kind + ':' + (call.keyword ?? call.account));
+      if (pause === 'unknown' && calls.length === 2) throw new Error('lost reply');
       const base = { vendor: 'tikhub', route: route(call.kind), outcome: 'ok', reason: null, httpStatus: 200, supplierMayCharge: true,
         usage: { unit: 'call', units: '1' }, truncated: false, fetchedAt: new Date().toISOString() };
       if (call.kind === 'keyword_posts') return { ...base, items: Array.from({ length: 20 }, (_, i) => ({ missing: [], fields: { id: `${call.keyword}-${i}`,
@@ -1330,12 +1331,68 @@ async function stoppedRound(said: string, manual = false) {
   const discover = (args: unknown, reply = 'Still searching.') => transport((body, n) => body.model === ORGANIZER ? organized('gen-org-' + n, quiet)
     : n === 1 ? toolCall('gen-reply-1', 'benchmark_discover', args) : prose('gen-reply-' + n, reply));
   const draft = await opcService(f.user, f.admin, undefined, f.actor).read(f.draftId);
+  if (pause === 'organizer') {
+    const id = (await db.query("select value from system_settings where key='v3_summary_model_id'")).rows[0].value;
+    await db.query(`update ai_models set config=jsonb_set(config,'{pricing,endpoints,0,base,completion}','"60"') where id=$1`, [id]);
+    clearCatalogCache();
+  }
+  if (pause) await db.query('update profiles set credits=$2 where id=$1', [f.actor, pause === 'organizer' ? 91 : 31]);
   const second = await turn(f, { text: 'Go on', coach: manual ? { draftId:f.draftId, projectId:draft.projectId,
     businessId:randomUUID(), roundId:draft.roundId, version:draft.snapshot.steps['step-0'].version, phase:'diagnosis' } : undefined,
     transport: discover({ keywordConfirmationId: confirmationId, platforms: ['tiktok'], discoveryId: null },
     said).fn, research: stub });
-  return { f, second, discover, stub, calls };
+  return { f, second, discover, stub, calls, confirmationId };
 }
+
+it('RUNTIME: undisplayed search survives a blocked resume without publishing its cursor',async()=>{
+  const {f,second,discover,stub,calls,confirmationId}=await stoppedRound('Still searching.',false,'unknown');
+  expect(second.events.at(-1)).toMatchObject({code:'TURN_PAUSED_FOR_CREDITS'});
+  const {id:resumeOf}=(await db.query("select id::int id from turns where actor_id=$1 and state='paused'",[f.actor])).rows[0];
+  await db.query('update profiles set credits=credits+1000 where id=$1',[f.actor]);
+  const provider=()=>discover({ keywordConfirmationId: confirmationId, platforms: ['tiktok'], discoveryId: null }).fn;
+  const blocked=await turn(f,{text:'Go on',transport:provider(),research:stub,resumeOf,newWork:{message:admit,calls:refuseCalls('paused')}});
+  expect(blocked.events.at(-1)).toMatchObject({code:'TURN_NEW_CALLS_PAUSED'});
+  expect(calls).toHaveLength(5);
+  expect((await db.query('select id from research_discoveries where session_id=$1',[f.session])).rows).toEqual([]);
+  expect((await db.query("select charged_credits from turns where resume_of=$1 and state='closed'",[resumeOf])).rows)
+    .toEqual([{charged_credits:0}]);
+  const next=await turn(f,{text:'Go on',transport:provider(),research:stub});
+  expect(next.events.at(-1)).toMatchObject({type:'result'});
+  expect(calls.length).toBeGreaterThan(5);
+  expect(new Set(calls).size).toBe(calls.length);
+});
+
+it.each(['known','unknown','organizer','smaller'])('RUNTIME: discovery keeps one reply budget and live cursor after %s pause', async pause => {
+  const {f,second,discover,stub,calls} = await stoppedRound('Still searching.',false,pause);
+  expect(second.events.at(-1),JSON.stringify(second.events.at(-1))).toMatchObject({code:'TURN_PAUSED_FOR_CREDITS'});
+  const resume = async (credits: number) => {
+    const {id:resumeOf} = (await db.query("select id::int id from turns where actor_id=$1 and state='paused'",[f.actor])).rows[0];
+    await db.query('update profiles set credits=credits+$2 where id=$1',[f.actor,credits]);
+    const t=transport((body,n)=>body.model===ORGANIZER ? organized('gen-org-'+n,patch('Done')) : prose('gen-answer-'+n,'Still searching.'));
+    const result=await turn(f,{transport:t.fn,text:'Go on',research:stub,resumeOf});
+    return {result,t};
+  };
+  if(pause!=='organizer'){
+    expect(calls).toHaveLength(5);
+    const {result}=await resume(pause==='unknown'?1:30);
+    expect(result.events.at(-1),JSON.stringify(result.events.at(-1))).toMatchObject({code:'TURN_PAUSED_FOR_CREDITS'});
+    expect(calls).toHaveLength(10);
+  }
+  const {result,t}=await resume(1000);
+  expect(result.events.at(-1),JSON.stringify(result.events.at(-1))).toMatchObject({type:'result'});
+  expect(t.bodies.filter(b=>b.model===ORGANIZER)).toHaveLength(1);
+  const cap=pause==='smaller'?11:12;
+  expect(calls).toHaveLength(cap);
+  expect(new Set(calls).size).toBe(cap);
+  const unfinished=await rest().rpc('research_user_unfinished_round',{a:f.actor,s:f.session});
+  expect(unfinished.data).toMatchObject({discoveryId:expect.any(String)});
+  const {discoveryId}=unfinished.data as {discoveryId:string};
+  const more=await turn(f,{text:'Go on',transport:discover({keywordConfirmationId:null,platforms:null,discoveryId}).fn,research:stub});
+  expect(more.events.at(-1)).toMatchObject({type:'result'});
+  expect(calls.length).toBeGreaterThan(12);
+  expect(calls.length-cap).toBeLessThanOrEqual(cap);
+  expect(new Set(calls).size).toBe(calls.length);
+});
 
 it('RUNTIME: a paused workspace search keeps the answer and replaces the automatic continuation promise', async () => {
   const { f, second } = await stoppedRound('已经找到两家店。下一条回复会自动接着搜。建议先拍取货过程。',true);
@@ -1748,19 +1805,20 @@ async function coachFixture() {
     const b = (await read())!.bound!;
     return { ...who, projectId:b.projectId, roundId:b.roundId, version:b.version };
   };
-  const request = (body:object, provider: ReturnType<typeof transport>['fn'], research = tiktokVendors()) => withCatalogRequest(async () => {
+  const request = (body:object, provider: ReturnType<typeof transport>['fn'], research = tiktokVendors(), calls:NewWork['calls']=admit) => withCatalogRequest(async () => {
     const response=await handleTurnRequest(new Request('http://127.0.0.1:5012/api/turn',{method:'POST',body:JSON.stringify(body)}),{
       authenticate:async()=>f.actor,rateLimited:async()=>false,userClient:()=>f.user,
       databaseHost:{declared:new URL(url).host,actual:new URL(url).host},
       screen:async()=>({blocked:false}),handReview:()=>{},
-      chat:{admin:f.admin,clients:turnClients(f.admin),slots,transport:provider,research,newWork:{message:admit,calls:admit}} as never,
+      chat:{admin:f.admin,clients:turnClients(f.admin),slots,transport:provider,research,newWork:{message:admit,calls}} as never,
     });
     return {status:response.status,result:await response.text()};
   });
   return {f,read,scope,access,setPilot,request};
 }
 
-it('RUNTIME: legacy mentor keeps unknown benchmark attempts on resume',async()=>{
+const refuseCalls = (reason:'paused'|'call_limited'):NewWork['calls'] => async()=>({ok:false,reason,retryAfter:60});
+it.each(['success','paused','call_limited'] as const)('RUNTIME: legacy mentor keeps unknown benchmark attempts on resume %s',async gate=>{
   const f=await setup();
   await researchOn();
   const links=['aa_one','bb_two','cc_three'];
@@ -1779,6 +1837,19 @@ it('RUNTIME: legacy mentor keeps unknown benchmark attempts on resume',async()=>
   expect(sent).toHaveLength(5);
   const {id:resumeOf}=(await db.query("select id::int id from turns where actor_id=$1 and state='paused'",[f.actor])).rows[0];
   await db.query('update profiles set credits=credits+1000 where id=$1',[f.actor]);
+  if(gate!=='success'){
+    const blocked=await turn(f,{transport:t.fn,text,research,resumeOf,newWork:{message:admit,calls:refuseCalls(gate)}});
+    expect(blocked.events.at(-1)).toMatchObject({code:gate==='paused'?'TURN_NEW_CALLS_PAUSED':'TURN_RATE_LIMITED'});
+    expect(sent).toHaveLength(5);
+    const fresh=transport((body,n)=>body.model===ORGANIZER?organized('gen-org-'+n,patch('New information')):
+      n===1?toolCall('gen-reply-1','benchmark_fetch',{accounts:links.map(account=>({platform:'tiktok',account})),
+        source:{kind:'user_message',messageId:null}}):prose('gen-reply-'+n,'Checked.'));
+    const next=await turn(f,{transport:fresh.fn,text,research});
+    expect(next.events.at(-1)).toMatchObject({type:'result'});
+    expect(sent).toHaveLength(6);
+    expect(new Set(sent).size).toBe(6);
+    return;
+  }
   const next=await turn(f,{transport:t.fn,text,research,resumeOf});
   expect(next.events.at(-1)).toMatchObject({type:'result'});
   expect(sent).toHaveLength(6);
@@ -1786,7 +1857,7 @@ it('RUNTIME: legacy mentor keeps unknown benchmark attempts on resume',async()=>
   expect(t.bodies.map(b=>b.model)).toEqual([MENTOR,MENTOR,ORGANIZER]);
 });
 
-it.each(['normal','overdue','edit','unknown','completed','completed-confirm','completed-accept'])('RUNTIME: workspace coach pilot changed benchmark pause after five queries (%s)', async scenario => {
+it.each(['normal','overdue','edit','unknown','paused','call_limited','completed','completed-confirm','completed-accept'])('RUNTIME: workspace coach pilot changed benchmark pause after five queries (%s)', async scenario => {
   try {
     const complete = scenario.startsWith('completed');
     const { f, scope, request } = await coachFixture();
@@ -1820,7 +1891,7 @@ it.each(['normal','overdue','edit','unknown','completed','completed-confirm','co
     }
     await db.query('update profiles set credits=$2 where id=$1', [f.actor, complete ? 61 : 31]);
     const research = tiktokVendors(async call => { sent.push(call.account + ':' + call.kind);
-      if (scenario === 'unknown' && sent.length === 2) throw new Error('supplier response lost');
+      if (['unknown','paused','call_limited'].includes(scenario) && sent.length === 2) throw new Error('supplier response lost');
     });
     const t = transport(async (body, n) => {
       if (body.model === ORGANIZER) return organized('gen-org-' + n, JSON.stringify({ inputKind: 'answer', patches: [], notes: [] }));
@@ -1830,12 +1901,32 @@ it.each(['normal','overdue','edit','unknown','completed','completed-confirm','co
     });
     const coach = await scope(), stepId = 'step-1', sessionId = f.session, moduleId = f.moduleId;
     const text = 'Check ' + links.map(a => 'https://www.tiktok.com/@' + a).join(' ');
+    const rootRequestId=randomUUID();
     const first = await request({ kind: 'mentor', organizeAfter: true, sessionId, moduleId, stepId, text,
-      requestId: randomUUID(), coach }, t.fn, research);
+      requestId: rootRequestId, coach }, t.fn, research);
     expect(first.result, first.result).toContain('TURN_PAUSED_FOR_CREDITS');
     expect(sent).toHaveLength(complete ? 6 : 5);
     const { id: resumeOf } = (await db.query("select id::int id from turns where actor_id=$1 and state='paused'", [f.actor])).rows[0];
     // Recovery has not claimed this pause yet. The preparation window may already exclude its raw batches.
+    const retry = async () => {
+      expect((await db.query('select account from research_benchmarks where session_id=$1',[sessionId])).rows).toEqual([]);
+      expect((await db.query('select research_rounds,research_qualified from opc_drafts where draft_id=$1',[f.draftId])).rows[0])
+        .toMatchObject({research_rounds:0,research_qualified:0});
+      const evidence=await rest().rpc('research_user_evidence',{a:f.actor,p_limit:10,p_cursor_time:null,p_cursor_id:null});
+      expect(evidence.data).toHaveLength(5);
+      for (const row of evidence.data as unknown[]) expect(row).toMatchObject({sources:[],query:null});
+      expect((await db.query("select charged_credits from turns where session_id=$1 order by id desc limit 1",[sessionId])).rows)
+        .toEqual([{charged_credits:0}]);
+      const fresh=transport((body,n)=>body.model===ORGANIZER?organized('gen-org-'+n,JSON.stringify({inputKind:'answer',patches:[],notes:[]})):
+        n===1?toolCall('gen-reply-1','benchmark_fetch',{accounts:links.map(account=>({platform:'tiktok',account})),
+          source:{kind:'user_message',messageId:null}}):prose('gen-reply-'+n,'Checked.'));
+      const next=await request({kind:'mentor',organizeAfter:true,sessionId,moduleId,stepId,text,requestId:randomUUID(),coach:await scope()},fresh.fn,research);
+      expect(next.result,next.result).toContain('"type":"result"');
+      expect(sent).toHaveLength(6);
+      expect(new Set(sent).size).toBe(6);
+      expect(sent[5]).toContain('cc_three');
+      expect((await db.query('select account from research_benchmarks where session_id=$1',[sessionId])).rows).toContainEqual({account:'cc_three'});
+    };
     if (scenario === 'edit' || complete) {
       const { opcRouter } = await import('../../routers/opc');
       const info = (await service.read(f.draftId)).information[stepId];
@@ -1880,10 +1971,24 @@ it.each(['normal','overdue','edit','unknown','completed','completed-confirm','co
       expect(await credits(f.actor)).toBe(31);
       expect(sent).toHaveLength(5);
       expect(t.bodies.map(b => b.model)).toEqual([MENTOR]);
+      await db.query('update profiles set credits=credits+1000 where id=$1',[f.actor]);
+      const view=await rest().rpc('turn_session_view',{p_actor_id:f.actor,p_session_id:sessionId,p_after_seq:0});
+      expect(view.data).toMatchObject({lastTurn:{failureCode:'coach_step_changed:'+rootRequestId}});
+      await retry();
       return;
     }
     if (scenario === 'overdue') await db.query("update turns set opened_at=now()-interval '25 hours',updated_at=now()-interval '24 hours 1 second' where id=$1", [resumeOf]);
     await db.query('update profiles set credits=credits+1000 where id=$1', [f.actor]);
+    if(scenario==='paused'||scenario==='call_limited'){
+      const blocked=await request({kind:'resume',sessionId,requestId:randomUUID(),resumeOf,coach:{...coach,moduleId,stepId}},t.fn,research,refuseCalls(scenario));
+      const reason=scenario==='paused'?'TURN_NEW_CALLS_PAUSED':'TURN_RATE_LIMITED';
+      expect(blocked.result,blocked.result).toContain(reason);
+      const closed=await rest().rpc('turn_session_view',{p_actor_id:f.actor,p_session_id:sessionId,p_after_seq:0});
+      expect(closed.data).toMatchObject({lastTurn:{failureCode:reason.toLowerCase()+':'+rootRequestId}});
+      expect(sent).toHaveLength(5);
+      await retry();
+      return;
+    }
     const resume = () => request({ kind: 'resume', sessionId, requestId: randomUUID(), resumeOf,
       coach: { ...coach, moduleId, stepId } }, t.fn, research);
     const race = await Promise.all([resume(), resume()]);

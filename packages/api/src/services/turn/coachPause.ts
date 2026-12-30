@@ -9,7 +9,7 @@ import { listBusinesses } from '../opc/businessArchive';
 import { agentTurnResult } from './agent/agentTurnResult';
 import { turnClients, turnDatabase, type TurnDatabase } from './db';
 import { mentorAnswer, mentorReplyBody } from './mentorInput';
-import { preparedResearch, type turnResearchStore } from './tools/benchmarkStore';
+import { operationsOnly, preparedResearch, type turnResearchStore } from './tools/benchmarkStore';
 import { shownSoFar, REPLY_CUT_FAILURE } from './shownReply';
 
 export const resumeScope = coachScope.extend({ moduleId: z.string().uuid(), stepId: z.string().min(1).max(128) });
@@ -47,9 +47,10 @@ export async function finishPreview(db: TurnDatabase, actorId: string, turnId: n
     { role: 'user' as const, content: prior.text },
     { role: 'assistant' as const, content: mentorReplyBody(agentTurnResult(shown, shown, false).body, prior.stepId, prior.coach.roundId) },
   ] : [];
+  const research = shown ? prior.research : operationsOnly(prior.research);
   return db.close({ actorId, turnId, messages, kind: shown ? 'completed' : 'failed', delivered: !!shown,
-    ...(prior.research ? {kindResult: {research: prior.research}} : {}),
-    refundAll: !shown, failureCode: shown ? REPLY_CUT_FAILURE : 'coach_step_changed' });
+    ...(research ? { kindResult: { research } } : {}),
+    refundAll: !shown, failureCode: shown ? REPLY_CUT_FAILURE : 'coach_step_changed:' + prior.requestId });
 }
 
 export async function finishChangedCoach(admin: SupabaseClient, user: SupabaseClient, actorId: string,

@@ -85,7 +85,7 @@ const api=(path,input)=>{
       if(input.stepId!==stepId||input.expectedVersion!==draft().snapshot.steps[stepId].version)throw Error('stale');
       state.edited[state.count]=input.values;state.edits[state.count]++;
       if(params.has('serverclose')&&state.active?.coachPause?.preview===''){
-        state.last={turnId:state.active.turnId,settlement:'done',closeKind:'failed',failureCode:'coach_step_changed'};
+        state.last={rootRequestId:params.has('wrongroot')?crypto.randomUUID():state.held.requestId,turnId:state.active.turnId,settlement:'done',closeKind:'failed',failureCode:'coach_step_changed'};
         state.held=null;state.active=null;state.finished=(state.finished||0)+1;
       }
       save();return {};
@@ -155,7 +155,7 @@ window.fetch=async (url,init)=>{
     if(state.checks>=Number(params.get('checks')||5))state.last.settlement='done';
     save();
   }
-  if(!init?.body&&state.active?.coachPause&&params.has('pausereadfail')&&!state.missed){
+  if(!init?.body&&state.active?.coachPause&&(params.has('nodetails')||params.has('pausereadfail')&&!state.missed)){
     state.missed=true;save();return json({activeTurn:{...state.active,coachPause:undefined},lastTurn:null,messages:state.messages,calls:[]});
   }
   if(!init?.body)return json({activeTurn:writing?{state:'running',turnId:state.report.turnId}:state.active||null,lastTurn:state.last||null,messages:state.messages,calls:[]});
@@ -172,7 +172,7 @@ window.fetch=async (url,init)=>{
       const pair={turnId,requestId:prior.requestId};
       state.messages.push({...pair,role:'user',content:prior.text,seq:turnId*2-1},{...pair,role:'assistant',content,seq:turnId*2});
     }
-    state.last={turnId,settlement:'done',closeKind:message?'completed':'failed',failureCode:message?'turn_reply_cut':'coach_step_changed'};
+    state.last={rootRequestId:prior.requestId,turnId,settlement:'done',closeKind:message?'completed':'failed',failureCode:message?'turn_reply_cut':'coach_step_changed'};
     state.held=null;state.active=null;state.finished=(state.finished||0)+1;save();
     if(params.has('finishlost'))throw Error('lost response');
     return json({ok:true});
@@ -194,7 +194,7 @@ window.fetch=async (url,init)=>{
     state.active=null;state.held=null;state.resumed=(state.resumed||0)+1;
     if(params.has('resumefail')||params.has('resumeunknown')){
       const code=params.get('resumefail')||'STOP_LOSS_REACHED';
-      state.last=params.has('resumeunknown')?null:{turnId,settlement:'done',closeKind:'failed',failureCode:code.toLowerCase()};
+      state.last=params.has('resumeunknown')?null:{rootRequestId:before.requestId,turnId,settlement:'done',closeKind:'failed',failureCode:code.toLowerCase()};
       save();
       return stream({type:'opened',turnId},...(state.last?[{type:'error',turnId,code}]:[]));
     }
@@ -1980,6 +1980,31 @@ for(const width of [390,1280]){
       expect((await state(p)).finished).toBe(1);
     }finally{await close();}
   },18000);
+  for(const mode of ['self','other','wrongroot'])it('checks exact closed root without details '+mode+' at '+width,async()=>{
+    const {page:p,close}=await start(width,'?second&ready&pause=message&lostopen&emptyreply&nodetails&serverclose&shared=root&'+mode);
+    try{
+      await button(p,/开始诊断与对标/).click();
+      await sendText(p,'模拟普通消息');
+      await ui(p.getByText(/暂时读不到暂停记录/)).toBeVisible();
+      const q=mode==='other'?await newTab(p):p;
+      await button(q,/^修改$/).first().click();
+      await q.getByLabel('诊断',{exact:true}).fill('保留修改');
+      await button(q,/保存笔记/).click();
+      await ui(q.getByText('保留修改')).toBeVisible();
+      if(q!==p)await p.evaluate(()=>window.dispatchEvent(new Event('focus')));
+      if(mode==='wrongroot'){
+        await ui(button(p,/只查结果/)).toBeEnabled();
+        await ui(reply(p)).toHaveValue('');
+        await ui(button(p,/^发送 ·/)).toBeDisabled();
+      }else{
+        await ui(reply(p)).toHaveValue('模拟普通消息');
+        await ui(button(p,/^发送 ·/)).toBeEnabled();
+        await ui(button(p,/只查结果|重试同一请求/)).toHaveCount(0);
+      }
+      expect((await state(p)).posts).toHaveLength(2);
+      expect((await state(q)).finished).toBe(1);
+    }finally{await close();}
+  },18000);
   it('reconfirmed prerequisite never revives a pause at '+width,async()=>{
     const {page:p,close}=await start(width,'?second&ready&pause=message&reconfirmed&missed');
     try{
@@ -2043,11 +2068,14 @@ for(const width of [390,1280]){
       }else{
         await button(p,/^修改$/).first().click();
         await p.getByLabel('诊断',{exact:true}).fill('保留修改');
+        if(mode==='savefail')await button(p,/保存笔记/).evaluate(el=>el.scrollIntoView({block:'end'}));
         await button(p,/保存笔记/).click();
         if(mode==='savefail'){
           const feedback=button(p,/保存笔记/).locator('../..').getByRole('alert');
           await ui(feedback).toContainText('输入仍保留');
           await ui(feedback).toBeInViewport({ratio:1});
+          await ui(button(p,/保存笔记/)).toBeInViewport({ratio:1});
+          await ui(button(p,/取消修改/)).toBeInViewport({ratio:1});
           await ui(button(p,/取消/).first()).toBeEnabled();
           await button(p,/取消/).first().click();
           await resumeButton(p).click();

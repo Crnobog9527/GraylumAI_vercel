@@ -151,7 +151,16 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
       continue;
     }
     // Cached evidence is free. Only a newly claimed attempt needs a full account allowance.
-    if (budget.left < routes.kinds.length + extraPages || ctx.lookupTime?.() === false) {
+    let needed = routes.kinds.length + extraPages;
+    if (claim.resumed) {
+      for (const kind of routes.kinds) {
+        if (await savedSubcall(ctx, stableResearchId(claim.fetchId, claim.attempt, kind))) needed--;
+      }
+      for (let page = 2; page <= 1 + extraPages; page++) {
+        if (await savedSubcall(ctx, stableResearchId(claim.fetchId, claim.attempt, 'account_posts', String(page)))) needed--;
+      }
+    }
+    if (budget.left < needed || ctx.lookupTime?.() === false) {
       partial = true;
       stopReason = 'ROUND_LIMIT';
       stopBudget = true;
@@ -253,7 +262,8 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
       // A failure after dispatch can conceal a supplier response. Never make this attempt retryable.
       // Keep an unsent prepared attempt recoverable (including its original refresh grant). A balance pause keeps the
       // attempt in progress: the resumed answer continues it, reusing what it already paid for (BILL-PAYG).
-      if (dispatchedHere && !(error instanceof ResearchPause)) {
+      const paused = error instanceof ResearchPause || (error instanceof Error && 'code' in error && error.code === 'TURN_PAUSED_FOR_CREDITS');
+      if (dispatchedHere && !paused) {
         await ctx.store.fetchFinish(claim.fetchId, claim.attempt, supplierStarted ? 'unknown' : 'failed', null);
       }
       throw error;

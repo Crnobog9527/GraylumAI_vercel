@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { BENCHMARK_ROUTE_KINDS } from '../../research/vendors/config';
 import { CASE_INSENSITIVE, canonicalAccount, type CanonicalAccount } from '../../research/tools/accountLinks';
 import type { CardPayload, DiscoveryRecord, FetchClaim, RuntimeResearchStore, SelectionCard, ShortfallCard } from '../../research/runtime/store';
 import { stableResearchId } from '../../research/runtime/toolContext';
@@ -8,8 +9,8 @@ import type { SocialPlatform } from '../../research/vendors/types';
 
 /*
  * CORE-PATH-V2 V2-5c (Owner 10-30 option A): the benchmark flow's store on the turn core. The flow's code is unchanged; everything
- * it reads came from the one read before the turn (mentor_turn_prepare), and everything it writes stays here until turn_close
- * hands `journal()` to research_turn_apply. Nothing touches the database between model calls. Ids are chosen here, so a repeated
+ * it reads comes from mentor_turn_prepare or the owned operation lookup. Everything it writes stays here until turn_close
+ * hands `journal()` to research_turn_apply. Ids are chosen here, so a repeated
  * close writes nothing twice. Rules mirror the SQL functions they stand in for; research_turn_apply runs their checks again.
  */
 const uuid = z.string().uuid();
@@ -35,6 +36,19 @@ export type PreparedResearch = z.infer<typeof preparedResearch>;
 type Operation = z.infer<typeof operation>;
 type Fetch = { id: string; attempt: string; platform: string; account: string; state: string; evidence: Record<string, unknown> | null };
 
+// Keep the operation identity, state and fields needed by research_benchmark_item, but
+// publish no account, candidate, round, or result URL through research_user_evidence.
+export function operationsOnly(journal?: { operations: Operation[] }) {
+  const operations = journal?.operations.filter(o => o.result?.outcome !== 'not_sent').map(o => {
+    const result = o.result;
+    if (!result || !Array.isArray(result.items)) return { ...o, discoveryId: null };
+    const items = result.items.map(({ url, ...item }) => url ? { ...item, recoveryUrl: url } : item);
+    const { call, ...rest } = result;
+    return { ...o, discoveryId: null, result: { ...rest, items, recoveryCall: call } };
+  });
+  return operations?.length ? { operations } : undefined;
+}
+
 const REQUIRED_QUALIFIED = 3, MIN_ROUNDS = 2;
 const FETCH_KINDS = ['account_profile', 'account_posts', 'account_relation', 'post_detail'];
 /** The account as research_account_key compares it: only some platforms ignore case. */
@@ -48,6 +62,7 @@ const accountDigest = (sessionId: string, platform: string, account: string) => 
 };
 
 export function turnResearchStore(input: { actorId: string; sessionId: string; requestId: string; text: string; prepared: PreparedResearch;
+  readPrior?: (id: string) => Promise<unknown>;
   /** The user's Refresh this turn answers; prepared.refresh is its grant. */
   refreshId?: string }) {
   const { prepared, actorId, sessionId, requestId } = input;
@@ -61,6 +76,23 @@ export function turnResearchStore(input: { actorId: string; sessionId: string; r
   const known = new Map<string, Operation>(prepared.operations.map(o => [o.id, o]));
   const fresh = new Map<string, Operation>();
   for (const batch of prepared.unapplied) for (const o of batch) if (!known.has(o.id)) { known.set(o.id, o); fresh.set(o.id, o); }
+  // An undelivered answer has no public fetch or cursor. Read its exact operation only
+  // after authorizing the account/round. Never interpret an outage as permission to dispatch.
+  const absent = new Set<string>();
+  async function previous(id: string) {
+    if (!known.has(id) && input.readPrior && !absent.has(id)) {
+      const data = await input.readPrior(id);
+      if (data === null) absent.add(id);
+      else known.set(id, operation.parse({ ...(data as object), id }));
+    }
+    const prior = known.get(id);
+    if (prior?.result?.recoveryCall) {
+      const { recoveryCall, items, ...rest } = prior.result;
+      prior.result = { ...rest, call: recoveryCall, items: Array.isArray(items)
+        ? items.map(({ recoveryUrl, ...item }) => recoveryUrl ? { ...item, url: recoveryUrl } : item) : [] };
+    }
+    return prior;
+  }
   const tokens = new Map<string, Operation>(), cards = new Map<string, { kind: string; card: SelectionCard; payload: CardPayload }>();
   const fetches = new Map<string, Fetch>(prepared.fetches.map(f => [accountKey(f.platform, f.account), f]));
   const guards = new Map(prepared.fetchGuards.map(g => [`${g.platform}:${g.accountKey}`, g]));
@@ -75,7 +107,7 @@ export function turnResearchStore(input: { actorId: string; sessionId: string; r
   const qualifiedNow = new Map(prepared.fetches.map(f => [accountKey(f.platform, f.account), qualifiedIn(f.evidence)]));
 
   // A fetch this turn made for a link the user pasted: the operation that asked for this very account says so.
-  const pasted = (f: Fetch) => [...fresh.values()].some(o => {
+  const pasted = (f: Fetch) => [...known.values()].some(o => {
     const r = o.result as { args?: { source?: { kind?: string } }; call?: { platform?: string; query?: string } } | null;
     return r?.args?.source?.kind === 'user_message' && r.call?.platform === f.platform
       && r.call.query !== undefined && sameCase(f.platform, r.call.query) === sameCase(f.platform, f.account);
@@ -116,7 +148,7 @@ export function turnResearchStore(input: { actorId: string; sessionId: string; r
     evidence,
     cancelUnsentPlan: async () => {},
     readOperation: async id => {
-      const o = known.get(id);
+      const o = await previous(id);
       return o ? { identityHash: o.identityHash, state: o.state as never, result: o.result } : null;
     },
     readPlan: async () => null,
@@ -190,6 +222,8 @@ export function turnResearchStore(input: { actorId: string; sessionId: string; r
       const id = found?.id ?? stableResearchId(sessionId, platform, sameCase(platform, account));
       const attempt = stableResearchId(id, found?.attempt ?? 'first');
       fetches.set(key, { id, attempt, platform, account, state: 'in_progress', evidence: null });
+      const first = BENCHMARK_ROUTE_KINDS[platform]?.kinds[0];
+      if (first) await previous(stableResearchId(id, attempt, first));
       const paid = FETCH_KINDS.some(kind => known.has(stableResearchId(id, attempt, kind)));
       return { claimed: true, fetchId: id, attempt, ...(paid ? { resumed: true as const } : {}) };
     },

@@ -24,7 +24,7 @@ import type { ConfigurationRows } from '../settings/settingsRows';
 import { BENCHMARK_BATCH as BATCH } from '../resume';
 import { TurnStop } from '../call';
 import { acquireSlot, type CounterStore } from '../limiter';
-import { turnResearchStore, type PreparedResearch } from './benchmarkStore';
+import { operationsOnly, turnResearchStore, type PreparedResearch } from './benchmarkStore';
 import { openToolRow, ToolLimitReached, type ToolRow } from './meter';
 import { MAX_TOOL_DEFINITIONS, paidToolBounds, PRODUCTION } from './plan';
 import { MIN_SUPPLIER_MS, SUPPLIER_SLOT_WAIT_MS, VENDOR_CONCURRENCY } from './suppliers';
@@ -74,7 +74,10 @@ export const mentorResearchBounds = (research: MentorResearch, modelMultiplier: 
 const highestMultiplier = (policies: readonly ToolCallPolicy[]) =>
   policies.reduce((max, p) => decimal(p.multiplier) > decimal(max) ? p.multiplier : max, policies[0]!.multiplier);
 
-export type BenchmarkToolsInput = { manualContinuation?: boolean;
+type Journal = NonNullable<ReturnType<ReturnType<typeof turnResearchStore>['journal']>>;
+type Checkpoint = Journal & { spent?: number; ceiling?: number; completedTool?: { name: string; output: string } };
+
+export type BenchmarkToolsInput = { manualContinuation?: boolean; executionId?: string; paused?: unknown;
   research: MentorResearch; prepared: PreparedResearch; refreshId?: string; deps?: BenchmarkDeps; admin: SupabaseClient;
   slots: CounterStore; calls: ToolCallDeps; actorId: string; sessionId: string; requestId: string; text: string; deadline: number;
   emit: (event: ResearchTurnEvent) => void;
@@ -90,8 +93,21 @@ const REAL_VENDORS: VendorCalls = { tikhub: callTikhub, parallel: callParallel, 
 
 export function turnBenchmarkTools(input: BenchmarkToolsInput) {
   const { research: { research, tools: names, policies } } = input;
+  // Only the authenticated server pause envelope supplies this checkpoint. Replay ids stay
+  // stable, but the SQL continuation marker must name this turn, not the one closed as resumed.
+  const prior = (input.paused as { research?: Checkpoint } | undefined)?.research;
+  const executionId = input.executionId ?? input.requestId;
+  let ceiling = Math.min(research.subcalls, prior?.ceiling ?? research.subcalls);
+  let spent = prior?.spent ?? prior?.operations.filter(o => o.result?.outcome !== 'not_sent').length ?? 0;
+  let completedTool = prior?.completedTool;
   const scope = { userId: input.actorId, sessionId: input.sessionId, executionId: input.requestId };
   const turnStore = turnResearchStore({ actorId: input.actorId, sessionId: input.sessionId, requestId: input.requestId, text: input.text,
+    async readPrior(id) {
+      const { data, error } = await input.admin.rpc('research_runtime_read',
+        { a: input.actorId, s: input.sessionId, e: null, p_kind: 'operation', p_id: id });
+      if (error || data === undefined) throw new Error('RESEARCH_STATE_UNAVAILABLE');
+      return data;
+    },
     prepared: input.prepared, ...(input.refreshId ? { refreshId: input.refreshId } : {}) });
   const { store } = turnStore;
   const left = () => input.deadline - Date.now();
@@ -115,6 +131,7 @@ export function turnBenchmarkTools(input: BenchmarkToolsInput) {
   const readKey = input.deps?.readKey ?? platformSecretReader(input.admin);
   const keys = new Map<ResearchVendor, Promise<string | null>>();
   const subcall: SubcallContext = {
+    onSupplierDispatch: () => { spent++; },
     policies, evidence: store.evidence(), phase: research.phase, vendors,
     secrets: name => { const key = keys.get(name) ?? readKey(name); keys.set(name, key); return key; },
     // The in-flight slot below is the supplier limit of this path (suppliers.ts).
@@ -137,7 +154,7 @@ export function turnBenchmarkTools(input: BenchmarkToolsInput) {
     timeoutMs: () => Math.min(DEFAULT_TIMEOUT_MS, Math.floor(left())),
     // A supplier slot, taken last: with none (or no time) nothing is sent and the subcall is free.
     beforeSend: async () => {
-      if (left() < MIN_SUPPLIER_MS) return false;
+      if (spent >= ceiling || left() < MIN_SUPPLIER_MS) return false;
       try { release = await acquireSlot(input.slots, `vendor:${vendor}`, { limit: VENDOR_CONCURRENCY[vendor], waitMs: SUPPLIER_SLOT_WAIT_MS }); }
       catch { return false; }
       return true;
@@ -156,7 +173,8 @@ export function turnBenchmarkTools(input: BenchmarkToolsInput) {
     now: () => new Date(), lookupTime: () => left() >= MIN_SUPPLIER_MS + LOOKUP_MS, ...(profileCache ? { profileCache } : {}),
     ...(input.linksDeclined ? { linksDeclined: true } : {}) };
   let used = false;
-  const runtime = researchRuntimeTools(ctx, names, { roundEvidence: turnStore.roundEvidence });
+  const runtime = researchRuntimeTools(ctx, names, { roundEvidence: turnStore.roundEvidence,
+    usedSubcalls: async () => research.subcalls - ceiling + spent });
   const tools: RuntimeTool[] = runtime.map(tool => ({ ...tool, async execute(args, callId) {
     if (used) return toolEnvelope({ status: 'budget_exhausted', reason: 'REPLY_CALL_LIMIT' });
     used = true;
@@ -166,9 +184,22 @@ export function turnBenchmarkTools(input: BenchmarkToolsInput) {
     try {
       if (tool.name === 'benchmark_discover' && turnStore.finishedRound(args)) return ROUND_FINISHED;
       if (FREE.includes(tool.name)) return await tool.execute(args, callId);
-      await input.callGate(research.subcalls);
+      if (completedTool?.name === tool.name) {
+        for (const d of prior?.discoveries ?? []) {
+          if (d.state === 'running' && d.cursor.continueFrom) input.emit({ type: 'research_continue', discoveryId: d.id });
+        }
+        return completedTool.output;
+      }
+      // A deployment can set a lower discovery cap. Keep it across every top-up, too.
+      if (tool.name === 'benchmark_discover') ceiling = Math.min(ceiling, research.discoverSubcalls);
+      const left = Math.max(0, ceiling - spent);
+      if (left) await input.callGate(left);
       active = { name: tool.name, args: JSON.stringify({ name: tool.name, args }) };
-      try { return await tool.execute(args, callId); }
+      try {
+        const output = await tool.execute(args, callId);
+        completedTool = { name: tool.name, output };
+        return output;
+      }
       finally { await settle(); }
     } catch (error) {
       if (error instanceof TurnStop) { input.onStop(error); throw error; }
@@ -176,5 +207,19 @@ export function turnBenchmarkTools(input: BenchmarkToolsInput) {
       return toolEnvelope({ status: 'unavailable', reason: 'RESEARCH_STATE_UNAVAILABLE' });
     }
   } }));
-  return { tools, journal: turnStore.journal };
+  const journal = () => {
+    const saved = prior?.completedTool ? prior : turnStore.journal();
+    if (!saved) return;
+    const discoveries = saved.discoveries.map(d => {
+      if (d.state !== 'running' || !d.cursor.continueFrom) return d;
+      const executions = Array.isArray(d.cursor.executions) ? d.cursor.executions.map(id =>
+        id === d.cursor.continueFrom ? executionId : id) : [executionId];
+      return { ...d, cursor: { ...d.cursor, executions, continueFrom: executionId } };
+    });
+    return { ...saved, discoveries };
+  };
+  return { tools, journal, undelivered: () => operationsOnly(journal()), checkpoint: () => {
+    const made = journal();
+    return made && { ...made, spent, ceiling, completedTool };
+  } };
 }
