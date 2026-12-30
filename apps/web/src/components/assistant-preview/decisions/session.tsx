@@ -17,7 +17,7 @@ export function Session({scope,scene,role,onBack,children,extra,onAnswer}:Props)
   const {thread,change,source,stale}=chat;
   const {options,selected,highlight,accepted}=thread;
   const left=useRef<HTMLDivElement>(null);
-  const busy=!!thread.pending || !!thread.failedQuestion;
+  const busy=!!thread.pending;
   const picked=selected.map(i=>options[i].values);
   const ready=!busy && !stale && !!picked.length && !picked.some(p=>p.disabled);
   const initial=scene.initial;

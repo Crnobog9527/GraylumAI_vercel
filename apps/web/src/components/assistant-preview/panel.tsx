@@ -71,7 +71,7 @@ export function useThread({actor,brand,work,platform,node,field,source,selection
   function toggle(index:number) {
     change(t=>{
       const option=t.options[index];
-      if(!option || option.source!==source || option.values.disabled || t.failedQuestion || t.pending) return null;
+      if(!option || option.source!==source || option.values.disabled || t.pending) return null;
       const selected=t.selected.includes(index) ? t.selected.filter(i=>i!==index) :
         selection==='multiple' ? [...t.selected,index] : [index];
       return {selected,notice:undefined};
@@ -79,7 +79,7 @@ export function useThread({actor,brand,work,platform,node,field,source,selection
   }
   const thread={...current,values,accepted,proposed:stale ? undefined : selected?.values};
   return {key,source,thread,stale,change,selection,toggle,
-    choose:(verdict:Verdict)=>change(latest=>latest.pending || latest.failedQuestion ? null : decide(latest,source,verdict))};
+    choose:(verdict:Verdict)=>change(latest=>latest.pending ? null : decide(latest,source,verdict))};
 }
 
 type Conversation = ReturnType<typeof useThread>;
@@ -99,9 +99,9 @@ export function Decision({chat,voice=false}: {chat: Conversation; voice?: boolea
   return <div className={s.actions}>
     {stale ? <span>原版本已变化，这条建议已过期。</span> : (chat.selection || thread.options.length>1) &&
       thread.options.map(({values},i)=><button key={i}
-        disabled={!!values.disabled || !!thread.failedQuestion} aria-pressed={thread.selected.includes(i)} onClick={()=>toggle(i)}>
+        disabled={!!values.disabled} aria-pressed={thread.selected.includes(i)} onClick={()=>toggle(i)}>
         {values.label ?? values.text ?? '方案 '+(i+1)}</button>)}
-    <button className={s.primary} disabled={!thread.selected.length || !!thread.failedQuestion} onClick={()=>choose('accept')}>
+    <button className={s.primary} disabled={!thread.selected.length} onClick={()=>choose('accept')}>
       {voice?'就用这版（仅预览）':'采用到预览'}</button>
     <button onClick={()=>choose('decline')}>{voice?'不改了':'不用'}</button>
   </div>;
@@ -160,14 +160,14 @@ function ConversationPanel({chat,role,subject,intro,quick,onInput,answer,childre
         <button onClick={()=>send(failedQuestion,draft.trim()===failedQuestion)}>重试</button>
         : quick.map(q=><button key={q} onClick={()=>{if(!onInput?.(q)) send(q);}}>{q}</button>)}</div>}
     </div>
-    <fieldset disabled={!!pending || !!failedQuestion}>{children}</fieldset>
+    <fieldset disabled={!!pending}>{children}</fieldset>
     <div className={s.composer}>
       <textarea aria-label="给教练发消息" value={draft} placeholder={placeholder ?? '也可以用自己的话说…'}
         onChange={e=>change({draft:e.target.value})} onKeyDown={e=>{
-          if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(!failedQuestion) send(draft,true);}
+          if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send(draft,true);}
         }}/>
       <footer>
-        <button aria-label="发送" disabled={!!pending || !draft.trim() || !!failedQuestion} onClick={()=>send(draft,true)}><ArrowUp size={18}/></button>
+        <button aria-label="发送" disabled={!!pending || !draft.trim()} onClick={()=>send(draft,true)}><ArrowUp size={18}/></button>
       </footer>
     </div>
   </aside>;
