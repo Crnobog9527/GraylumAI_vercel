@@ -169,6 +169,10 @@ function Editor({ open, facts, slot, readOnly: historyOnly, view, copy, topic, v
   const bodyUnavailable = script && !savedBody;
   const canContinue = !locked && !stale && !saving && latest.title && latest.description && latest.text && !changed && !bodyChanged;
 
+  const nextHint = stale ? '请先核对最新版本' : bodyUnavailable ? '还缺口播首稿'
+    : !draft.title.trim() ? '请先填写标题' : changed ? '请先保存标题和简介'
+    : !draft.text.trim() ? '请先写正文' : bodyChanged ? '请先保存正文' : '请补充简介';
+
   const platform = view.platform === 'all' ? slot.platforms[0] : view.platform;
   const publication = facts.publications.find(p => p.workItemId === workItemId && p.platform === platform && p.state === 'published');
   const reviewed = publication && facts.tries.some(t => !t.sourceDeleted && t.publicationId === publication.id && t.state !== 'withdrawn');
@@ -340,10 +344,10 @@ function Editor({ open, facts, slot, readOnly: historyOnly, view, copy, topic, v
       {storageIssue && <span role="alert">浏览器未能暂存草稿，请在离开前保存。</span>}
       {issue && <span role="alert">{issue}</span>}
       <small role="status">{saving ? '保存中…' : status}</small>
-      {!locked && !latest.description && !changed && latest.title && <small>模拟发布前，请补充简介。</small>}
       {publication?.simulated ? <button className={s.next} onClick={() => open('review', slot.id, platform)}>查看复盘</button>
         : locked ? <button onClick={() => open('works')}>回到作品列表</button>
-          : <button className={s.next} disabled={!canContinue} onClick={() => open('schedule', slot.id)}>
+          : !canContinue ? (!saving && <strong>{nextHint}</strong>)
+          : <button className={s.next} onClick={() => open('schedule', slot.id)}>
           下一步：模拟发布 <ArrowRight size={15} /></button>}
     </footer>
   </section>;

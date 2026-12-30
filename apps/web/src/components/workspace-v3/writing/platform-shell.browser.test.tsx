@@ -37,7 +37,20 @@ const fixture = `
       return answer(value);
     };
     const media = new URLSearchParams(location.search).get('media');
+    const signed = 'https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/mock/library-documents/sample'
+      +'?X-Amz-SignedHeaders=host&X-Amz-Signature='+'a'.repeat(64);
     const library = media ? {
+      preview:{mutate:async ({documentId}) => {
+        if(documentId==='釉' && !window.retried) {
+          window.retried=true;
+          return {url:'https://invalid.example/image'};
+        }
+        return {url:signed};
+      }},
+      download:{mutate:async () => {
+        window.reads=(window.reads||0)+1;
+        return {url:signed+'&request='+window.reads};
+      }},
       grantPage:{query:async () => ({
         items:['泥','釉'].map(id=>({id,filename:id,version:1,revision:0,accessRevision:0,businessId:null})),
         brands:[{id:businessId,name:'花园',accounts:[{id:'ac',name:'小花',platform:'x'}]}],more:false,
@@ -556,6 +569,20 @@ it.each([false, true])('selects the simulated task on an added target (outside l
   } finally { await close(); }
 });
 
+// Seekable local fixture: ffmpeg -f lavfi -i color=blue:s=16x16:r=4:d=2 -an -c:v libvpx -bitexact sample.webm
+const sample = Buffer.from([
+  'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJ1EU2bdLpNu4tTq4QVSalmU6yBoU27i1Or',
+  'hBZUrmtTrIHGTbuMU6uEElTDZ1OsggEiTbuMU6uEHFO7a1OsggJf7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+  'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrX',
+  'sYMPQkBNgIRMYXZmV0GETGF2ZkSJiECfQAAAAAAAFlSua9euAQAAAAAAAE7XgQFzxYgAAAAAAAAAAZyBACK1nIN1bmSIgQCG',
+  'hVZfVlA4g4EBI+ODhA7msoDgkLCBELqBEJqBAlWwhFW5gQFV7oEA7AEAAAAAAAACAAASVMNn0HNzzWPAi2PFiAAAAAAAAAAB',
+  'Z8iYRaOHRU5DT0RFUkSHi0xhdmMgbGlidnB4Z8ihRaOIRFVSQVRJT05Eh5MwMDowMDowMi4wMDAwMDAwMDAAH0O2dUDi54EA',
+  'o7yBAACAsAIAnQEqEAAQAABHCIWFiIWEiAICAnWqA/gCDP0oAP7/TRL//FhX8WFfxYV/8WFf/PzO7cX85gCjlYEA+gCxAQAF',
+  'EKwAGAAYWC/0AAgAAKOVgQH0ALEBAAUQrAAYABhYL/QACAAAo5WBAu4AsQEABRCsABgAGFgv9AAIAACjlYED6ACxAQAFEKwA',
+  'GAAYWC/0AAgAAKOVgQTiALEBAAUQrAAYABhYL/QACAAAo5WBBdwAsQEABRCsABgAGFgv9AAIAACjlYEG1gCxAQAFEBAUYABh',
+  'YL/QACAAABxTu2uRu4+zgQC3iveBAfGCAXfwgQM=',
+].join(''), 'base64');
+
 it.each(['image_text','video'])('orders %s and saves explicit claims once after a dropped response', async form => {
   const {page,errors,close} = await openTab(browser,html,{summary});
   page.setDefaultTimeout(4500);
@@ -563,7 +590,57 @@ it.each(['image_text','video'])('orders %s and saves explicit claims once after 
     await page.goto(base+'works&slot=old&media='+form);
     const video = form === 'video';
     const button = (name:string) => page.getByRole('button',{name,exact:true});
+    await page.route('https://*.r2.cloudflarestorage.com/**', async route => {
+      if (video) {
+        const start = Number(route.request().headers().range?.match(/bytes=(\d+)/)?.[1] ?? 0);
+        return route.fulfill({status:206, body:sample.subarray(start), contentType:'video/webm',
+          headers:{'Accept-Ranges':'bytes','Content-Range':'bytes '+start+'-'+(sample.length-1)+'/'+sample.length}});
+      }
+      const body = Buffer.from(await page.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1]), 'base64');
+      await route.fulfill({body, contentType:'image/png'});
+    });
     await button(video?'选成片':'选图片').click();
+    if (video) {
+      await button('播放 泥').click();
+      await page.waitForFunction(() => (document.querySelector('video')?.currentTime ?? 0) > 0);
+      const player = page.locator('video');
+      await player.evaluate((v: HTMLVideoElement) => {
+        v.pause();
+        v.volume = 0.2;
+        v.muted = true;
+        v.currentTime = 0.8;
+      });
+      await page.waitForFunction(() => !document.querySelector('video')?.seeking);
+      await player.dispatchEvent('error');
+      await page.waitForFunction(() => {
+        const v = document.querySelector('video');
+        return v?.src.endsWith('request=2') && v.paused && Math.abs(v.currentTime - 0.8) < 0.05;
+      });
+      expect(await player.evaluate((v: HTMLVideoElement) => [v.muted, v.volume])).toEqual([true, 0.2]);
+      await page.clock.setFixedTime(new Date(Date.now() + 61_000));
+      await player.dispatchEvent('error');
+      await page.waitForFunction(() => {
+        const v = document.querySelector('video');
+        return v?.src.endsWith('request=3') && v.paused && Math.abs(v.currentTime - 0.8) < 0.05;
+      });
+      await page.clock.setFixedTime(new Date(Date.now() + 122_000));
+      await player.evaluate(async (v: HTMLVideoElement) => {
+        await v.play();
+        v.dispatchEvent(new Event('error'));
+      });
+      await page.waitForFunction(() => {
+        const v = document.querySelector('video');
+        return v?.src.endsWith('request=4') && v.currentTime > 0.9;
+      });
+      await player.dispatchEvent('error');
+      await button('预览失败，重试 泥').waitFor();
+      expect(await page.evaluate('window.reads')).toBe(4);
+    } else {
+      await button('预览失败，重试 釉').click();
+      await page.waitForFunction(() => ['泥','釉'].every(name =>
+        Array.from(document.images).some(img => img.alt === name && img.naturalWidth > 0)));
+    }
+    expect(await page.evaluate('window.sent')).toBeUndefined();
     await button('选择 泥 · 未归属').click();
     await button((video?'替换为':'选择')+' 釉 · 未归属').click();
     if (!video) await button('上移').click();

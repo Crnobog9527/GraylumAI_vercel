@@ -33,6 +33,9 @@ function useCanvasIO(businessId: string): CanvasIO {
   const create = trpc.growth.createCanvas.useMutation({ retry: false });
   return {
     media: library && {
+      // Inline preview only accepts images. Play video from the owner's short-lived read URL.
+      preview: (documentId, video) => video
+        ? library.download.mutate({ documentId }) : library.preview.mutate({ documentId }),
       page: key => library.grantPage.query(key),
       save: async (input,retry) => {
         const {requestId} = input.command;
