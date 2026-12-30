@@ -74,7 +74,8 @@ describe('handleTurnView scope (V2-5d)', () => {
 
 it('returns only the visible coach pause preview and binding, never stored prompts or receipts', async () => {
   const activeTurn = { ...view.activeTurn, state: 'paused', pauseReason: 'waiting_credits' };
-  const input = { kind:'mentor', stepId:'about', requestId:SESSION, coach:{version:3}, preview:'已显示', notes:true, text:'hidden' };
+  const input = { kind:'mentor', stepId:'about', requestId:SESSION, coach:{version:3}, preview:'已显示', notes:true, text:'hidden',
+    research:{operations:[{result:'private'}]} };
   const rpc = vi.fn(async (name: string) => ({data:name==='turn_resume_read'
     ? {input,calls:[{body:'secret'}]} : {...view,activeTurn},error:null}));
   const res = await handleTurnView(get('?sessionId='+SESSION+'&coach=1'),deps(rpc as never));

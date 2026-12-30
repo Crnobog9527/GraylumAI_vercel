@@ -141,7 +141,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     flowRaw = data as Record<string, unknown>;
     checked = flowRaw.source ? sourceChecked.parse(flowRaw.source) : undefined;
     flow = research && checked?.allowed !== false ? preparedResearch.parse(flowRaw) : undefined;
-    if (flow && replay) flow.unapplied.push(...preparedResearch.shape.unapplied.parse(replay.benchmarkBatches()));
+    if (flow && replay) flow.unapplied.push(...preparedResearch.shape.unapplied.parse(replay.benchmarkBatches(resume?.input)));
     return !(input.researchRefreshId && checked?.allowed !== false && (!flow?.refresh || flow.refresh.used));
   };
   try {
@@ -307,7 +307,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     benchmark = researchFits ? turnBenchmarkTools({ manualContinuation: !!input.coach, research: research!, prepared: flow!, deps: deps.research,
       ...(input.researchRefreshId ? { refreshId: input.researchRefreshId } : {}), admin, slots: deps.slots,
       calls: { db, actorId: input.actorId, turnId: opened.turnId, nextSeq: () => ++seq }, actorId: input.actorId, sessionId: input.sessionId,
-      requestId: input.requestId, text: benchmarkInput(host, words), deadline: Date.now() + MENTOR_RESEARCH_MS,
+      requestId: input.resume?.originalId ?? input.requestId, text: benchmarkInput(host, words), deadline: Date.now() + MENTOR_RESEARCH_MS,
       emit: event => { if (event.type === 'research_continue') continuing = true; emit(event); },
       ...(keywordsHeld ? { keywordsHeld } : {}),
       ...(profileLinksDeclined([...opened.history.filter(m => m.role === 'user').map(m => m.content), words], carriesAccountLink)
@@ -464,7 +464,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     const code = imageStopCode(images, stopped ? stopped.code : error instanceof TurnStop ? error.code : error instanceof TurnDatabaseError
       ? error.code : error instanceof Error && /^TURN_[A-Z_]+$/.test(error.message) ? error.message : 'TURN_FAILED');
     if (code === 'TURN_PAUSED_FOR_CREDITS') {
-      if (await storeMentorPause(db, input, opened.turnId, shownText, notes))
+      if (await storeMentorPause(db, input, opened.turnId, shownText, notes, benchmark?.journal()))
         return emit({ type: 'error', code: 'TURN_RESUME_INPUT_LOST', turnId: opened.turnId });
     } else {
       // The reply's call broke off after the user was shown part of it: that part is saved and the turn closes as delivered

@@ -37,6 +37,7 @@ const snapshot=()=>JSON.parse((shared?localStorage.getItem(shared):sessionStorag
 let state=snapshot()||{created:!!initial||params.has('first'),count:initial,filled:params.has('ready')?initial+1:initial,posts:[],confirms:[],messages:[],
   qualified:params.has('unfinished')?0:params.has('ready')?(params.has('short')?1:3):initial===3?3:0,finalized:false,report:null,finals:0,edited:{},edits:[0,0,0],revision:1};
 const save=()=>{sessionStorage.fixture=JSON.stringify(state);if(shared)localStorage.setItem(shared,sessionStorage.fixture)};
+if(params.has('reconfirmed') && state.active?.coachPause){state.reconfirmed=true;save()}
 const transaction=fn=>shared?navigator.locks.request(shared,()=>{state=snapshot()||state;return fn()}):fn();
 const data={platforms:[{role:'main',platform:'YouTube'}],topics:[{title:'周末生日蛋糕怎么订',forWhom:'家长',tests:'取货流程'}],
   content:{pillars:['周末预订']},summary:'周末给本地家长做生日蛋糕'};
@@ -47,7 +48,7 @@ const draft=()=>{
     information:map(i=>({schema:Object.keys(fields[i]).map(id=>({id,title:labels[id],required:true})),meta:i===0&&state.correction?{resources:{suggestion:{value:'每周两小时',status:'provisional',nature:'fact',executionId:id(85),hash:'h'}}}:{ },
       values:state.edited[i]??(i>=state.filled?{}:Object.fromEntries(Object.entries(fields[i]).map(([id,value])=>[id,{value,status:'provisional',nature:'fact'}])))})),
     stepConfirmation:map(i=>({stepConfirmed:i<state.count,requiredComplete:i<state.filled,stepReady:i<state.filled&&i>=state.count,needsLookFieldIds:[]})),
-    snapshot:{state:state.finalized?'published':'draft',steps:map(i=>({valid:i<state.count,version:(i<state.count?2:i<state.filled?1:0)+state.edits[i],reviewVersion:0})),
+    snapshot:{state:state.finalized?'published':'draft',steps:map(i=>({valid:i<state.count,version:(i<state.count?2:i<state.filled?1:0)+state.edits[i]+(state.reconfirmed&&i===0?2:0),reviewVersion:state.reconfirmed&&i===1?2:0})),
       workflow:{reportGeneration:true,steps:stepIds.map((id,i)=>({id,title:id,dependsOn:i?[stepIds[i-1]]:[]})).reverse()}},
     report:state.finalized?{available:true,id:version,report:{generatedReport:{data:{data}}}}:undefined};
 };
@@ -82,7 +83,12 @@ const api=(path,input)=>{
     case 'information':
       if(params.has('savefail'))throw Error('save refused');
       if(input.stepId!==stepId||input.expectedVersion!==draft().snapshot.steps[stepId].version)throw Error('stale');
-      state.edited[state.count]=input.values;state.edits[state.count]++;save();return {};
+      state.edited[state.count]=input.values;state.edits[state.count]++;
+      if(params.has('serverclose')&&state.active?.coachPause?.preview===''){
+        state.last={turnId:state.active.turnId,settlement:'done',closeKind:'failed',failureCode:'coach_step_changed'};
+        state.held=null;state.active=null;state.finished=(state.finished||0)+1;
+      }
+      save();return {};
     case 'captureResolve':
       if(input.stepId!=='about'||input.fieldId!=='resources'||!state.correction)throw Error('wrong correction');
       if(input.action==='accept'){
@@ -157,7 +163,7 @@ window.fetch=async (url,init)=>{
   if(input.kind==='finishChangedCoach'){
     const prior=state.held, turnId=input.turnId;
     if(!prior||state.active?.turnId!==turnId||prior.sessionId!==input.sessionId||input.coach.stepId!==prior.stepId||
-      (state.count===stepIds.indexOf(prior.stepId)&&draft().snapshot.steps[prior.stepId].version===prior.coach.version))
+      (!state.reconfirmed&&state.count===stepIds.indexOf(prior.stepId)&&draft().snapshot.steps[prior.stepId].version===prior.coach.version))
       return new Response(null,{status:403});
     if(params.has('missed')&&!state.omitted){state.omitted=true;save();throw Error('not sent')}
     const message=state.active.coachPause.preview;
@@ -199,7 +205,8 @@ window.fetch=async (url,init)=>{
     (pause==='message'&&input.text==='模拟普通消息')||pause==='opening')){
     state.pausedOnce=true;state.held=input;
     state.active={kind:'mentor',turnId,state:'paused',pauseReason:'waiting_credits',
-      coachPause:{stepId:input.stepId,requestId:input.requestId,version:input.coach.version,notes:!params.has('emptyreply'),preview:params.has('emptyreply')?'':'已经写好的回复。'}};save();
+      coachPause:{...(params.has('reconfirmed')?{revision:{reviewVersion:0,upstream:{about:2}}}:{}),stepId:input.stepId,requestId:input.requestId,version:input.coach.version,notes:!params.has('emptyreply'),preview:params.has('emptyreply')?'':'已经写好的回复。'}};save();
+    if(params.has('lostopen'))throw Error('opened event lost');
     return stream({type:'opened',turnId},...(params.has('emptyreply')?[]:[{type:'text',delta:'已经写好的回复。'},{type:'step',id:'notes'}]),
       {type:'error',code:'TURN_PAUSED_FOR_CREDITS',turnId});
   }
@@ -1956,7 +1963,67 @@ for(const width of [390,1280]){
       expect((await state(p)).posts).toHaveLength(2);
     }finally{await close();}
   });
-  for(const mode of ['confirm','resolve','missed','savefail','emptyreply','finishlost','notelost'])it('credit pause change '+mode+' at '+width,async()=>{
+  it('uses the pause id recovered just before the server closes on save at '+width,async()=>{
+    const {page:p,close}=await start(width,'?second&ready&pause=message&lostopen&emptyreply&pausereadfail&serverclose');
+    try{
+      await button(p,/开始诊断与对标/).click();
+      await sendText(p,'模拟普通消息');
+      await ui(p.getByText(/暂时读不到暂停记录/)).toBeVisible();
+      await button(p,/^修改$/).first().click();
+      await p.getByLabel('诊断',{exact:true}).fill('保留修改');
+      await button(p,/保存笔记/).click();
+      await ui(p.getByText('保留修改')).toBeVisible();
+      await ui(reply(p)).toHaveValue('模拟普通消息');
+      await ui(button(p,/^发送 ·/)).toBeEnabled();
+      await ui(button(p,/只查结果|重试同一请求/)).toHaveCount(0);
+      expect((await state(p)).posts).toHaveLength(2);
+      expect((await state(p)).finished).toBe(1);
+    }finally{await close();}
+  },18000);
+  it('reconfirmed prerequisite never revives a pause at '+width,async()=>{
+    const {page:p,close}=await start(width,'?second&ready&pause=message&reconfirmed&missed');
+    try{
+      await button(p,/开始诊断与对标/).click();
+      await sendText(p,'模拟普通消息');
+      await ui(resumeButton(p)).toBeEnabled();
+      await p.reload();
+      await ui(button(p,/只查结果/)).toBeEnabled();
+      await ui(resumeButton(p)).toHaveCount(0);
+      await button(p,/只查结果/).click();
+      await expect.poll(async()=>(await state(p)).finished).toBe(1);
+      expect((await state(p)).posts).toHaveLength(2);
+    }finally{await close();}
+  },18000);
+  for(const action of ['save','confirm','resolve'])it('new pause before '+action+' at '+width,async()=>{
+    const {page:p,close}=await start(width,'?ready&pause=message&shared=newpause&second');
+    try{
+      await button(p,/开始诊断与对标/).click();
+      if(action==='resolve')await sendText(p,'每周两小时');
+      const q=await newTab(p);
+      if(action==='save'){
+        await button(p,/^修改$/).first().click();
+        await p.getByLabel('诊断',{exact:true}).fill('保留修改');
+        await ui(p.getByText('保存不会发送消息或扣积分')).toHaveCount(0);
+      }
+      const operation=button(p,action==='save'?/保存笔记/:action==='confirm'?/核对无误/:/采用更正/);
+      await ui(operation).toBeEnabled();
+      await operation.evaluate(el=>el.scrollIntoView({block:'center'}));
+      // Even a pause between preflight and the write cannot turn a "no charge" promise into a settlement.
+      const notice=operation.locator('../..').getByText(/若教练回复刚在其他窗口暂停/).first();
+      await ui(notice).toBeInViewport({ratio:1});
+      await sendText(q,'模拟普通消息');
+      await ui(resumeButton(q)).toBeEnabled();
+      await operation.click();
+      await ui(operation.locator('../..')).toContainText('原回复无法继续');
+      await ui(operation.locator('../..').getByText(/原回复无法继续/).first()).toBeInViewport({ratio:1});
+      await ui(operation).toBeInViewport({ratio:1});
+      expect((await state(q)).finished).toBeFalsy();
+      await operation.click();
+      await expect.poll(async()=>(await state(p)).finished).toBe(1);
+      expect((await state(p)).posts).toHaveLength(action==='resolve'?3:2);
+    }finally{await close();}
+  },18000);
+  for(const mode of ['confirm','resolve','missed','savefail','emptyreply','finishlost','notelost','emptyreply&lostopen'])it('credit pause change '+mode+' at '+width,async()=>{
     const third=mode==='confirm';
     const {page:p,close}=await start(width,'?ready&pause=message&shared=edit&'+(third?'third':'second')+'&'+mode);
     try{
@@ -1978,6 +2045,9 @@ for(const width of [390,1280]){
         await p.getByLabel('诊断',{exact:true}).fill('保留修改');
         await button(p,/保存笔记/).click();
         if(mode==='savefail'){
+          const feedback=button(p,/保存笔记/).locator('../..').getByRole('alert');
+          await ui(feedback).toContainText('输入仍保留');
+          await ui(feedback).toBeInViewport({ratio:1});
           await ui(button(p,/取消/).first()).toBeEnabled();
           await button(p,/取消/).first().click();
           await resumeButton(p).click();
@@ -1986,7 +2056,7 @@ for(const width of [390,1280]){
           return;
         }
         await ui(p.getByText('保留修改')).toBeVisible();
-        if(mode==='emptyreply')await ui(reply(p)).toHaveValue('模拟普通消息');
+        if(mode.startsWith('emptyreply'))await ui(reply(p)).toHaveValue('模拟普通消息');
         if(mode==='missed'){
           await expect.poll(async()=>(await state(p)).omitted).toBe(true);
           await p.reload();
@@ -2000,7 +2070,7 @@ for(const width of [390,1280]){
       expect(stored.finished).toBe(1);
       expect(stored.active).toBeFalsy();
       expect(stored.posts).toHaveLength(mode==='resolve'?3:2);
-      expect(stored.messages.filter((m:{content:string})=>m.content.includes('已经写好的回复'))).toHaveLength(mode==='emptyreply'?0:1);
+      expect(stored.messages.filter((m:{content:string})=>m.content.includes('已经写好的回复'))).toHaveLength(mode.startsWith('emptyreply')?0:1);
     }finally{await close();}
   },18000);
   it('credit pause allows edits and confirmation but not a stale resume at '+width,async()=>{

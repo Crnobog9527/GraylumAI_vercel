@@ -1760,8 +1760,35 @@ async function coachFixture() {
   return {f,read,scope,access,setPilot,request};
 }
 
-it.each(['normal','overdue','edit'])('RUNTIME: workspace coach pilot changed benchmark pause after five queries (%s)', async scenario => {
+it('RUNTIME: legacy mentor keeps unknown benchmark attempts on resume',async()=>{
+  const f=await setup();
+  await researchOn();
+  const links=['aa_one','bb_two','cc_three'];
+  const sent:string[]=[];
+  const research=tiktokVendors(async call=>{
+    sent.push(call.account+':'+call.kind);
+    if(sent.length===2)throw new Error('response lost');
+  });
+  const t=transport((body,n)=>body.model===ORGANIZER?organized('gen-org-'+n,patch('New information')):
+    n===1?toolCall('gen-reply-1','benchmark_fetch',{accounts:links.map(account=>({platform:'tiktok',account})),
+      source:{kind:'user_message',messageId:null}}):prose('gen-reply-'+n,'Checked.'));
+  const text='Check '+links.map(a=>'https://www.tiktok.com/@'+a).join(' ');
+  await db.query('update profiles set credits=31 where id=$1',[f.actor]);
+  const first=await turn(f,{transport:t.fn,text,research});
+  expect(first.events.at(-1)).toMatchObject({code:'TURN_PAUSED_FOR_CREDITS'});
+  expect(sent).toHaveLength(5);
+  const {id:resumeOf}=(await db.query("select id::int id from turns where actor_id=$1 and state='paused'",[f.actor])).rows[0];
+  await db.query('update profiles set credits=credits+1000 where id=$1',[f.actor]);
+  const next=await turn(f,{transport:t.fn,text,research,resumeOf});
+  expect(next.events.at(-1)).toMatchObject({type:'result'});
+  expect(sent).toHaveLength(6);
+  expect(new Set(sent).size).toBe(6);
+  expect(t.bodies.map(b=>b.model)).toEqual([MENTOR,MENTOR,ORGANIZER]);
+});
+
+it.each(['normal','overdue','edit','unknown','completed','completed-confirm','completed-accept'])('RUNTIME: workspace coach pilot changed benchmark pause after five queries (%s)', async scenario => {
   try {
+    const complete = scenario.startsWith('completed');
     const { f, scope, request } = await coachFixture();
     const service = opcService(f.user, f.admin, undefined, f.actor);
     const current = await service.read(f.draftId), info = current.information['step-0'], bound = await scope();
@@ -1775,8 +1802,26 @@ it.each(['normal','overdue','edit'])('RUNTIME: workspace coach pilot changed ben
     const links = ['aa_one', 'bb_two', 'cc_three'];
     // The first reply plus the first five-query hold fit, but a second batch cannot start.
     const sent: string[] = [];
-    await db.query('update profiles set credits=31 where id=$1', [f.actor]);
-    const research = tiktokVendors(async call => { sent.push(call.account + ':' + call.kind); });
+    if (scenario === 'completed-accept') {
+      const text = '每周仅有一小时';
+      const patches = [{stepId:'step-0',fieldId:'resources',value:text,nature:'fact',status:'provisional',basis:'user_statement'}];
+      const prep = transport((body,n) => body.model===ORGANIZER
+        ? organized('gen-org-'+n,JSON.stringify({inputKind:'answer',patches,notes:[]}))
+        : prose('gen-reply-'+n,'请确认时间。'));
+      const change=await request({kind:'mentor',organizeAfter:true,sessionId:f.session,moduleId:f.moduleId,stepId:'step-1',text,
+        requestId:randomUUID(),coach:await scope()},prep.fn);
+      expect(change.result).toContain('"type":"result"');
+    }
+    // Synthetic organizer at $60 per million output tokens: its 2048 tokens cannot fit after the six lookups.
+    if (complete) {
+      const organizerId = (await db.query("select value from system_settings where key='v3_summary_model_id'")).rows[0].value;
+      await db.query(`update ai_models set config=jsonb_set(config,'{pricing,endpoints,0,base,completion}','"60"') where id=$1`, [organizerId]);
+      clearCatalogCache();
+    }
+    await db.query('update profiles set credits=$2 where id=$1', [f.actor, complete ? 61 : 31]);
+    const research = tiktokVendors(async call => { sent.push(call.account + ':' + call.kind);
+      if (scenario === 'unknown' && sent.length === 2) throw new Error('supplier response lost');
+    });
     const t = transport(async (body, n) => {
       if (body.model === ORGANIZER) return organized('gen-org-' + n, JSON.stringify({ inputKind: 'answer', patches: [], notes: [] }));
       if (n === 1) return toolCall('gen-reply-1', 'benchmark_fetch', { accounts: links.map(account => ({ platform: 'tiktok', account })),
@@ -1788,19 +1833,49 @@ it.each(['normal','overdue','edit'])('RUNTIME: workspace coach pilot changed ben
     const first = await request({ kind: 'mentor', organizeAfter: true, sessionId, moduleId, stepId, text,
       requestId: randomUUID(), coach }, t.fn, research);
     expect(first.result, first.result).toContain('TURN_PAUSED_FOR_CREDITS');
-    expect(sent).toHaveLength(5);
+    expect(sent).toHaveLength(complete ? 6 : 5);
     const { id: resumeOf } = (await db.query("select id::int id from turns where actor_id=$1 and state='paused'", [f.actor])).rows[0];
     // Recovery has not claimed this pause yet. The preparation window may already exclude its raw batches.
-    if (scenario === 'edit') {
+    if (scenario === 'edit' || complete) {
       const { opcRouter } = await import('../../routers/opc');
       const info = (await service.read(f.draftId)).information[stepId];
       const values = Object.fromEntries(info.schema.map((field:{id:string}) =>
         [field.id,{status:'confirmed',nature:'fact',value:'New positioning'}]));
       const caller = opcRouter.createCaller({headers:new Headers(),user:{id:f.actor},isEmailVerified:true,hasSupabaseAdminPrivileges:true,
         supabase:f.user,supabasePublic:f.user,supabaseAdmin:f.admin} as never);
-      await withCatalogRequest(()=>caller.information({draftId:f.draftId,stepId,expectedVersion:coach.version,requestId:randomUUID(),values}));
+      const before = await service.read(f.draftId);
+      if (scenario==='completed-confirm') {
+        const result=await withCatalogRequest(()=>caller.confirmStep({draftId:f.draftId,sessionId,moduleId,stepId,
+          projectId:coach.projectId,roundId:coach.roundId,requestId:randomUUID(),expectedVersion:coach.version,
+          expectedReviewVersion:before.snapshot.steps[stepId].reviewVersion,baseline:info.values??{},updates:{},values,
+          upstream:{'step-0':before.snapshot.steps['step-0'].version}}));
+        expect(result.ok).toBe(true);
+      } else if (scenario==='completed-accept') {
+        const update=before.information['step-0'].meta.resources.suggestion;
+        await withCatalogRequest(()=>caller.captureResolve({draftId:f.draftId,stepId:'step-0',fieldId:'resources',requestId:randomUUID(),
+          executionId:update.executionId,hash:update.hash,action:'accept',expectedVersion:before.snapshot.steps['step-0'].version}));
+      } else await withCatalogRequest(()=>caller.information({draftId:f.draftId,stepId,expectedVersion:coach.version,requestId:randomUUID(),values}));
       const ended = await db.query(`select t.delivered,t.charged_credits,s.active_turn_id from turns t
         join runtime_sessions s on t.session_id=s.id where t.id=$1`,[resumeOf]);
+      if (complete) {
+        expect(ended.rows[0]).toMatchObject({delivered:true,active_turn_id:null});
+        expect(ended.rows[0].charged_credits).toBeGreaterThan(0);
+        const after=await service.read(f.draftId);
+        if (scenario==='completed-accept') expect(after.information['step-0'].values.resources.value).toBe('每周仅有一小时');
+        else expect(after.information[stepId].values[info.schema[0].id].value).toBe('New positioning');
+        expect(t.bodies.map(b=>b.model)).toEqual([MENTOR,MENTOR]);
+        const stored = await db.query(`select account,operation_ids from research_benchmarks
+          where turn_id=$1 and session_id=$2 order by account`, [resumeOf,sessionId]);
+        expect(stored.rows.map(r=>r.account)).toEqual(links);
+        expect(new Set(stored.rows.flatMap(r=>r.operation_ids)).size).toBe(6);
+        const progress = await db.query('select research_rounds from opc_drafts where draft_id=$1', [f.draftId]);
+        expect(progress.rows[0].research_rounds).toBe(1);
+        const billed = await db.query(`select (usage->>'subcalls')::int n from turn_calls
+          where turn_id=$1 and call_kind='tool' and status='ok' order by seq`, [resumeOf]);
+        expect(billed.rows.map(r=>r.n)).toEqual([5,1]);
+        expect(sent).toHaveLength(6);
+        return;
+      }
       expect(ended.rows).toEqual([{delivered:false, charged_credits:0, active_turn_id:null}]);
       expect(await credits(f.actor)).toBe(31);
       expect(sent).toHaveLength(5);
@@ -1816,6 +1891,13 @@ it.each(['normal','overdue','edit'])('RUNTIME: workspace coach pilot changed ben
     expect(sent).toHaveLength(6);
     expect(new Set(sent).size).toBe(6);
     expect(t.bodies.map(b => b.model)).toEqual([MENTOR, MENTOR, ORGANIZER]);
+    if (scenario === 'unknown') {
+      const calls = await db.query(`select c.status, c.usage->>'subcalls' n from turn_calls c where c.actor_id=$1 and call_kind='tool' order by turn_id`,[f.actor]);
+      expect(calls.rows).toHaveLength(2);
+      expect(calls.rows[0].status).not.toBe('ok');
+      expect(calls.rows[1].n).toBe('1');
+      return;
+    }
     expect((await db.query('select account from research_benchmarks where session_id=$1 order by account', [sessionId])).rows.map(r => r.account)).toEqual(links);
     const rows = (await db.query(`select (c.usage->>'subcalls')::int n,t.charged_credits,t.policy->'limits' limits,t.policy->'carriedCredits' carried from turn_calls c
       join turns t on t.id=c.turn_id where t.actor_id=$1 and c.call_kind='tool' order by t.id`, [f.actor])).rows;
@@ -1834,13 +1916,19 @@ it.each(['normal','overdue','edit'])('RUNTIME: workspace coach pilot changed ben
   } finally { vi.unstubAllEnvs(); }
 });
 
-it('RUNTIME: workspace coach pilot closes a confirmed missing pause envelope without charging', async () => {
+it.each([false,true])('RUNTIME: workspace coach pilot closes a confirmed missing pause envelope without charging (first read lost %s)', async lost => {
   try {
     const { f, scope, request } = await coachFixture();
     const original = f.admin.rpc.bind(f.admin);
-    const spy = vi.spyOn(f.admin, 'rpc').mockImplementation(((name: string, args: Record<string, unknown>) =>
-      name === 'turn_pause_save' ? Promise.resolve({ data: null, error: { message: 'write failed' } })
-        : original(name, args)) as typeof original);
+    let unavailable = lost;
+    const spy = vi.spyOn(f.admin, 'rpc').mockImplementation(((name: string, args: Record<string, unknown>) => {
+      if(name==='turn_resume_read' && unavailable) {
+        unavailable=false;
+        return Promise.resolve({data:null,error:{message:'read temporarily unavailable'}});
+      }
+      return name === 'turn_pause_save' ? Promise.resolve({ data: null, error: { message: 'write failed' } })
+        : original(name, args);
+    }) as typeof original);
     const t = transport((_, n) => prose('gen-reply-' + n, '已生成'));
     await db.query('update profiles set credits=1 where id=$1', [f.actor]);
     const asked = { kind: 'mentor', organizeAfter: true, sessionId: f.session, moduleId: f.moduleId,
@@ -1897,7 +1985,7 @@ it('RUNTIME: workspace coach pilot changed version delivers only once and never 
   } finally { vi.unstubAllEnvs(); }
 });
 
-it.each(['confirm','accept','carry','expire','race'])('RUNTIME: workspace coach pilot changed pause and %s', async mode => {
+it.each(['confirm','accept','reconfirm','reconfirm-carry','carry','expire','race'])('RUNTIME: workspace coach pilot changed pause and %s', async mode => {
   try {
     const { f, scope, request } = await coachFixture();
     const { afterCoachEdit } = await import('./coachPause');
@@ -1916,16 +2004,17 @@ it.each(['confirm','accept','carry','expire','race'])('RUNTIME: workspace coach 
       expect(confirmed.ok).toBe(true);
       upstream[stepId] = (await service.read(draftId)).snapshot.steps[stepId].version;
     }
-    if(mode==='confirm'||mode==='accept'){
+    const correction = mode==='accept'||mode==='reconfirm'||mode==='reconfirm-carry';
+    if(mode==='confirm'||correction){
       await confirm('step-0');
       await confirm('step-1');
       await researchOn();
     }
-    const stepId = mode==='confirm'||mode==='accept'?'step-2':'step-0', coach = await scope();
+    const stepId = mode==='confirm'||correction?'step-2':'step-0', coach = await scope();
     const { opcRouter } = await import('../../routers/opc');
     const caller=opcRouter.createCaller({headers:new Headers(),user:{id:actorId},isEmailVerified:true,hasSupabaseAdminPrivileges:true,
       supabase:f.user,supabasePublic:f.user,supabaseAdmin:f.admin} as never);
-    if(mode==='accept'){
+    if(correction){
       const text = '每周仅有一小时';
       const patches = [{stepId:'step-0',fieldId:'resources',value:text,nature:'fact',status:'provisional',basis:'user_statement'}];
       const prep = transport((body,n) => body.model===ORGANIZER
@@ -1947,16 +2036,28 @@ it.each(['confirm','accept','carry','expire','race'])('RUNTIME: workspace coach 
     const expire = () => db.query("select turn_recover($1,$2,'expire')",[actorId,resumeOf]);
     if(mode==='race'||mode==='expire')
       await db.query("update turns set updated_at=now()-interval '24 hours 1 second' where id=$1",[resumeOf]);
-    if(mode==='accept'){
+    if(correction){
       const current = await service.read(draftId), update = current.information['step-0'].meta.resources.suggestion;
-      await withCatalogRequest(()=>caller.captureResolve({draftId,requestId:randomUUID(),stepId:'step-0',fieldId:'resources',
-        executionId:update.executionId,hash:update.hash,action:'accept',expectedVersion:current.snapshot.steps['step-0'].version}));
-      const edited = await service.read(draftId);
-      expect(edited.information['step-0'].values.resources.value).toBe('每周仅有一小时');
-      expect(edited.snapshot.steps['step-1'].valid).toBe(false);
-      expect((await db.query('select active_turn_id from runtime_sessions where id=$1',[sessionId])).rows[0].active_turn_id).toBeNull();
+      const resolve = {draftId,requestId:randomUUID(),stepId:'step-0',fieldId:'resources',
+        executionId:update.executionId,hash:update.hash,action:'accept',expectedVersion:current.snapshot.steps['step-0'].version} as const;
+      if(mode.startsWith('reconfirm')){
+        await service.captureResolve(resolve);
+        expect((await service.read(draftId)).snapshot.steps['step-1'].valid).toBe(false);
+        for (const key of Object.keys(upstream)) delete upstream[key];
+        await confirm('step-0');
+        await confirm('step-1');
+        expect((await scope()).version).toBe(coach.version);
+        expect(await withCatalogRequest(()=>coachResume(deps as never,f.user,actorId,resume))).toBeNull();
+      } else {
+        await withCatalogRequest(()=>caller.captureResolve(resolve));
+        const edited = await service.read(draftId);
+        expect(edited.information['step-0'].values.resources.value).toBe('每周仅有一小时');
+        expect(edited.snapshot.steps['step-1'].valid).toBe(false);
+        expect((await db.query('select active_turn_id from runtime_sessions where id=$1',[sessionId])).rows[0].active_turn_id).toBeNull();
+      }
     }else if(mode!=='expire')await confirm(stepId);
-    if(mode==='carry'){
+    const carry = mode==='carry'||mode==='reconfirm-carry';
+    if(carry){
       await db.query('update profiles set credits=credits+1000 where id=$1',[actorId]);
       await withCatalogRequest(()=>runMentorTurn(deps,granted!,()=>{}));
     }
@@ -1970,11 +2071,11 @@ it.each(['confirm','accept','carry','expire','race'])('RUNTIME: workspace coach 
       (select count(*)::int from session_messages m where m.turn_id=t.id and m.role='assistant' and m.visible) replies
       from turns t join runtime_sessions s on s.id=t.session_id where t.actor_id=$1 and t.id>=$2 order by t.id`,[actorId,resumeOf])).rows;
     const expired=mode==='expire'||(mode==='race'&&rows[0].close_kind==='expired');
-    expect(rows).toHaveLength(mode==='carry'?2:1);
+    expect(rows).toHaveLength(carry?2:1);
     expect(rows.at(-1)).toMatchObject({active_turn_id:null,delivered:!expired,close_kind:expired?'expired':'completed'});
     expect(rows.reduce((sum,r)=>sum+r.replies,0)).toBe(expired?0:1);
     expect(rows.reduce((sum,r)=>sum+r.charged_credits,0)).toBe(expired?0:1);
-    expect(await credits(actorId)).toBe(mode==='carry'?1000:expired?1:0);
+    expect(await credits(actorId)).toBe(carry?1000:expired?1:0);
     if(mode==='confirm'){
       const final=await scope();
       expect(await withCatalogRequest(()=>admitCoachReport(f.admin,f.user,actorId,{sessionId,moduleId,coach:final,
@@ -2025,7 +2126,7 @@ it('RUNTIME: workspace coach pilot seven fields, membership, fixed card and answ
     const coach = await scope();
     const input = { coach, text:'杭州', sessionId:f.session, requestId:randomUUID(), moduleId:f.moduleId, stepId:'step-0' };
     const check = (i:Parameters<typeof admitCoach>[3]) => withCatalogRequest(() => admitCoach(f.admin,f.user,f.actor,i));
-    expect(await check(input)).toEqual(coach);
+    expect(await check(input)).toEqual({ ...coach, revision: { reviewVersion: 0, upstream: {} } });
     expect(await check({...input, sessionId: randomUUID()})).toBeNull();
     let patches: object[] = [];
     const mock = transport((body,n) => body.model === ORGANIZER

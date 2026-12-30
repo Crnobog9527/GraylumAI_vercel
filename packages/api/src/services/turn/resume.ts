@@ -65,8 +65,13 @@ export class TurnReplay {
   }
   // The session preparation only looks back one day. The authenticated pause chain
   // still owns its receipts after that window, until recovery actually closes it.
-  benchmarkBatches() {
-    return this.tools.filter(t => t.name === 'benchmark_fetch' || t.name === 'benchmark_discover').map(t => t.results);
+  benchmarkBatches(input?: unknown) {
+    // An unpriced batch has no billing receipt. Its actual operation IDs and outcomes are
+    // in the private pause input. Reuse them as evidence only, never as a charge or a call.
+    const checkpoint = z.object({research:z.object({operations:z.array(z.unknown())})}).safeParse(input);
+    const batches = this.tools.filter(t => t.name === 'benchmark_fetch' || t.name === 'benchmark_discover').map(t => t.results);
+    if (checkpoint.success) batches.push(checkpoint.data.research.operations);
+    return batches;
   }
   /** The stored answer of the next model call, or null: that call is real. */
   model(): string | null { return this.models.shift() ?? null; }
@@ -97,7 +102,13 @@ export async function saveCoachPause(db: Pick<TurnDatabase, 'pauseSave' | 'resum
   const { actorId, turnId, sessionId, input } = data;
   const save = () => swallow('turn_pause_save_failed', db.pauseSave({ actorId, turnId, input }), false, { category: 'ai' });
   if (await save() || await save()) return false;
-  const read = await swallow('turn_pause_verify_failed', db.resumeRead({ actorId, turnId, sessionId }, true), null, { category: 'ai' });
+  const verify = () => swallow('turn_pause_verify_failed', db.resumeRead({ actorId, turnId, sessionId }, true), null, { category: 'ai' });
+  let read = await verify();
+  for (const delay of [150, 600]) {
+    if (read) break;
+    await new Promise(resolve => setTimeout(resolve, delay));
+    read = await verify();
+  }
   if (read?.kind !== 'mentor' || read.input !== null) return false;
   return !!await swallow('turn_close_failed', db.close({ actorId, turnId, kind: 'expired', messages: [],
     delivered: false, refundAll: true, failureCode: 'resume_input_lost' }), null, { category: 'ai' });

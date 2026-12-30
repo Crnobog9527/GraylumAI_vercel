@@ -4,24 +4,32 @@ import type { MentorInput } from './mentor';
 import { swallow } from '../../lib/swallow';
 import { saveCoachPause } from './resume';
 import { z } from 'zod';
-import { coachAccess, coachEnabled, coachScope, reservedCoach } from '../coachAccess';
+import { coachRevision, sameRevision, coachAccess, coachEnabled, coachScope, reservedCoach } from '../coachAccess';
 import { listBusinesses } from '../opc/businessArchive';
 import { agentTurnResult } from './agent/agentTurnResult';
 import { turnClients, turnDatabase, type TurnDatabase } from './db';
 import { mentorAnswer, mentorReplyBody } from './mentorInput';
+import { preparedResearch, type turnResearchStore } from './tools/benchmarkStore';
 import { shownSoFar, REPLY_CUT_FAILURE } from './shownReply';
 
 export const resumeScope = coachScope.extend({ moduleId: z.string().uuid(), stepId: z.string().min(1).max(128) });
+
+type Journal = ReturnType<ReturnType<typeof turnResearchStore>['journal']>;
+const researchCheckpoint = z.object({ operations: preparedResearch.shape.operations }).passthrough();
 export const pausedCoach = z.object({
   kind: z.literal('mentor'), moduleId: z.string().uuid(), stepId: z.string(), text: z.string(),
   notes: z.boolean().optional(), preview: z.string().optional(), organizeAfter: z.literal(true),
+  revision: coachRevision.optional(), research: researchCheckpoint.optional(),
   answer: mentorAnswer.optional(), coach: coachScope, requestId: z.string().uuid(),
 }).strict();
 
-export async function storeMentorPause(db: TurnDatabase, input: MentorInput, turnId: number, preview: string, notes: boolean) {
+export async function storeMentorPause(db: TurnDatabase, input: MentorInput, turnId: number, preview: string, notes: boolean, research?: Journal) {
   const { actorId, sessionId, moduleId, stepId, text, organizeAfter, answer, researchRefreshId } = input;
   const data = { actorId, turnId, input: { kind: 'mentor', moduleId, stepId, text, organizeAfter,
-    ...(input.coach ? { coach: coachScope.strip().parse(input.coach), preview, notes, requestId: input.resume?.originalId ?? input.requestId } : {}),
+    ...(research ? { research } : {}),
+    ...(!input.coach && research ? { requestId: input.resume?.originalId ?? input.requestId } : {}),
+    ...(input.coach ? { revision: input.coach.revision, coach: coachScope.strip().parse(input.coach), preview, notes,
+      requestId: input.resume?.originalId ?? input.requestId } : {}),
     ...(answer ? { answer } : {}), ...(researchRefreshId ? { researchRefreshId } : {}) } };
   if (input.coach) return saveCoachPause(db, { ...data, sessionId });
   await swallow('turn_pause_save_failed', db.pauseSave(data), false, { category: 'ai' });
@@ -40,6 +48,7 @@ export async function finishPreview(db: TurnDatabase, actorId: string, turnId: n
     { role: 'assistant' as const, content: mentorReplyBody(agentTurnResult(shown, shown, false).body, prior.stepId, prior.coach.roundId) },
   ] : [];
   return db.close({ actorId, turnId, messages, kind: shown ? 'completed' : 'failed', delivered: !!shown,
+    ...(prior.research ? {kindResult: {research: prior.research}} : {}),
     refundAll: !shown, failureCode: shown ? REPLY_CUT_FAILURE : 'coach_step_changed' });
 }
 
@@ -62,7 +71,8 @@ export async function finishChangedCoach(admin: SupabaseClient, user: SupabaseCl
   if (!b || access.moduleId !== moduleId || b.sessionId !== sessionId || b.projectId !== coach.projectId ||
     b.roundId !== coach.roundId || !access.stepIds.includes(stepId)) return false;
   // A later current step proves confirmation. An earlier one proves an invalidated prerequisite.
-  if (access.stepId === stepId && !b.confirmed && b.version <= coach.version) return false;
+  if (access.stepId === stepId && !b.confirmed && b.version <= coach.version &&
+    sameRevision(prior.revision, access.revision)) return false;
   await finishPreview(db, actorId, turnId, prior);
   return true;
 }

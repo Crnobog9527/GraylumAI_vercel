@@ -10,6 +10,13 @@ import { lengthProblem, confirmation, matches, review, type CoachIO, type Draft,
 
 type Loaded = { current: string; draft: Draft; stepId: string; log: Log };
 export type Edit = { field: string; text: string; version: number; defer: boolean; requestId: string };
+function revised(pause: NonNullable<NonNullable<Log['active']>['coachPause']>, draft: Draft) {
+  const { revision } = pause;
+  const { steps } = draft.snapshot;
+  return revision && (steps[pause.stepId]?.reviewVersion !== revision.reviewVersion ||
+    Object.entries(revision.upstream).some(([id, version]) => steps[id]?.version !== version));
+}
+
 function noteSaved({ draft, stepId }: Loaded, edit: Edit) {
   const saved = draft.information[stepId]?.values?.[edit.field];
   return draft.snapshot.steps[stepId]?.version === edit.version + 1 && saved?.value === edit.text.trim()
@@ -56,12 +63,25 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     try { sessionStorage.setItem(key + ':text', value); } catch { warn('浏览器无法保留草稿，请先复制输入。'); }
   }, [key]);
   function modify(value?: Edit) {
+    if (edit) warn('');
     change(value);
     try {
       if (value) sessionStorage.setItem(key + ':edit', JSON.stringify(value));
       else sessionStorage.removeItem(key + ':edit');
     } catch { warn('浏览器无法保留修改，请先复制输入。'); }
   }
+
+  const rememberPause = useCallback((active: Log['active'], stepId: string) => {
+    const pause = active?.coachPause;
+    // Attach the missing opened event before a repair can close this exact request.
+    const item = pending.current;
+    if (alive.current && active?.kind === 'mentor' && active.state === 'paused' && active.pauseReason === 'waiting_credits'
+      && item && pause?.requestId === item.requestId && active.turnId >= (item.turnId ?? 0)) {
+      item.turnId = active.turnId;
+      if (pause.stepId === stepId) item.preview = pause.preview;
+      sessionStorage.setItem(key + ':pending', JSON.stringify(item));
+    }
+  }, [key]);
 
   const read = useCallback(async (): Promise<Loaded> => {
     const gate = await io.access({ businessId, draftId });
@@ -89,8 +109,9 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     const active = log.active;
     const pause = active?.coachPause;
     const oldStep = pause && draft.snapshot.steps[pause.stepId];
+    rememberPause(active, stepId);
     if (active?.state === 'paused' && pause && oldStep &&
-      (pause.stepId !== gate.stepId || oldStep.valid || oldStep.version > pause.version)) {
+      (revised(pause, draft) || pause.stepId !== gate.stepId || oldStep.valid || oldStep.version > pause.version)) {
       const coach = { businessId, draftId, projectId, roundId, moduleId: draft.moduleId, stepId: pause.stepId, version: pause.version };
       await io.request('/api/turn', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ kind: 'finishChangedCoach', sessionId, turnId: active.turnId, coach }) }).catch(() => undefined);
@@ -99,7 +120,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     if (log.card && (gate.stepId !== stepId || !gate.bound.openQuestions.includes(log.card.value.question) || review(draft, stepId).ready))
       log.card = null;
     return { draft, stepId, log, current: gate.stepId };
-  }, [io, actor, businessId, draftId, sessionId, roundId, projectId, selected]);
+  }, [io, actor, businessId, draftId, sessionId, roundId, projectId, selected, rememberPause]);
 
   const restore = useCallback(async (failure?: string) => {
     try {
@@ -128,7 +149,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
       if (state === 'paused' && next.log.active?.kind === 'mentor' && next.log.active.pauseReason === 'waiting_credits') {
         const pause = next.log.active.coachPause;
         const reply = pause?.stepId === next.stepId ? pause.preview : '';
-        if (p && reply && (!pause?.requestId || pause.requestId === p.requestId)) {
+        if (p && reply && !pause?.requestId) {
           p.preview = reply;
           sessionStorage.setItem(key + ':pending', JSON.stringify(p));
         }
@@ -249,7 +270,8 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
   const active = data?.log.active;
   const paused = active?.kind === 'mentor' && active.state === 'paused' && active.pauseReason === 'waiting_credits' ? active : null;
   const pause = paused?.coachPause;
-  const changed = !!pause && (pause.stepId !== data?.stepId || pause.version !== data.draft.snapshot.steps[pause.stepId]?.version);
+  const changed = !!pause && (pause.stepId !== data?.stepId || revised(pause, data.draft)
+    || pause.version !== data.draft.snapshot.steps[pause.stepId]?.version);
   const notesDisabled = !!busy || (blocked && !paused) || !data || (!!selected && selected !== data.current) || !!done;
   const disabled = notesDisabled || !!paused;
   const perform = async (label: string, work: (current: Loaded) => Promise<void>) => {
@@ -364,12 +386,24 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     }
   }
 
+  // Another tab can start a new pause while this editor is open. Show that specific pause
+  // before accepting a write. The conditional reminder also covers a pause during the write.
+  async function samePause() {
+    const fresh = await conversation(sessionId, roundId, data!.stepId, io.request);
+    if (!alive.current) return false;
+    rememberPause(fresh.active, data!.stepId);
+    if (fresh.active?.turnId === paused?.turnId && fresh.active?.state === paused?.state) return true;
+    await restore();
+    return false;
+  }
+
   const save = () => perform('正在保存笔记…', async ({ draft, stepId }) => {
     if (!edit || edit.version !== draft.snapshot.steps[stepId]?.version || !edit.text.trim() || edit.text.length > 400) return;
     const values = visibleStep(draft.information[stepId]).values;
     if (!Object.hasOwn(values, edit.field)) return;
     const updated = editedValue(values[edit.field]!, edit.text.trim());
     values[edit.field] = edit.defer ? { ...updated, status: 'deferred' } : updated;
+    if (!await samePause()) return;
     sessionStorage.setItem(key + ':edit', JSON.stringify({ ...edit, submitted: edit.requestId }));
     await io.save({ draftId, stepId, expectedVersion: edit.version, requestId: edit.requestId, values });
     const next = await restore();
@@ -381,6 +415,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     if (edit) return;
     void perform('正在处理更新…', async ({ stepId: selectedStep, draft }) => {
       const stepId = source ?? selectedStep;
+      if (action === 'accept' && !await samePause()) return;
       const message = await resolveCaptureUpdate({ draftId, flush: async () => {}, resolve: io.resolve, refetch: async () => {
         const latest = (await read()).draft;
         if (fieldMeta(latest.information[stepId], field).suggestion && !sameVisibleStep(
@@ -403,6 +438,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     if (problem) return warn(problem);
     if (!io.confirm) return;
     if (verify && !await verify()) return warn('请重新核对对标来源后再确认。');
+    if (!await samePause()) return;
     const result = await io.confirm(input);
     if (!alive.current) return;
     if (!result.ok || !result.draft) {

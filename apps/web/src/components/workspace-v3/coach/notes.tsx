@@ -72,7 +72,7 @@ export function Notes({ session, confirmBlocked, verify }: { session: Session; c
           <button type="button" disabled={locked} onClick={() => resolve(id, withdrawn, 'dismiss')}>知道了</button></div>}
       </article>;
     })}
-    {!live && <div role="status">{busy || session.problem}</div>}
+    {!live && !edit && <div role="status">{busy || session.problem}</div>}
     {done && <div ref={receipt} className={s.update}>
       {unsaved ? <>
         <p role="alert">这一步已经确认，但本页的修改未保存。请复制保留。</p>
@@ -90,8 +90,9 @@ export function Notes({ session, confirmBlocked, verify }: { session: Session; c
 }
 
 export function PauseWarning({ session }: { session: Session }) {
-  return session.paused && !session.changed && !session.done
-    ? <p className={s.hint}>保存、采用更正或确认后，原回复无法继续。已保存的回复按原规则扣积分，没交付的不扣。</p> : null;
+  if (session.changed || session.done) return null;
+  return <p className={s.hint}>{session.paused ? '保存、采用更正或确认后，原回复无法继续。'
+    : '若教练回复刚在其他窗口暂停，此操作会结束该回复。'}已保存的回复按原规则扣积分，没交付的不扣。</p>;
 }
 
 function Editor({ session, edit, title, latest }: { session: Session; edit: Edit; title: string; latest: number }) {
@@ -105,8 +106,9 @@ function Editor({ session, edit, title, latest }: { session: Session; edit: Edit
     <label><input type="checkbox" checked={edit.defer} disabled={session.busy === '正在保存笔记…'}
       onChange={e => update({ defer: e.target.checked })} />
       暂缓这一项，请在上面说明原因</label>
-    <small>{edit.text.length} / 400 字 · {session.paused ? '保存不会发起新对话' : '保存不会发送消息或扣积分'}</small>
+    <small>{edit.text.length} / 400 字 · 保存不会发起新对话</small>
     <PauseWarning session={session} />
+    {!stale && session.problem && <p role="alert">{session.problem}</p>}
     <div className={s.links}>
       {stale ? <button type="button" disabled={disabled} onClick={() => update({ version: latest })}>对照后保留我的输入</button>
         : <button type="button" className={s.primary} disabled={disabled || !edit.text.trim() || edit.text.length > 400}

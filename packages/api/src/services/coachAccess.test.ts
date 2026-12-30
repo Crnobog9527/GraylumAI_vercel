@@ -215,13 +215,17 @@ it('resumes only the admitted coach pause with its stored scope, input and recei
       rpc.mockResolvedValueOnce({data:{...read,input:{...saved,...extra}}});
       expect(await post({})).toBe(403);
     }
+    rpc.mockResolvedValueOnce({data:{...read,input:{...saved,revision:{reviewVersion:1,upstream:{}}}}});
+    expect(await post({})).toBe(403);
+    rpc.mockResolvedValueOnce({data:{...read,input:{...saved,revision:{reviewVersion:0,upstream:{other:1}}}}});
+    expect(await post({})).toBe(403);
     draft.snapshot.steps[stepId]!.version++;
     expect(await post({})).toBe(403);
     draft.snapshot.steps[stepId]!.version--;
     expect(run).not.toHaveBeenCalled();
     expect(await post({})).toBe(200);
     expect(run).toHaveBeenCalledExactlyOnceWith(expect.anything(),expect.objectContaining({
-      coach:scope,actorId:actor,sessionId,requestId,stepId,moduleId,text:saved.text,organizeAfter:true,resume:{of:8,read,originalId:original},
+      coach:{...scope,revision:{reviewVersion:0,upstream:{}}},actorId:actor,sessionId,requestId,stepId,moduleId,text:saved.text,organizeAfter:true,resume:{of:8,read,originalId:original},
     }),expect.any(Function));
   } finally { run.mockRestore(); }
 });

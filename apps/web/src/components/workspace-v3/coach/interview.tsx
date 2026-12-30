@@ -65,7 +65,7 @@ export function Dialogue({ session }: { session: Session }) {
   return <div className={s.dialog}>
     <div id="coach-dialogue" className={s.log} role="log" aria-label="访谈记录" ref={scroll} tabIndex={0}>
       {!messages.length && !live && !session.openFailed && <p>{session.data?.draft.snapshot.workflow?.steps.find(s => s.id === stepId)?.dependsOn?.length
-        ? '接着前面的笔记聊。点击下方按钮开始，回看和修改笔记不扣积分。'
+        ? '接着前面的笔记聊。点击下方按钮开始，回看和修改笔记不会发起新对话。'
         : '从你做账号最想解决的事聊起。随时可以在笔记里纠正我。'}</p>}
       {messages.map(m => <div key={m.seq} className={s.exchange}>
         {m.text && <p className={s.mine}>{m.text}</p>}
@@ -90,7 +90,8 @@ export function Dialogue({ session }: { session: Session }) {
 }
 
 export function SendStatus({ session, retryDisabled = false }: { session: Session; retryDisabled?: boolean }) {
-  const { live, busy, problem, blocked, sync } = session;
+  const { live, busy, blocked, sync } = session;
+  const problem = session.edit ? '' : session.problem;
   const retryChoice = session.retryable === 'choice';
   const { atCard, paused, changed } = session;
   if (paused) return <div role="status" id={atCard ? 'coach-choice' : undefined} className={s.status}>

@@ -20,7 +20,16 @@ export const coachScope = z.object({ draftId: uuid, businessId: uuid, projectId:
   version: z.int().nonnegative() }).strict();
 type Scope = z.infer<typeof coachScope>;
 // Derived from the verified registration only. Neither flag is a request field.
-export type AdmittedCoach = Scope & { phase?: 'diagnosis' | 'strategy'; upstream?: string[] };
+// Only the server can bind a paused reply to this checklist and its prerequisites.
+export const coachRevision = z.object({ reviewVersion: z.int().nonnegative(), upstream: z.record(z.string(), z.int().nonnegative()) });
+type Revision = z.infer<typeof coachRevision>;
+export function sameRevision(saved: Revision | undefined, current: Revision | undefined) {
+  if (!saved) return true;
+  return !!current && saved.reviewVersion === current.reviewVersion &&
+    Object.keys(saved.upstream).length === Object.keys(current.upstream).length &&
+    Object.entries(saved.upstream).every(([id, version]) => current.upstream[id] === version);
+}
+export type AdmittedCoach = Scope & { revision?: Revision; phase?: 'diagnosis' | 'strategy'; upstream?: string[] };
 const config = z.object({ actor: uuid, moduleId: uuid, enabled: z.boolean() }).strict();
 
 // Only in the disposable stack. Keep the actor reservation when enabled=false:
@@ -113,7 +122,10 @@ export async function coachAccess(admin: SupabaseClient, user: SupabaseClient, a
   const schema = draft.information[stepId].schema;
   const openQuestions = FIXED_QUESTIONS.filter(q => schema.some((f: { id: string }) => f.id === q.fieldId) && q.id !== 'benchmarks'
     && !draft.information[stepId]?.values?.[q.fieldId]?.value).flatMap(q => Object.values(q.question));
-  return { ...entry, stepId, bound: { ...binding, openQuestions, businessId: target.businessId, version, confirmed: snap.steps[stepId].valid === true } };
+  const revision = coachRevision.parse({reviewVersion: snap.steps[stepId].reviewVersion ?? 0,
+    upstream: Object.fromEntries(stepIds.slice(0, stepIds.indexOf(stepId)).map(id => [id, snap.steps[id].version]))});
+  return { ...entry, stepId, revision, bound: { ...binding, openQuestions,
+    businessId: target.businessId, version, confirmed: snap.steps[stepId].valid === true } };
 }
 
 export async function admitCoach(admin: SupabaseClient, user: SupabaseClient, actor: string,
@@ -127,7 +139,8 @@ export async function admitCoach(admin: SupabaseClient, user: SupabaseClient, ac
     || b.version !== scope.version) return null;
   if (isOpeningInput(input.text) && input.requestId !== openingRequestId(b.draftId, b.roundId, access.stepId, 'coach')) return null;
   const index = access.stepIds.indexOf(input.stepId);
-  return index > 0 ? { ...scope, phase: index === 1 ? 'diagnosis' : 'strategy', upstream: access.stepIds.slice(0, index) } : scope;
+  return { ...scope, revision: access.revision, ...(index > 0 ? {
+    phase: index === 1 ? 'diagnosis' as const : 'strategy' as const, upstream: access.stepIds.slice(0, index) } : {}) };
 }
 
 export async function admitCoachReport(admin: SupabaseClient, user: SupabaseClient, actor: string,
@@ -145,5 +158,7 @@ export function currentCoach(ctx: MentorContext, stepId: string, scope: Admitted
   const step = ctx.work.steps[stepId];
   return ctx.mode === 'mentor' && ctx.draftId === scope.draftId && ctx.roundId === scope.roundId
     && ctx.projectId === scope.projectId && step?.version === scope.version && !step.valid
+    && (!scope.revision || ((step.reviewVersion ?? 0) === scope.revision.reviewVersion &&
+      Object.entries(scope.revision.upstream).every(([id, version]) => ctx.work.steps[id]?.version === version)))
     && (!scope.upstream || scope.upstream.every(id => ctx.work.steps[id]?.valid));
 }

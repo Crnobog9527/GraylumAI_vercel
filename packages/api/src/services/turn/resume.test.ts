@@ -73,6 +73,14 @@ describe('the limits of a resumed turn', () => {
 });
 
 describe('pause recovery envelope', () => {
+  it('rechecks a transient primary outage only after both writes finished', async () => {
+    const close = vi.fn().mockResolvedValue({}), pauseSave = vi.fn().mockRejectedValue(new Error('timeout'));
+    const resumeRead = vi.fn().mockRejectedValueOnce(new Error('unavailable')).mockResolvedValue({kind:'mentor',input:null});
+    expect(await saveCoachPause({pauseSave,resumeRead,close},{actorId:'a',turnId:2,sessionId:'s',input:{kind:'mentor'}})).toBe(true);
+    expect(pauseSave).toHaveBeenCalledTimes(2);
+    expect(resumeRead).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
   it.each(['missing', 'saved', 'unavailable'] as const)('verifies a lost save response on the primary: %s', async mode => {
     const close = vi.fn().mockResolvedValue({}), pauseSave = vi.fn().mockRejectedValue(new Error('timeout'));
     const resumeRead = mode === 'unavailable' ? vi.fn().mockRejectedValue(new Error('read failed'))
