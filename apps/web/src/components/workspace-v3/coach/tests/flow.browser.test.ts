@@ -159,10 +159,17 @@ window.fetch=async (url,init)=>{
   if(!init?.body&&state.active?.coachPause&&!state.savedClose&&(params.has('nodetails')||params.has('pausereadfail')&&!state.missed)){
     state.missed=true;save();return json({activeTurn:{...state.active,coachPause:undefined},lastTurn:null,messages:state.messages,calls:[]});
   }
-  if(!init?.body&&params.has('editedchoice')&&state.failures&&state.last?.failureCode){
+  if(!init?.body&&params.has('editedopening')&&state.failures&&state.last?.failureCode){
+    const match=JSON.parse(address.searchParams.get('match')||'null');
+    const prior=state.posts[0];
+    const matchedClose=match?.rootRequestId===prior.requestId&&match.knownTurnId===1&&prior.text==='HOST_OPEN_CURRENT_QUESTION'
+      ?{...state.last,rootRequestId:prior.requestId,closeKind:'failed',delivered:false}:null;
+    return json({activeTurn:null,lastTurn:state.last,matchedClose,messages:state.messages,calls:[]});
+  }
+  if(!init?.body&&params.has('editedchoice')&&(state.failures||state.resumed)&&state.last?.failureCode&&!state.active){
     const match=JSON.parse(address.searchParams.get('match')||'null');
     const prior=state.posts[1];
-    const matchedClose=match?.rootRequestId===prior.requestId&&match.knownTurnId===2&&
+    const matchedClose=match?.rootRequestId===prior.requestId&&(match.knownTurnId===2||match.knownTurnId===state.last.turnId)&&
       (match.version===prior.coach.version||match.confirmationId===prior.requestId)
       ?{...state.last,rootRequestId:prior.requestId,closeKind:'failed',delivered:false}:null;
     return json({activeTurn:null,lastTurn:state.last,matchedClose,messages:state.messages,calls:[]});
@@ -218,6 +225,7 @@ window.fetch=async (url,init)=>{
   if(params.has('laterpause')&&!resuming&&input.text==='另一页也暂停'||
     !state.pausedOnce&&input.kind==='mentor'&&((pause==='card'&&card)||(pause==='search'&&search)||
     (pause==='message'&&input.text==='模拟普通消息')||pause==='opening')){
+    if(params.has('editedchoice'))(state.opened??={})[input.requestId]=turnId;
     state.pausedOnce=true;state.held=input;
     state.active={kind:'mentor',turnId,state:'paused',pauseReason:'waiting_credits',
       coachPause:{...(params.has('reconfirmed')?{revision:{reviewVersion:0,upstream:{about:2}}}:{}),stepId:input.stepId,requestId:input.requestId,version:input.coach.version,notes:!params.has('emptyreply'),preview:params.has('emptyreply')?'':'已经写好的回复。'}};save();
@@ -1995,6 +2003,54 @@ for(const width of [390,1280]){
       expect((await state(p)).finished).toBe(1);
     }finally{await close();}
   },18000);
+  it('recovers a replayed opening failure after a note edit in another tab at '+width,async()=>{
+    const {page:p,close}=await start(width,'?second&ready&openfail&editedopening&shared=editedopening');
+    try{
+      await button(p,/开始诊断与对标/).click();
+      await ui(reply(p)).toBeEnabled();
+      await button(p,/^修改$/).first().click();
+      await p.getByLabel('诊断',{exact:true}).fill('保留修改');
+      await button(p,/保存笔记/).click();
+      await ui(p.getByText('保留修改')).toBeVisible();
+      const q=await newTab(p);
+      await button(q,/开始诊断与对标/).click();
+      await ui(q.getByText(/请直接输入第一句话/)).toHaveCount(1);
+      await ui(reply(q)).toBeEnabled();
+      await q.reload();
+      await ui(reply(q)).toBeEnabled();
+      const posts=(await state(q)).posts;
+      expect(posts).toHaveLength(2);
+      expect(posts[1].requestId).toBe(posts[0].requestId);
+      expect(posts[1].coach.version).toBeGreaterThan(posts[0].coach.version);
+      await sendText(q,'自己输入第一句话');
+      await ui(q.getByRole('log').getByText('自己输入第一句话')).toBeVisible();
+      await ui(q.getByRole('log').getByText('请核对平台和对标来源。')).toBeVisible();
+      await ui(reply(q)).toBeEnabled();
+      expect((await state(q)).posts).toHaveLength(3);
+    }finally{await close()}
+  },20000);
+  it('crosses a resumed choice failure after an edit in another tab at '+width,async()=>{
+    const {page:p,close}=await start(width,'?second&ready&keywords&pause=card&resumefail=TURN_RATE_LIMITED&editedchoice&shared=carried');
+    try{
+      await choose(p,'keywords');
+      await pay(p).click();
+      await button(p,/充值后继续/).click();
+      await ui(pay(p)).toBeEnabled();
+      await button(p,/^修改$/).first().click();
+      await p.getByLabel('诊断',{exact:true}).fill('保留修改');
+      await button(p,/保存笔记/).click();
+      await ui(p.getByText('保留修改')).toBeVisible();
+      const q=await another(p);
+      await pay(q).click();
+      await sentOnce(q,'另一个窗口');
+      const posts=(await state(q)).posts;
+      expect(posts).toHaveLength(5);
+      expect(posts[2].resumeOf).toBe(2);
+      expect(posts[3].requestId).toBe(posts[1].requestId);
+      expect(posts[3].coach.version).toBeGreaterThan(posts[1].coach.version);
+      expect(posts[4].requestId).not.toBe(posts[1].requestId);
+    }finally{await close()}
+  },20000);
   it('crosses a verified choice failure after an edit in another tab at '+width,async()=>{
     const {page:p,close}=await start(width,'?second&ready&keywords&cardfail&editedchoice&shared=editedchoice');
     try{

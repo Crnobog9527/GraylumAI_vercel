@@ -2366,6 +2366,38 @@ it.each(['confirm','accept','reconfirm','reconfirm-carry','carry','expire','race
   } finally {vi.unstubAllEnvs();}
 });
 
+it('RUNTIME: workspace coach matches a failed opening after a note edit only for that replay', async () => {
+  try {
+    const { openingRequestId, OPENING_INPUT } = await import('../../shared/opcQuestions');
+    const { f, scope, request } = await coachFixture();
+    const coach = await scope(), stepId='step-0', sessionId=f.session, moduleId=f.moduleId;
+    const requestId=openingRequestId(f.draftId,coach.roundId,stepId,'coach');
+    const provider=transport(()=>{ throw Error('no paid calls'); });
+    const opening={kind:'mentor',organizeAfter:true,moduleId,stepId,sessionId,coach,text:OPENING_INPUT,requestId};
+    const failed=await request(opening,provider.fn,tiktokVendors(),refuseCalls('call_limited'));
+    expect(failed.result).toContain('TURN_RATE_LIMITED');
+    const {id:knownTurnId}= (await db.query('select id::int id from turns where actor_id=$1 and request_id=$2',[f.actor,requestId])).rows[0];
+    const service=opcService(f.user,f.admin,undefined,f.actor);
+    const values=Object.fromEntries(['track','audience','platforms','benchmarks','resources','assets'].map(id =>
+      [id,{value:'',status:'unknown',nature:'unknown'}]));
+    await service.information({draftId:f.draftId,requestId:randomUUID(),stepId,expectedVersion:coach.version,
+      values:{...values,goal:{value:'保留新的目标',status:'confirmed',nature:'fact'}}});
+    const edited=await scope();
+    expect(edited.version).toBeGreaterThan(coach.version);
+    expect((await request({...opening,coach:edited},provider.fn)).result).toContain('TURN_REQUEST_REPLAYED');
+    const read=async (patch:object={})=>{
+      const result=await rest().rpc('turn_coach_session_view',{p_actor_id:f.actor,p_session_id:sessionId,p_after_seq:0,
+        p_root_request_id:requestId,p_coach_scope:{...edited,moduleId,stepId,knownTurnId,openingId:requestId,...patch}});
+      expect(result.error).toBeNull();
+      return result.data.matchedClose;
+    };
+    expect(await read()).toMatchObject({turnId:knownTurnId,rootRequestId:requestId,closeKind:'failed',delivered:false,failureCode:'turn_rate_limited'});
+    for(const mismatch of [{knownTurnId:undefined},{knownTurnId:knownTurnId+1},{openingId:undefined},{openingId:randomUUID()},
+      {confirmationId:randomUUID()},{stepId:'step-1'},{roundId:randomUUID()}]) expect(await read(mismatch)).toBeNull();
+    expect(provider.bodies).toHaveLength(0);
+  } finally { vi.unstubAllEnvs(); }
+});
+
 it('RUNTIME: workspace coach pilot resumes its credit pause exactly once after top-up', async () => {
   try {
     const {f,scope,request:post} = await coachFixture();

@@ -2,6 +2,7 @@
 export { coachAccess } from '../coachAccess';
 import { coachRevision, coachScope } from '../coachAccess';
 import { z } from 'zod';
+import { openingRequestId } from '../../shared/opcQuestions';
 import { IMAGE_STEP_REASONS } from './sse';
 import type { TurnClients } from './db';
 
@@ -84,7 +85,10 @@ export async function handleTurnView(request: Request, deps: TurnViewDeps): Prom
     const { rootRequestId, ...scope } = binding;
     if (allowed.data !== true || !await deps.authorizeCoach?.(actorId, input.data.sessionId, scope))
       return { error: { message: 'TURN_SESSION_DENIED' }, data: null };
-    return deps.clients.read.rpc('turn_coach_session_view', { ...args, p_root_request_id: rootRequestId, p_coach_scope: scope });
+    // Only this server-derived identity can identify an opening across note edits.
+    const openingId = openingRequestId(scope.draftId, scope.roundId, scope.stepId, 'coach');
+    return deps.clients.read.rpc('turn_coach_session_view', { ...args, p_root_request_id: rootRequestId,
+      p_coach_scope: !scope.confirmationId && openingId === rootRequestId ? { ...scope, openingId } : scope });
   };
   const { data, error } = pending ? await readCoach(pending) : await deps.clients.read.rpc('turn_session_view', args);
   if (error) return refused(error);

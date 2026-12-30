@@ -405,8 +405,11 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
       item.refusedTurn = end.turnId;
       sessionStorage.setItem(key + ':pending', JSON.stringify(item));
     }
+    // The replay event names the root. Recovery may advance item.turnId to the
+    // final continuation, whose failure must also predate this click.
+    const replayed = end?.type === 'error' && end.code === 'TURN_REQUEST_REPLAYED' && end.turnId && end.turnId === item.turnId;
     const next = await restore(failure);
-    if (next && item.confirmationId && end?.type === 'error' && end.code === 'TURN_REQUEST_REPLAYED' && end.turnId === item.turnId
+    if (next && item.confirmationId && replayed
       && next.current === stepId && !next.draft.snapshot.steps[stepId]?.valid && next.draft.snapshot.steps[stepId]?.version === version
       && recovery(next.log, item) === 'failed') return item.turnId;
     if (next && end?.type === 'result') {

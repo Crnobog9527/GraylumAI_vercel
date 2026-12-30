@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION public.turn_coach_session_view(p_actor_id uuid, p_ses
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE result jsonb; current_turn turns; prior bigint; seen bigint[]:='{}'; expected jsonb; confirmed_choice uuid; older_choice boolean:=false;
+DECLARE result jsonb; current_turn turns; prior bigint; seen bigint[]:='{}'; expected jsonb; confirmed_choice uuid; older_replay boolean:=false;
 BEGIN
   IF session_view_allowed(p_actor_id,p_session_id) IS NOT TRUE
     OR EXISTS (SELECT FROM account_erasure_requests WHERE profile_id=p_actor_id) THEN
@@ -30,24 +30,32 @@ BEGIN
       AND p.erased_at IS NULL AND p.content_deleted_at IS NULL AND r.state='draft'
       AND jsonb_typeof(p_coach_scope->'version')='number'
   ) THEN RETURN result; END IF;
-  expected := p_coach_scope - ARRAY['moduleId','stepId','knownTurnId','confirmationId'];
+  expected := p_coach_scope - ARRAY['moduleId','stepId','knownTurnId','confirmationId','openingId'];
   SELECT * INTO current_turn FROM turns WHERE actor_id=p_actor_id AND session_id=p_session_id
     AND request_id=p_root_request_id AND resume_of IS NULL;
-  -- Recover a closed, failed choice replay after the notes changed. Require the exact
-  -- replayed root and its confirmed card. nextChoiceAttempt changes only UUID group two.
+  -- Across an edit, only accept a failed replay of the exact original turn.
+  -- The service derives openingId from the authorized draft, round and step.
   IF current_turn.policy#>'{mentor,coach,version}' IS DISTINCT FROM expected->'version' THEN
-    confirmed_choice := (p_coach_scope->>'confirmationId')::uuid;
-    IF confirmed_choice IS NULL OR current_turn.id::text IS DISTINCT FROM p_coach_scope->>'knownTurnId'
-       OR overlay(confirmed_choice::text placing '0000' from 10 for 4) <> overlay(p_root_request_id::text placing '0000' from 10 for 4)
-       OR NOT EXISTS (
-         SELECT FROM research_selection_cards c WHERE c.actor_id=p_actor_id AND c.session_id=p_session_id AND c.confirmation_id=confirmed_choice
-         UNION ALL
-         SELECT FROM research_benchmark_shortfalls b WHERE b.actor_id=p_actor_id AND b.session_id=p_session_id AND b.confirmation_id=confirmed_choice
-       ) OR jsonb_typeof(current_turn.policy#>'{mentor,coach,version}') IS DISTINCT FROM 'number'
+    IF current_turn.id IS NULL OR current_turn.id::text IS DISTINCT FROM p_coach_scope->>'knownTurnId'
+       OR jsonb_typeof(current_turn.policy#>'{mentor,coach,version}') IS DISTINCT FROM 'number'
        OR (current_turn.policy#>>'{mentor,coach,version}')::numeric >= (expected->>'version')::numeric
     THEN RETURN result; END IF;
+    IF p_coach_scope?'openingId' THEN
+      IF p_coach_scope?'confirmationId' OR p_coach_scope->>'openingId' IS DISTINCT FROM p_root_request_id::text
+      THEN RETURN result; END IF;
+    ELSE
+      -- nextChoiceAttempt changes only UUID group two.
+      confirmed_choice := (p_coach_scope->>'confirmationId')::uuid;
+      IF confirmed_choice IS NULL
+         OR overlay(confirmed_choice::text placing '0000' from 10 for 4) <> overlay(p_root_request_id::text placing '0000' from 10 for 4)
+         OR NOT EXISTS (
+           SELECT FROM research_selection_cards c WHERE c.actor_id=p_actor_id AND c.session_id=p_session_id AND c.confirmation_id=confirmed_choice
+           UNION ALL
+           SELECT FROM research_benchmark_shortfalls b WHERE b.actor_id=p_actor_id AND b.session_id=p_session_id AND b.confirmation_id=confirmed_choice
+         ) THEN RETURN result; END IF;
+    END IF;
     expected:=jsonb_set(expected,'{version}',current_turn.policy#>'{mentor,coach,version}');
-    older_choice:=true;
+    older_replay:=true;
   END IF;
   LOOP
     IF current_turn.id IS NULL OR current_turn.id=ANY(seen) OR current_turn.kind<>'mentor'
@@ -63,7 +71,7 @@ BEGIN
       (SELECT count(*) FROM turns WHERE resume_of=prior)<>1 THEN RETURN result; END IF;
     SELECT * INTO current_turn FROM turns WHERE actor_id=p_actor_id AND session_id=p_session_id AND resume_of=prior;
   END LOOP;
-  IF (older_choice AND (current_turn.delivered IS DISTINCT FROM false OR current_turn.close_kind NOT IN ('interrupted','expired','failed')))
+  IF (older_replay AND (current_turn.delivered IS DISTINCT FROM false OR current_turn.close_kind NOT IN ('interrupted','expired','failed')))
     OR EXISTS (SELECT FROM turns WHERE resume_of=prior) OR
     (p_coach_scope?'knownTurnId' AND NOT EXISTS (SELECT FROM unnest(seen) i WHERE i::text=p_coach_scope->>'knownTurnId'))
   THEN RETURN result; END IF;
