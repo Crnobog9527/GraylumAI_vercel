@@ -34,7 +34,7 @@ function cardReason(code: string, opened: boolean) {
   if (code === 'TURN_INPUT_TOO_LARGE') return '内容太长。请在对话框里简短说明需求。';
   if (code === 'TURN_NEW_CALLS_PAUSED') return '服务已暂停接收新请求。请等服务恢复后再试。';
   if (code === 'TURN_UNAUTHENTICATED' || code === 'TURN_ACCOUNT_DENIED') return '当前账号无法发送。请核对登录状态和权限。';
-  return opened ? '本轮回复中断。请先核对对话，再决定是否重新发送。' : '服务未接受这次请求。请刷新页面，核对后再试。';
+  return opened ? '本轮回复中断。请查看最新对话，再决定是否重发。' : '服务未接受这次请求。请刷新页面，核对后再试。';
 }
 function notice(code: string, pending: Pending) {
   if (code.includes('LINK')) return '这条带链接的消息未能发出，未查询账号。原话已保留，请稍后再试。';
