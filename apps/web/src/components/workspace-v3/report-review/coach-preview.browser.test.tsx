@@ -3,12 +3,15 @@ import { chromium, expect as ui, type Browser } from '@playwright/test';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { buildWorkspacePage, openTab, ORIGIN } from '../__tests__/workspace-test-harness';
 
+import { checkRepairs } from './coach-repairs.fixture';
 const fixture = `
   import { createElement as h, useState } from 'react';
   import { createRoot } from 'react-dom/client';
   import { AccountReads } from '@/components/workspace-v3/account-reads';
   import { ReportHistory } from '@/components/workspace-v3/report-review';
   import { VoiceWorkspace } from '@/components/voice/voice-workspace';
+  import { SAMPLE_REPORT_BODY } from '@/components/chat-display/fixtures/report';
+  import { SAMPLE_REPORT_DATA } from '@repo/api/src/shared/reportDataSample';
   const q=new URLSearchParams(location.search);
   const rows=[2,1].map(version=>({version,current:version===2,platform:null,roundId:'round'+version,draftId:'A',createdAt:'2026-12-20'}));
   const actor='reader';
@@ -20,9 +23,12 @@ const fixture = `
     {...grant(),isError:true,error:{data:{httpStatus:statusCode}}}:grant();
   trpc.firstLoop.fusionReview={
     history:{useQuery:()=>answer({actor,rows})},
-    report:{useQuery:({draftId,roundId})=>q.has('deny')?{isError:true}:answer({
+    report:{useQuery:({draftId,roundId})=>q.has('deny')||statusCode===502?{isError:true,refetch:()=>window.statusCode(0)}:answer({
       actor,draftId,roundId,platform:null,current:roundId==='round2',versionId:roundId,
-      body:roundId==='round2'?'## 给谁看\\n为第一次做巴斯克蛋糕的人，讲清楚怎样判断出炉时机。\\n\\n## 内容方向\\n先拍脱模前后的区别，再讲怎么避免开裂。\\n\\n## 变现路径\\n展示成品，提供周末体验课预约。':'## 旧版定位\\n为熟手演示裱花技巧。'
+      ...(q.has('rich')&&roundId==='round2'?{
+        quote:{credits:1730,maxRounds:2,requestId:'isolated'},strategy:{data:SAMPLE_REPORT_DATA,textEdited:[],dropped:[]}
+      }:{}),
+      body:q.has('rich')&&roundId==='round2'?SAMPLE_REPORT_BODY:roundId==='round2'?'## 给谁看\\n为第一次做巴斯克蛋糕的人，讲清楚怎样判断出炉时机。\\n\\n## 内容方向\\n先拍脱模前后的区别，再讲怎么避免开裂。\\n\\n## 变现路径\\n展示成品，提供周末体验课预约。':'## 旧版定位\\n为熟手演示裱花技巧。'
     })},simulate:{useMutation:()=>({})}
   };
   const profile={tone:'像在店里和熟客聊天，平实，偶尔自嘲',sentenceLength:'一句一个动作，重要的话单独成句',openings:'先给结果',
@@ -31,16 +37,21 @@ const fixture = `
   const state={revision:1,enabled:true,confirmed,latest:null,history:[],documents:[],brands:[{id:'A',name:'阿宁的私房烘焙',accounts:{}}]};
   trpc.voice={selection:{useQuery:()=>answer({active:true,state:q.has('empty')?null:state})}};
   trpc.useUtils=()=>({client:{voice:{}}});
-  import { Conversations, useThread, CoachPanel } from '@/components/assistant-preview/panel';
+  import { Conversations, useThread, CoachPanel, Decision } from '@/components/assistant-preview/panel';
   function ScopeTest() {
     const [scope,swap]=useState({});
     window.swap=swap;
     const chat=useThread({actor,brand:'A',work:'cup',platform:'X',node:'draft',field:'title',source:'v1',...scope});
-    return h(CoachPanel,{chat,role:'编剧',subject:'标题',material:'合成',intro:'模拟',quick:[],answer:text=>({reply:text})});
+    window.chat=chat;
+    return h(CoachPanel,{chat,role:'编剧',subject:'标题',material:'合成',intro:'模拟',quick:[],answer:async text=>{
+      if(text==='等待') await new Promise(resolve=>window.release=resolve);
+      return {reply:'返回'+text,options:[{text:'一'},{text:'二'}]};
+    }},h(Decision,{chat}));
   }
   function Sample(){
     if(q.has('scopes')) return h(Conversations,null,h(ScopeTest));
     const [status,set]=useState(0);window.setAccountStatus=set;
+    window.revise=()=>{state.revision++;set(-2)};
     const profile={...answer({id:status===-1?'other':actor}),isError:status>0,error:{data:{httpStatus:status}}};
     return q.has('voice')||q.has('empty')? h(VoiceWorkspace,{onOpenDocuments:()=>{}},'文风未开放'):
       h(AccountReads.Provider,{value:{grant:grant(),profile}},h(ReportHistory,{businessId:'A'}));
@@ -54,10 +65,19 @@ const fixture = `
 `;
 let browser: Browser, html:string;
 beforeAll(async()=>{
-  html=await buildWorkspacePage(fixture,undefined,false,false,true);
+  html=await buildWorkspacePage(fixture,undefined,false,false,{},true);
   browser=await chromium.launch();
 },60000);
-afterAll(async()=>{await browser?.close();});
+afterAll(async()=>{
+  const start=Date.now();
+  if(!browser) return;
+  const remaining=browser.contexts().length;
+  await browser.close();
+  console.log('Chromium close ms',Date.now()-start,'open contexts before close',remaining);
+  expect(remaining).toBe(0);
+  expect(browser.isConnected()).toBe(false);
+},60000);
+checkRepairs((content=html)=>openTab(browser,content));
 
 for(const width of [1440,1280]) it('restricts report questions and previews to the selected source at '+width,async()=>{
   const {page,close,errors}=await openTab(browser,html,{width});
@@ -179,7 +199,7 @@ it('keeps each simulated conversation separate across all scope dimensions',asyn
     await page.goto(ORIGIN+'/?scopes');
     const box=page.getByLabel('给教练发消息');
     await box.fill('只属于这个节点');
-    for (const field of ['actor','brand','work','platform','node','field','source']) {
+    for (const field of ['actor','brand','work','platform','node','field']) {
       await page.evaluate('window.swap({'+field+':"other"})');
       await ui(box).toHaveValue('');
       await box.fill(field);

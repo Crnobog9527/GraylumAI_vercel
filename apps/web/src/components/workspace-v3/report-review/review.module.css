@@ -94,3 +94,7 @@
 .changes del, .changes ins { display:block; white-space:pre-line; padding:4px }
 .changes del { color:#75706b }
 .changes ins { background:#faf6e9; text-decoration:none }
+/* Keep the bar and its legend keyed to the same category even when the report changes their order. */
+.page .reader i[data-kind=traffic] { background: #eba31c }
+.page .reader i[data-kind=trust] { background: #5e8d88 }
+.page .reader i[data-kind=conversion] { background: #494452 }

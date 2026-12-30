@@ -13,6 +13,29 @@ const questions = [
 const options=['更直接一点','更轻松一点','句子再短一点','更专业一点'];
 const sample='先别急着脱模，蛋糕刚刚出炉，还要等十分钟。';
 
+function rewrite(example:string) {
+  return '同一句演示（非本人样文）\n「'+example+'」\n像你吗？';
+}
+
+const stronger:Record<string,string>={
+  '别急着脱模。等十分钟，蛋糕才不容易裂。':'现在别脱模。等足十分钟，别让蛋糕裂了。',
+  '蛋糕也要缓口气，再给它十分钟吧。':'别催啦，蛋糕刚下班。让它歇十分钟再脱模吧！',
+  '让蛋糕再歇十分钟，我们再轻轻脱模吧。':'不着急，陪蛋糕再等十分钟，咱们慢慢脱模就好。',
+  '出炉后静置十分钟再脱模，避免蛋糕开裂。':'为降低开裂风险，建议出炉后静置十分钟，再沿模具边缘脱模。',
+  '等十分钟。再脱模。':'十分钟后脱模。',
+  '蛋糕为什么总裂？试试等十分钟再脱模。':'又裂了？先等十分钟再脱模。',
+};
+
+function intensify(proposal:Values, previous:Values) {
+  const example=stronger[proposal.example];
+  if(!example) return {reply:'这一档已经很明显了。还想调整哪里？'};
+  const next={...proposal};
+  for(const key of ['tone','sentenceLength','openings','stance']) {
+    if(next[key] && next[key]!==previous[key] && !next[key].endsWith('再明显一些')) next[key]+='，再明显一些';
+  }
+  return {reply:'力度加了一档。'+rewrite(example),proposal:{...next,example}};
+}
+
 function suggest(text:string, current:Values) {
   const changes: Values = {};
   const platform=text.match(/TikTok|Instagram|YouTube|小红书|抖音|微博|微信|\bX\b/i);
@@ -33,37 +56,46 @@ function suggest(text:string, current:Values) {
     if (/观点|表态/.test(text)) changes.stance=text;
     if (/长句|展开讲/.test(text)) changes.sentenceLength=text;
   }
+  for(const key of ['tone','sentenceLength','openings','stance']) {
+    if(changes[key] && current[key]) changes[key]=current[key].includes(changes[key]) ? current[key] : current[key]+' · '+changes[key];
+  }
   const fields=Object.keys(changes).filter(k=>k!=='example').map(k=>labels[k as keyof typeof labels]);
   if(!fields.length) return {reply:'想改语气、句子长短，还是某个词？可以说「别用绝绝子」。'};
-  return {reply:'建议调整'+fields.join('、')+'。左边可以比较改前和改后。',proposal:{...current,...changes}};
+  const reply='建议调整'+fields.join('、')+'。'+(changes.example ? rewrite(changes.example) : '左边可以比较改前和改后。');
+  return {reply,proposal:{...current,...changes}};
 }
 
 export function VoiceCoach({actor,brand,source,profile}:{actor:string;brand:string;source:string;profile?:VoiceProfile|null}) {
   const chat=useThread({actor,brand,work:'voice',platform:'personal',node:'voice',field:'profile',source});
   const {thread,change}=chat;
   const {values,proposed}=thread;
-  const step=profile ? -1 : questions.findIndex(q=>!values[q.key]);
+  const step=profile ? -1 : questions.findIndex(q=>!(q.key in values));
   const asking=step>=0;
   const previous: Values = {...(profile && {tone:profile.tone,sentenceLength:profile.sentenceLength,openings:profile.openings,
     stance:profile.stance,phrases:profile.phrases.join('、'),avoid:profile.avoid.join('、'),platforms:profile.platforms}), ...values};
   function answer(text:string) {
+    if (/^(不用了|不像|不改了|退回)/.test(text)) return {reply:'保留原样。',verdict:'decline' as const};
+    if (/^(就用这版|就这样|可以了|好的|存下来)[。！! ]*$/.test(text)) return {reply:'只处理当前预览。',verdict:'accept' as const};
+    if (proposed && /再明显一点|再多一点|还不够/.test(text)) return intensify(proposed,previous);
     if (!asking) return suggest(text,proposed ?? previous);
-    const next={...values,[questions[step].key]:text};
-    const nextQuestion=questions.find(q=>!next[q.key]);
+    const key=questions[step].key;
+    const next={...values,[key]:key==='avoid' && /^没有特别的[。！! ]*$/.test(text) ? '' : text};
+    const nextQuestion=questions.find(q=>!(q.key in next));
     return {values:next,reply:nextQuestion?.prompt ?? '左边是根据三次回答整理的草稿。没有保存，也没有启用。'};
   }
   const shown=proposed ?? previous;
+  const feedback=proposed ? ['就这样',...(stronger[proposed.example] ? ['再明显一点'] : []),'不像，退回去'] : [];
   return <div className={s.split}>
     <section className={s.sheet} aria-label="文风预览">
       <h3>{profile?'当前文风对比':asking?'聊三句定文风':'文风草稿预览'} <small>仅预览 · 未生效</small></h3>
       <dl>{Object.entries(labels).map(([key,label])=><div key={key}><dt>{label}</dt>
         <dd>{proposed && shown[key]!==previous[key]?<><del>{previous[key] || '未设置'}</del><ins>{shown[key]}</ins></>:shown[key] || '未设置'}
-          {!profile && values[key] && !proposed && <button disabled={!!thread.interrupted} onClick={()=>{
+          {!profile && key in values && !proposed && <button disabled={!!thread.interrupted} onClick={()=>{
             const next={...values};delete next[key];change({values:next,notice:questions.find(q=>q.key===key)?.prompt});
           }}>重答{label}</button>}
         </dd></div>)}</dl>
-      {proposed && <fieldset disabled={!!thread.interrupted}>
-        {proposed.example && <><b>同一句演示 · 非本人样文</b><p>改前　{previous.example ?? sample}</p><p>改后　{proposed.example}</p></>}
+      {(proposed || chat.stale) && <fieldset disabled={!!thread.interrupted}>
+        {proposed?.example && <><b>同一句演示 · 非本人样文</b><p>改前　{previous.example ?? sample}</p><p>改后　{proposed.example}</p></>}
         <Decision chat={chat} voice/>
       </fieldset>}
       {!profile && <small>只参考本次回答，不生成本人样文。</small>}
@@ -71,7 +103,7 @@ export function VoiceCoach({actor,brand,source,profile}:{actor:string;brand:stri
     <CoachPanel chat={chat} role="编剧" subject={asking?'第 '+(step+1)+' / 3 问':'聊聊怎么改'}
       material={profile?'仅当前授权的文风画像和本轮回答。':'仅本轮回答。'}
       intro={profile?'哪里不像你，直接说。改前改后放在一起给你看。':questions[0].prompt}
-      quick={asking?questions[step].choices:options} answer={answer}
+      quick={asking?questions[step].choices:[...feedback,...options]} answer={answer}
       placeholder={asking?'也可以用自己的话说…':'比如，再直接一点，别说「绝绝子」'}/>
   </div>;
 }

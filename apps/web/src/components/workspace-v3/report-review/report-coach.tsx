@@ -1,17 +1,16 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { useState } from 'react';
 import { CoachPanel, Decision, useThread } from '../../assistant-preview/panel';
 import s from './review.module.css';
 
-export function ReportCoach({actor,brand,work,platform,source,body,version}:{
+export function ReportCoach({actor,brand,work,platform,source,body,version,index,select}:{
   actor:string; brand:string; work:string; platform:string; source:string; body:string; version:number;
+  index:number; select:(index:number)=>void;
 }) {
   const chapters=body.trim().split(/(?=^#{1,3} +)/m).filter(part=>part.trim()).map((part,i)=>{
     const heading=part.match(/^#{1,3} +(.+)/);
     return {title:heading?.[1] ?? (i?'补充说明':'报告摘要'), text:part.slice(heading?.[0].length).trim()};
   });
-  const [index,select]=useState(0);
-  const chat=useThread({actor,brand,work,platform,node:'report',field:String(index),source});
+  const chat=useThread({actor,brand,work:JSON.stringify([work,source]),platform,node:'report',field:String(index),source});
   const chapter=chapters[index];
   if(!chapter) return null;
   const {values,proposed}=chat.thread;
@@ -45,5 +44,6 @@ export function ReportCoach({actor,brand,work,platform,source,body,version}:{
       <ins>{proposed?.text ?? values.text}</ins>
     </div>}
     <Decision chat={chat}/>
+    {!proposed && values.text && <button onClick={()=>chat.change({values:{},notice:'预览已改回原文。'})}>改回原文</button>}
   </CoachPanel>;
 }

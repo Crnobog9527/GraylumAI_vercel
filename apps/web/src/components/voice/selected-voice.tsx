@@ -36,7 +36,11 @@ type Props = {
 export function SelectedVoice(props: Props) {
   const { state } = props;
   const key = JSON.stringify([props.scopeKey, state.confirmed?.id, state.latest?.id, state.latest?.status]);
-  return <Selection key={key} {...props} />;
+  const selection = <Selection key={key} {...props} />;
+  if (!props.actor) return selection;
+  const access = JSON.stringify([props.actor,props.scopeKey,state.enabled,state.needsUpdate,
+    state.confirmed?.businessId,state.revoked?.map(v=>v.id),state.archived?.map(v=>v.id)]);
+  return <Conversations key={access}>{selection}</Conversations>;
 }
 
 function Selection({ actor, scopeKey, state, accountNames, preview, submit, compare }: Props) {
@@ -135,9 +139,8 @@ function Selection({ actor, scopeKey, state, accountNames, preview, submit, comp
       {current && state.needsUpdate && <p className={styles.note}>来源有变化，当前文风需要更新。你仍可以继续使用当前版。</p>}
       {feedback('enable')}
     </section>
-    {actor && <Conversations key={JSON.stringify([actor,state.revision])}>
-      {canPreview && <VoiceCoach actor={actor} brand={businessId} source={current?.id ?? 'empty'} profile={current?.profile}/>}
-    </Conversations>}
+    {actor && canPreview && <VoiceCoach actor={actor} brand={businessId}
+      source={JSON.stringify([current?.id,state.revision])} profile={current?.profile}/>}
     {state.latest?.status === 'generating' && <section className={styles.panel}><p role="status">正在生成文风草稿…</p></section>}
     {state.latest && ['stale', 'failed'].includes(state.latest.status) && <div className={styles.actions}>
       <p className={styles.warn}>这份草稿已不可用，当前文风没有变化。</p>
