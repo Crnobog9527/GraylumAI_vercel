@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { protectedProcedure, router } from '../trpc';
 import { grantList, grantLookup, mediaEdit, scopeEdit } from '../shared/libraryGrants';
 import { grants, grantsOn } from '../services/library/grants';
+import { simulationAllowed } from '../services/firstLoopAccess';
 import { imageConfig, uploadImage } from '../services/library/productionImage';
 import { imageRequest } from '../shared/productionImage';
 import { beginInput } from '../services/library/content';
@@ -20,7 +21,7 @@ const procedure = protectedProcedure.use(async ({ ctx, next }) => {
 const document = z.object({ documentId: z.string().uuid() }).strict();
 const scoped = procedure.use(({ctx, next}) => next({ctx:{...ctx, grants:grants(ctx.supabaseAdmin,ctx.profileId)}}));
 export const libraryRouter = router({
-  imageUploadOn: procedure.query(({ctx}) => !!imageConfig() && grantsOn(ctx.supabaseAdmin, ctx.profileId)),
+  imageUploadOn: procedure.query(({ctx}) => !!imageConfig() && simulationAllowed(ctx.supabaseAdmin, ctx.profileId)),
   imageUpload: procedure.input(z.strictObject({
     file:imageRequest, action:z.enum(['begin','complete','abort']),
   })).mutation(({ctx,input}) => uploadImage(ctx.supabaseAdmin,ctx.profileId,input.file,input.action)),

@@ -9,8 +9,8 @@ const db = env.client;
 const other = new db.constructor({connectionString:'postgres://postgres@'+env.address+'/perf'});
 try {
   await other.connect();
-  const a = id(), b = id(), stranger = id();
-  const input = {op:'begin',businessId:b,requestId:id(),filename:'4k.png',format:'png',contentType:'image/png',
+  const a = id(), stranger = id();
+  const input = {op:'begin',requestId:id(),filename:'4k.png',format:'png',contentType:'image/png',
     bytes:32000000,digest:'a'.repeat(64)};
   const one = async (sql,...args) => (await db.query(sql,args)).rows[0];
   const service = async (client,name,...args) => {
@@ -21,7 +21,6 @@ try {
   const image = (patch={},actor=a,client=db) => service(client,'library_image_upload',actor,{...input,...patch});
   const usage = async () => Number(await rpc(db,'library_usage',a));
   await db.query("insert into profiles(id,membership_level) values($1,'gold'),($2,'gold')",[a,stranger]);
-  await db.query("insert into opc_businesses(id,actor_id,name) values($1,$2,'B')",[b,a]);
   await db.query(`insert into membership_plans(name,level,allow_fusion_review,allow_fusion_compare,library_storage_bytes)
     values('Gold','gold',true,true,32000000) on conflict(level) do update set library_storage_bytes=32000000`);
   for (const role of ['anon','authenticated','service_role']) {
@@ -31,7 +30,7 @@ try {
   await db.query("update system_settings set value='false' where key='library_upload_enabled'");
   await assert.rejects(image(),/LIBRARY_DISABLED/);
   await db.query("update system_settings set value='true' where key='library_upload_enabled'");
-  await assert.rejects(image({},stranger),/LIBRARY_NOT_FOUND/);
+  await assert.rejects(image({businessId:id()}),/LIBRARY_INVALID/);
   await assert.rejects(image({bytes:32000001}),/LIBRARY_INVALID/);
   await assert.rejects(service(db,'library_upload_begin',a,id(),'4k.png','png','authored',10000001),/LIBRARY_INVALID/);
   const second = id();
@@ -49,19 +48,17 @@ try {
   const finish = {op:'publish',width:3840,height:2160};
   await assert.rejects(image({...finish,bytes:31999999}),/LIBRARY_NOT_FOUND/);
   await assert.rejects(image({...finish,width:90000}),/LIBRARY_IMAGE_INVALID/);
-  await db.query('update opc_businesses set archived_at=now() where id=$1',[b]);
-  await assert.rejects(image(finish),/LIBRARY_NOT_FOUND/);
-  await db.query('update opc_businesses set archived_at=null where id=$1',[b]);
+  await assert.rejects(image(finish,stranger),/LIBRARY_NOT_FOUND/);
+  await db.query("update profiles set membership_level='free' where id=$1",[a]);
+  await assert.rejects(image(finish),/REPORT_MEMBERSHIP_REQUIRED/);
+  await db.query("update profiles set membership_level='gold' where id=$1",[a]);
   assert.equal((await image(finish)).status,'ready');
   assert.equal((await image(finish)).status,'ready');
   assert.equal(await usage(),32000000);
   assert.equal((await service(db,'library_document_read',a,did)).original_bytes,32000000);
   await assert.rejects(service(db,'library_document_read',stranger,did),/LIBRARY_NOT_FOUND/);
   assert.deepEqual(await service(db,'library_paths_claimed',[part]),[]);
-  const scope = await one('select business_id,access_mode,revision from library_item_scopes where document_id=$1',did);
-  assert.equal(scope.business_id,b);
-  assert.equal(scope.access_mode,'private');
-  assert.equal(Number(scope.revision),1);
+  assert.equal(await one('select 1 from library_item_scopes where document_id=$1',did),undefined);
   assert.equal((await service(db,'library_delete',a,did,false,true)).status,'ready');
   await service(db,'library_delete',a,did);
   await assert.rejects(service(db,'library_document_read',a,did),/LIBRARY_NOT_FOUND/);

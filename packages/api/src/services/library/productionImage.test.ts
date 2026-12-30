@@ -17,7 +17,7 @@ const env = {NODE_ENV:'development',SIM_KEEP_COMPILED:'1',SIM_ORIGIN:local,NEXT_
 afterEach(() => vi.unstubAllEnvs());
 
 function file(bytes:Buffer, format:'jpeg'|'png'|'webp'):ImageRequest {
-  return {filename:'image.'+format,bytes:bytes.length,contentType:`image/${format}`,businessId:randomUUID(),requestId:randomUUID(),
+  return {filename:'image.'+format,bytes:bytes.length,contentType:`image/${format}`,requestId:randomUUID(),
     digest:createHash('sha256').update(bytes).digest('hex')};
 }
 
@@ -33,6 +33,19 @@ it.each(['jpeg','png','webp'] as const)('checks %s type, limits, digest and the 
   const bytes = await sharp({create:{width:128,height:200,channels:3,background:'green'}}).toFormat(format).toBuffer();
   const input = file(bytes,format);
   expect(await inspectImage(bytes,input)).toEqual({width:128,height:200});
+  expect(imageRequest.safeParse({...input,businessId:randomUUID()}).success).toBe(false);
+  if (format === 'jpeg') {
+    for (const tail of [Buffer.from('SEFT'),Buffer.alloc(16)]) {
+      const photo = Buffer.concat([bytes,tail]);
+      expect(await inspectImage(photo,file(photo,format))).toEqual({width:128,height:200});
+    }
+  }
+  if (format === 'png') {
+    const apng = Buffer.concat([bytes.subarray(0,33),Buffer.from('000000086163544c0000000200000000f38d9370','hex'),bytes.subarray(33)]);
+    for (const bad of [apng,Buffer.concat([bytes,bytes.subarray(-12)])]) {
+      await expect(inspectImage(bad,file(bad,format))).rejects.toThrow('LIBRARY_IMAGE_INVALID');
+    }
+  }
   expect(imageRequest.safeParse({...input,bytes:32_000_000}).success).toBe(true);
   expect(imageRequest.safeParse({...input,bytes:32_000_001}).success).toBe(false);
   await expect(inspectImage(bytes,{...input,digest:'0'.repeat(64)})).rejects.toThrow('LIBRARY_IMAGE_INVALID');
@@ -72,9 +85,14 @@ it('uploads a 4K file, resumes missing parts only, seals once and downloads iden
     expect(await put(first.url,bytes.subarray(0,PART_BYTES))).toBe(200);
     expect(await put(first.url,bytes.subarray(0,PART_BYTES))).toBe(412);
     await expect(send('complete')).rejects.toThrow('LIBRARY_UPLOAD_UNAVAILABLE');
-    const retry = await send('begin');
-    expect(retry.parts.map(p=>p.index)).toEqual([1,2,3]);
-    for (const {url,index} of retry.parts) expect(await put(url,bytes.subarray(index*PART_BYTES,(index+1)*PART_BYTES))).toBe(200);
+    for (const index of [1,2,3]) {
+      const retry = await send('begin');
+      expect(retry.parts.map(p=>p.index)).toEqual([index]);
+      const {url} = retry.parts[0]!;
+      expect(new URL(url).searchParams.get('X-Amz-Expires')).toBe('180');
+      expect(await put(url,bytes.subarray(index*PART_BYTES,(index+1)*PART_BYTES))).toBe(200);
+    }
+    expect((await send('begin')).parts).toEqual([]);
     expect((await send('complete')).status).toBe('ready');
     expect((await send('complete')).status).toBe('ready');
     expect((await store.list({prefix:'library-documents/'})).objects.map(o=>o.key)).toEqual(['library-documents/'+path]);
@@ -85,3 +103,11 @@ it('uploads a 4K file, resumes missing parts only, seals once and downloads iden
     expect(rpc.mock.calls.filter(([n])=>n==='library_document_read')).toHaveLength(2);
   } finally { server.close(); }
 },30000);
+
+it('distinguishes expired membership from interrupted storage', async()=>{
+  for (const [key,value] of Object.entries(env)) vi.stubEnv(key,value);
+  const rpc = vi.fn(async(name:string)=>name==='library_cleanup_candidates' ? {data:[]} :
+    {error:{message:'REPORT_MEMBERSHIP_REQUIRED'}});
+  await expect(uploadImage({rpc} as never,randomUUID(),file(Buffer.from('x'),'png'),'begin'))
+    .rejects.toThrow('LIBRARY_MEMBERSHIP_REQUIRED');
+});

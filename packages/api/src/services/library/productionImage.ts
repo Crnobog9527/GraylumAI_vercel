@@ -24,6 +24,21 @@ export function imageConfig(env: Record<string,string|undefined> = process.env) 
     ? config : null;
 }
 
+// libvips can expose only the first frame of an APNG. Check the PNG container too.
+function checkStaticPng(bytes: Buffer) {
+  for (let offset = 8; offset + 12 <= bytes.length;) {
+    const next = offset + 12 + bytes.readUInt32BE(offset);
+    const chunk = bytes.toString('latin1',offset+4,offset+8);
+    if (chunk === 'acTL' || chunk === 'fcTL' || chunk === 'fdAT') throw invalid();
+    if (chunk === 'IEND') {
+      if (next !== bytes.length || bytes.subarray(offset).toString('hex') !== '0000000049454e44ae426082') throw invalid();
+      return;
+    }
+    offset = next;
+  }
+  throw invalid();
+}
+
 export async function inspectImage(bytes: Buffer, input: ImageRequest) {
   if (bytes.length !== input.bytes || bytes.length > IMAGE_LIMIT ||
     createHash('sha256').update(bytes).digest('hex') !== input.digest) throw invalid();
@@ -31,9 +46,8 @@ export async function inspectImage(bytes: Buffer, input: ImageRequest) {
   try {
     const format = formatFor(input.filename, input.contentType);
     verifyHeader(format, bytes);
-    if ((format === 'png' && bytes.subarray(-12).toString('hex') !== '0000000049454e44ae426082') ||
-      (format === 'jpeg' && bytes.readUInt16BE(bytes.length-2) !== 0xffd9) ||
-      (format === 'webp' && bytes.readUInt32LE(4)+8 !== bytes.length)) throw invalid();
+    if (format === 'png') checkStaticPng(bytes);
+    if (format === 'webp' && bytes.readUInt32LE(4)+8 !== bytes.length) throw invalid();
     const decoder = sharp(bytes, { failOn:'warning', limitInputPixels: 40_000_000 });
     const {format:actual, width, height, pages} = await decoder.metadata();
     if (actual !== format || !width || !height || (pages ?? 1) !== 1) throw invalid();
@@ -47,19 +61,19 @@ function partSize(input: ImageRequest, i: number) {
   return Math.min(PART_BYTES, input.bytes - i*PART_BYTES);
 }
 
-async function missing(store: R2Client, keys: string[], input: ImageRequest, expires: string) {
-  const parts = [];
+async function nextMissing(store: R2Client, keys: string[], input: ImageRequest, expires: string) {
   for (const [i,key] of keys.entries()) {
     const size = partSize(input,i);
     const head = await store.head(key);
     if (head && head.size !== size) throw invalid();
     if (head) continue;
-    if (Date.parse(expires) - Date.now() < 120_000) throw new Error('LIBRARY_UPLOAD_EXPIRED');
-    const url = presignUrl({creds:store.config.creds, method:'PUT', url:store.objectUrl(key), expiresSeconds:60,
+    if (Date.parse(expires) - Date.now() < 240_000) throw new Error('LIBRARY_UPLOAD_EXPIRED');
+    const url = presignUrl({creds:store.config.creds, method:'PUT', url:store.objectUrl(key), expiresSeconds:180,
       headers:{'if-none-match':'*', 'content-length':String(size)}});
-    parts.push({index:i,url});
+    // Sign only when the browser is ready to send this part.
+    return [{index:i,url}];
   }
-  return parts;
+  return [];
 }
 
 async function seal(store:R2Client, original:string, keys:string[], input:ImageRequest, recheck:()=>Promise<Session>) {
@@ -111,7 +125,7 @@ export async function uploadImage(db:SupabaseClient, actor:string, input:ImageRe
   try {
     if (Date.parse(session.expires) - Date.now() < 120_000) throw new Error('LIBRARY_UPLOAD_EXPIRED');
     if (action === 'begin') {
-      const parts = await missing(store,keys,input,session.expires);
+      const parts = await nextMissing(store,keys,input,session.expires);
       return {documentId,status,parts};
     }
     const measured = await seal(store,BUCKET+'/'+path,keys,input,()=>call('lookup'));

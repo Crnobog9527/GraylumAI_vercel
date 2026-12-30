@@ -15,17 +15,13 @@ export function ProductionImage({reload}:{reload:()=>void}) {
 }
 
 function ImageForm({reload}:{reload:()=>void}) {
-  const page = trpc.library.grantPage.useQuery({},{retry:false,gcTime:0});
   const utils = trpc.useUtils();
   const run = trpc.library.imageUpload.useMutation({retry:false}).mutateAsync;
-  const [brand,choose] = useState('');
   const [notice,tell] = useState('');
   const [busy,setBusy] = useState(false);
   const [cancelling,setCancelling] = useState(false);
   const [job,save] = useState<Job>();
   const active = useRef<AbortController | null>(null);
-  const brands = page.data?.brands ?? [];
-  const selected = brand || (brands.length === 1 ? brands[0]!.id : '');
   const input = useRef<HTMLInputElement>(null);
 
   function reset(current:Job, message:string) {
@@ -58,13 +54,13 @@ function ImageForm({reload}:{reload:()=>void}) {
       if (discard && current) return await cancel(current);
       if (file) {
         tell('正在检查图片…');
-        current = await identifyImage(file,selected);
+        current = await identifyImage(file);
         save(current);
       }
       if (!current) return;
       tell('正在核对剩余空间…');
       await transferImage(current,run,controller.signal,tell);
-      reset(current,'已保存为品牌私有图片。可在下方管理账号授权。');
+      reset(current,'已保存为私有图片，可在写稿时选择。');
     } catch (error) {
       if (!current) {
         tell(error instanceof Error && error.message === 'IMAGE_SIZE'
@@ -87,19 +83,15 @@ function ImageForm({reload}:{reload:()=>void}) {
 
   return <section className={s.panel}>
     <h2>上传制作图</h2>
-    <p className={s.hint}>JPEG、PNG、WebP 静态图，单张最多 32 MB、4000 万像素。原图占用资料库空间，默认仅自己可用。</p>
+    <p className={s.hint}>JPEG、PNG、WebP 静态图，单张最多 32 MB、4000 万像素。原图占用资料库空间，仅自己可见。写稿时选中并确认，才会授权给对应账号。</p>
     <p className={s.hint}>中断后可在本页重试。取消或过期后会自动清理分片，空间将在清理后释放。</p>
     <div className={s.purposes}>
-      <select aria-label="制作图所属品牌" disabled={busy || !!job} value={selected} onChange={e => choose(e.target.value)}>
-        <option value="">请选择品牌</option>
-        {brands.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-      </select>
       <input hidden ref={input} type="file" accept="image/jpeg,image/webp,image/png" onChange={e => {
         const file = e.target.files?.[0];
         e.target.value = '';
         if (file) void upload(file);
       }} />
-      {!job && <button className={s.pick} aria-disabled={busy || !selected} disabled={busy || !selected} onClick={() => input.current?.click()}>选择制作图</button>}
+      {!job && <button className={s.pick} aria-disabled={busy} disabled={busy} onClick={() => input.current?.click()}>选择制作图</button>}
       {job && !busy && <button className={s.pick} onClick={() => void upload()}>继续上传</button>}
       {job && <button className={s.linkButton} disabled={cancelling} onClick={() => {
         if (!busy) return void upload(undefined,true);
@@ -108,8 +100,6 @@ function ImageForm({reload}:{reload:()=>void}) {
         active.current?.abort();
       }}>{cancelling ? '正在取消…' : '取消上传'}</button>}
     </div>
-    {page.isError ? <button onClick={() => void page.refetch()}>品牌读取失败，重试</button> :
-      page.data && !brands.length && <p className={s.hint}>请先在工作区创建品牌。</p>}
     <p role="status" className={s.hint}>{notice}</p>
   </section>;
 }

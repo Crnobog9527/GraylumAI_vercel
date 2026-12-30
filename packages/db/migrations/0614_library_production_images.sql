@@ -11,30 +11,29 @@ ALTER TABLE public.library_documents ADD CONSTRAINT library_documents_original_b
 );
 ALTER TABLE public.library_upload_reservations
  ADD COLUMN IF NOT EXISTS image_parts integer,
- ADD COLUMN IF NOT EXISTS image_business uuid,
  ADD COLUMN IF NOT EXISTS image_digest text,
  ADD COLUMN IF NOT EXISTS image_width integer,
  ADD COLUMN IF NOT EXISTS image_height integer,
  DROP CONSTRAINT IF EXISTS library_upload_reservations_original_hold_check;
 ALTER TABLE public.library_upload_reservations ADD CONSTRAINT library_upload_reservations_original_hold_check CHECK (
- (image_parts IS NULL AND original_hold BETWEEN 0 AND 10000000 AND image_business IS NULL AND image_digest IS NULL
+ (image_parts IS NULL AND original_hold BETWEEN 0 AND 10000000 AND image_digest IS NULL
   AND image_width IS NULL AND image_height IS NULL)
  OR (image_parts IS NOT NULL AND original_hold BETWEEN 1 AND 32000000 AND text_path IS NULL AND text_hold=0
   AND image_parts=(original_hold+7999999)/8000000 AND
-  ((cleanup AND image_digest IS NULL AND image_business IS NULL) OR
-   (image_business IS NOT NULL AND image_digest IS NOT NULL AND image_digest ~ '^[0-9a-f]{64}$')))
+  ((cleanup AND image_digest IS NULL) OR
+   (image_digest IS NOT NULL AND image_digest ~ '^[0-9a-f]{64}$')))
 );
 
 CREATE OR REPLACE FUNCTION public.library_image_upload(a uuid,p jsonb)
  RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
 DECLARE
  d library_documents; r library_upload_reservations; req uuid:=(p->>'requestId')::uuid;
- b uuid:=(p->>'businessId')::uuid; f text:=p->>'format'; n text:=p->>'filename'; op text:=p->>'op';
+ f text:=p->>'format'; n text:=p->>'filename'; op text:=p->>'op';
  bytes bigint:=(p->>'bytes')::bigint; digest text:=p->>'digest';
  w integer:=(p->>'width')::integer; h integer:=(p->>'height')::integer;
 BEGIN
  PERFORM library_actor(a);
- IF op IS NULL OR op NOT IN ('begin','lookup','publish','cancel') OR req IS NULL OR b IS NULL
+ IF op IS NULL OR op NOT IN ('begin','lookup','publish','cancel') OR req IS NULL OR p?'businessId'
   OR n IS NULL OR octet_length(n) NOT BETWEEN 1 AND 1024 OR bytes IS NULL OR bytes NOT BETWEEN 1 AND 32000000
   OR f IS NULL OR f NOT IN ('jpeg','png','webp') OR p->>'contentType' IS DISTINCT FROM 'image/'||f
   OR digest IS NULL OR digest !~ '^[0-9a-f]{64}$' THEN RAISE EXCEPTION 'LIBRARY_INVALID'; END IF;
@@ -42,7 +41,7 @@ BEGIN
  IF d.id IS NOT NULL THEN
   SELECT * INTO r FROM library_upload_reservations WHERE document_id=d.id AND actor_id=a FOR UPDATE;
   IF r.image_parts IS NULL OR r.cleanup OR d.status NOT IN ('uploading','ready') OR d.deleted_at IS NOT NULL
-   OR (r.image_business,r.image_digest,r.original_hold,d.format,d.filename) IS DISTINCT FROM (b,digest,bytes,f,n)
+   OR (r.image_digest,r.original_hold,d.format,d.filename) IS DISTINCT FROM (digest,bytes,f,n)
    THEN RAISE EXCEPTION 'LIBRARY_NOT_FOUND'; END IF;
  ELSIF op<>'begin' THEN RAISE EXCEPTION 'LIBRARY_NOT_FOUND';
  END IF;
@@ -50,8 +49,6 @@ BEGIN
   IF NOT EXISTS(SELECT FROM system_settings WHERE key='library_upload_enabled' AND value::jsonb='true'::jsonb)
    THEN RAISE EXCEPTION 'LIBRARY_DISABLED'; END IF;
   PERFORM report_membership_check(a);
-  PERFORM 1 FROM opc_businesses WHERE actor_id=a AND id=b AND archived_at IS NULL AND erased_at IS NULL FOR SHARE NOWAIT;
-  IF NOT FOUND THEN RAISE EXCEPTION 'LIBRARY_NOT_FOUND'; END IF;
  END IF;
  IF d.id IS NULL THEN
   IF (SELECT count(*) FROM library_documents WHERE actor_id=a)>=10000 THEN RAISE EXCEPTION 'LIBRARY_FILE_LIMIT'; END IF;
@@ -61,21 +58,15 @@ BEGIN
   INSERT INTO library_documents(actor_id,request_id,kind,format,purpose,filename)
    VALUES(a,req,'image',f,'authored',n) RETURNING * INTO d;
   INSERT INTO library_upload_reservations(document_id,actor_id,original_hold,original_guard_until,original_path,
-    image_parts,image_business,image_digest)
+    image_parts,image_digest)
    VALUES(d.id,a,bytes,clock_timestamp()+interval '15 minutes',a::text||'/'||d.id::text||'/original',
-    (bytes+7999999)/8000000,b,digest) RETURNING * INTO r;
- ELSIF d.status='ready' THEN
-  -- A retried completion never reinstates an old grant.
-  IF op<>'cancel' AND NOT EXISTS(SELECT FROM library_item_scopes WHERE actor_id=a AND business_id=b
-   AND document_id=d.id AND source_version=d.content_version AND NOT detached AND archived_at IS NULL)
-   THEN RAISE EXCEPTION 'LIBRARY_NOT_FOUND'; END IF;
- ELSIF op='publish' THEN
+    (bytes+7999999)/8000000,digest) RETURNING * INTO r;
+ ELSIF d.status='uploading' AND op='publish' THEN
   IF clock_timestamp()>=r.original_guard_until THEN RAISE EXCEPTION 'LIBRARY_UPLOAD_EXPIRED'; END IF;
   IF w IS NULL OR h IS NULL OR w<1 OR h<1 OR w::bigint*h>40000000 THEN RAISE EXCEPTION 'LIBRARY_IMAGE_INVALID'; END IF;
   UPDATE library_upload_reservations SET image_width=w,image_height=h WHERE document_id=d.id AND actor_id=a;
   UPDATE library_documents SET status='ready',original_bytes=bytes WHERE id=d.id AND actor_id=a RETURNING * INTO d;
-  PERFORM library_set_scope(a,jsonb_build_object('id',d.id,'businessId',b,'mode','private',
-    'targets','{}'::jsonb,'version',d.content_version,'revision',0),false);
+  -- Leave the private original unassigned until the owner confirms its use.
  END IF;
  RETURN jsonb_build_object('documentId',d.id,'status',d.status,'expires',r.original_guard_until);
 END $$;
@@ -119,9 +110,9 @@ BEGIN
  DELETE FROM library_document_segments WHERE document_id=did;
  DELETE FROM library_recognition_units WHERE document_id=did AND bill2_request_id IS NULL;
  UPDATE library_upload_reservations SET cleanup=true,segment_hold=0,
-  image_business=NULL,image_digest=NULL,image_width=NULL,image_height=NULL,
+  image_digest=NULL,image_width=NULL,image_height=NULL,
   original_guard_until=CASE WHEN image_parts IS NULL THEN original_guard_until
-   ELSE least(original_guard_until,clock_timestamp()+interval '2 minutes') END
+   ELSE least(original_guard_until,clock_timestamp()+interval '4 minutes') END
   WHERE document_id=did;
  RETURN jsonb_build_object('status','deleting');
 END $function$;
