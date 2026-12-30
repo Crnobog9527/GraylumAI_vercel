@@ -24,6 +24,7 @@ const entry = `
   };
   const old = location.search.includes('business=A');
   const ids = {draftId:'draftB',projectId:'project',roundId:'round',sessionId:'session',moduleId:'module'};
+  const other = id => ({...ids,draftId:'draft'+id,sessionId:'session'+id,roundId:'round'+id,projectId:'project'+id});
   const info = {}, states = {};
   const steps = [[['goal','目标'],['topic','赛道与内容'],['audience','人群']],
     [['platform','平台'],['reference','对标']],[['limits','投入与限制'],['resources','已有条件']]].map((row,i)=>{
@@ -38,6 +39,10 @@ const entry = `
   let created=false, published=false, actor='user';
   const brand = id => ({id,name:'品牌'+id,platforms:[],works:[],asOf:today});
   window.writes=0;
+  window.requestIds=[];
+  window.others=[];
+  const emptyDraft = id => ({...other(id),information:Object.fromEntries(steps.map(({id})=>[id,{...info[id],values:{}}])),
+    snapshot:{workflow,steps:Object.fromEntries(steps.map(({id})=>[id,{...states[id],valid:false,body:''}])),state:'draft'}});
   const respond = ({path,input}) => {
     switch(path){
       case 'user.getUserProfile':return {id:actor,nickname:'会员'};
@@ -48,15 +53,20 @@ const entry = `
       case 'workspaceV3.summary':return {source:'live',brands:[...(old?[brand('A'),brand('C')]:[]),...(published?[brand('B')]:[])]};
       case 'opc.businesses':
         return [...(old?[{businessId:'A',name:'品牌A',drafts:[],currentSourceVersionId:'revoked'}]:[]),
-          ...(created?[{businessId:'B',name:'品牌B',drafts:[ids],currentSourceVersionId:published?'vB':null}]:[])];
-      case 'opc.start':created=true;return {draftId:ids.draftId,businessId:'B'};
-      case 'opc.read':return {...ids,information:info,snapshot:{workflow,steps:states,state:published?'published':'draft'},
-        ...(published?{roundId:window.wrongRound?'other':'round',report:{id:'vB',available:true}}:{})};
+          ...(created?[{businessId:'B',name:'品牌B',drafts:[window.wrongList?other('B'):ids],currentSourceVersionId:published?'vB':null}]:[]),
+          ...window.others.map(id=>({businessId:id,name:'品牌'+id,drafts:[other(id)],currentSourceVersionId:null}))];
+      case 'opc.start':
+        if(created){window.others=['D'];return {draftId:'draftD',businessId:'D'}}
+        created=true;return {draftId:ids.draftId,businessId:'B'};
+      case 'opc.read':
+        if(input.draftId!==ids.draftId)return emptyDraft(input.draftId.slice(-1));
+        return {...ids,information:info,snapshot:{workflow,steps:states,state:published?'published':'draft'},
+        ...(published?{sessionId:window.wrongSession?'other':'session',roundId:window.wrongRound?'other':'round',report:{id:'vB',available:true}}:{})};
       case 'opc.library':return {businesses:[]};
       case 'opc.catalog':return [];
       case 'growth.summary':return {businessId:input.businessId,today,asOf:today+'T12:00:00Z',stage:null,days:[],goals:[],slots:[],
         lessons:[],tries:[],publications:[],connections:[],undated:[],waiting:[]};
-      case 'workbench.execute':window.writes++;published=true;return {accepted:true};
+      case 'workbench.execute':window.writes++;window.requestIds.push(input.requestId);published=!window.uncommitted;return {accepted:true};
       default:throw Error(path);
     }
   };
@@ -71,13 +81,17 @@ const entry = `
   };
   window.release = () => waiting.splice(0).forEach(send=>send());
   window.cached = () => directory.map(path=>queryClient.getQueryData([...key(path),{type:'query'}]));
+  window.refreshList = () => queryClient.refetchQueries({queryKey:key('opc.businesses')});
   window.leave = () => workspaceHistory.open('/app/workspace?business=C&tab=goals&platform=all',{businessId:'A',tab:'goals',platform:'all'});
-  window.switchUser = () => {actor='other';return queryClient.refetchQueries({queryKey:key('user.getUserProfile')})};
+  window.switchUser = (next='other') => {actor=next;return queryClient.refetchQueries({queryKey:key('user.getUserProfile')})};
   const link = () => ({op}) => observable(observer=>{
     const data=respond(op);
     const send=()=>{observer.next({result:{data}});observer.complete()};
     if(window.hold && directory.includes(op.path)) waiting.push(send);
-    else if(window.pauseWrite && op.path==='workbench.execute') window.delayed=send;
+    else if(window.pauseWrite && op.path==='workbench.execute'){
+      window.delayed=send;window.drop=()=>observer.error(Error('lost receipt'));
+    }
+    else if(window.pauseCreate && op.path==='opc.start') window.created=send;
     else if(published && op.path==='workspaceV3.summary' && window.fail){window.fail=false;observer.error(Error('offline'))}
     else if(published && op.path==='workspaceV3.summary' && window.pause){window.delayed=send}
     else send();
@@ -189,6 +203,157 @@ it.each(['leave','switchUser','leaveAndBack'])('ignores the delayed success afte
     expect(new URL(page.url()).searchParams.get('business')).toBe(action==='leave'?'C':'A');
     expect(await button(page,'确认目标，预览计划').count()).toBe(0);
     expect(await page.evaluate('window.cached()[0].brands.map(b=>b.id)')).toEqual(['A','C']);
+    expect(await page.evaluate('window.writes')).toBe(1);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+},15000);
+
+async function delayReceipt(page: Page, old: boolean) {
+  await prepare(page,old);
+  await page.evaluate('window.pauseWrite=true');
+  await button(page,'确定定稿').click();
+  await page.waitForFunction('!!window.delayed');
+}
+
+for (const old of [true,false]) {
+  const label=old?'replacing A':'first brand';
+  const create=old?'重新做一份定位':'建立定位草稿';
+  it.each(['editing','creating','lost'])('leaves D alone on the same URL while %s, '+label, async mode => {
+    const {page,close,errors}=await openTab(browser,html,{width:old?1440:1280});
+    try {
+      await delayReceipt(page,old);
+      const origin=page.url();
+      await page.evaluate('window.refreshList()');
+      if (mode==='creating') await page.evaluate('window.pauseCreate=true');
+      await button(page,create).click({timeout:3500});
+      const answer=page.getByRole('textbox',{name:'回答教练'});
+      if (mode==='creating') await page.waitForFunction('!!window.created');
+      else await answer.fill('D 的新目标',{timeout:3500});
+      await page.evaluate(mode==='lost'?'window.drop()':'window.delayed()');
+      await settle(page);
+      expect(page.url()).toBe(origin);
+      if (mode==='creating') {
+        await page.evaluate('window.created()');
+        await answer.fill('D 的新目标',{timeout:3500});
+      }
+      await ui(answer).toHaveValue('D 的新目标');
+      expect(await page.evaluate('window.writes')).toBe(1);
+      expect(errors).toEqual([]);
+    } finally { await close(); }
+  },15000);
+
+  it.each(['list first','failure first'])('recovers a lost receipt with %s, '+label, async order => {
+    const {page,close,errors}=await openTab(browser,html,{width:old?1440:1280});
+    try {
+      await delayReceipt(page,old);
+      await page.evaluate('window.fail=true');
+      if (order==='failure first') {
+        await page.evaluate('window.drop()');
+        await ui(page.getByRole('dialog')).toContainText('暂时没确认到结果');
+      }
+      await page.evaluate('window.refreshList()');
+      await settle(page);
+      if (order==='list first') await page.evaluate('window.drop()');
+      await ui(button(page,'重试')).toBeVisible({timeout:2000});
+      await button(page,'重试').click();
+      await checkGoal(page);
+      expect(errors).toEqual([]);
+    } finally { await close(); }
+  },15000);
+}
+
+it.each(['selected','auto-displayed'])('keeps input in the %s draft D after a delayed receipt', async mode => {
+  const {page,close,errors}=await openTab(browser,html);
+  try {
+    await delayReceipt(page,false);
+    await page.evaluate(mode==='selected'?"window.others=['E','D'];window.refreshList()":"window.others=['D'];window.refreshList()");
+    const picker=page.getByLabel('选择定位记录');
+    if (mode==='selected') await picker.selectOption('draftD',{timeout:3500});
+    const answer=page.getByRole('textbox',{name:'回答教练'});
+    await answer.fill('我要继续写 D',{timeout:3500});
+    await page.evaluate('window.delayed()');
+    await settle(page);
+    expect(page.url()).toBe(ORIGIN+'/app/workspace');
+    await ui(picker).toHaveValue('draftD');
+    await ui(answer).toHaveValue('我要继续写 D');
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+},15000);
+
+it('keeps a lost receipt recoverable when a second retry fails before sending', async () => {
+  const {page,close,errors}=await openTab(browser,html);
+  try {
+    await delayReceipt(page,true);
+    await page.evaluate('window.drop()');
+    await ui(page.getByRole('dialog')).toContainText('暂时没确认到结果');
+    await page.evaluate("Object.defineProperty(navigator,'onLine',{value:false,configurable:true})");
+    await button(page,'确定定稿').click();
+    await settle(page);
+    await page.evaluate("Object.defineProperty(navigator,'onLine',{value:true});window.refreshList()");
+    await checkGoal(page);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+},15000);
+
+it.each(['wrongList','wrongSession','wrongRound'])('rejects %s on lost receipt, then retries reads only', async flag => {
+  const {page,close,errors}=await openTab(browser,html);
+  try {
+    await delayReceipt(page,false);
+    await page.evaluate('window.'+flag+'=true;window.refreshList()');
+    await settle(page);
+    await page.evaluate('window.drop()');
+    await ui(button(page,'重试')).toBeVisible({timeout:2500});
+    expect(page.url()).toBe(ORIGIN+'/app/workspace');
+    await page.evaluate('window.'+flag+'=false');
+    await button(page,'重试').click();
+    await checkGoal(page);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+},15000);
+
+it('reuses the publish key after a failed write and a list refresh', async () => {
+  const {page,close,errors}=await openTab(browser,html);
+  try {
+    await prepare(page,false);
+    await page.evaluate('window.pauseWrite=window.uncommitted=true');
+    await button(page,'确定定稿').click();
+    await page.waitForFunction('!!window.drop');
+    await page.evaluate('window.drop()');
+    await ui(page.getByRole('dialog')).toContainText('暂时没确认到结果');
+    await page.evaluate('window.pauseWrite=window.uncommitted=false;window.refreshList()');
+    await button(page,'确定定稿').click();
+    await ui(button(page,'确认目标，预览计划')).toBeVisible();
+    const ids=await page.evaluate('window.requestIds') as string[];
+    expect(ids).toEqual([expect.any(String),ids[0]]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+},15000);
+
+it('accepts the late receipt after an automatic list refresh without a user choice', async () => {
+  const {page,close,errors}=await openTab(browser,html);
+  try {
+    await delayReceipt(page,true);
+    await page.evaluate('window.refreshList()');
+    await ui(button(page,'重新做一份定位')).toBeVisible();
+    await page.evaluate('window.delayed()');
+    await checkGoal(page);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+},15000);
+
+it('retires an unanswered publish when the profile switches away and back', async () => {
+  const {page,close,errors}=await openTab(browser,html);
+  try {
+    await delayReceipt(page,true);
+    await page.evaluate('window.refreshList()');
+    await ui(button(page,'重新做一份定位')).toBeVisible();
+    await page.evaluate('window.switchUser()');
+    await settle(page);
+    await page.evaluate("window.switchUser('user')");
+    await settle(page);
+    await page.evaluate('window.delayed()');
+    await settle(page);
+    expect(new URL(page.url()).searchParams.get('business')).toBe('A');
     expect(await page.evaluate('window.writes')).toBe(1);
     expect(errors).toEqual([]);
   } finally { await close(); }

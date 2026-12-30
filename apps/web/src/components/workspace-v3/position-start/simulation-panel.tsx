@@ -23,7 +23,7 @@ type Props = {
 export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, onBusy, readProblem,
   form, coach, editing, editPlatform, editFirst }: Props) {
   const account = useContext(AccountReads);
-  const { open } = useGoalTarget();
+  const { begin, current: isCurrent, open } = useGoalTarget();
   // Recovery can start a draft for a different account. Check that new entry independently.
   const shared = !goToGoals && account?.grant;
   const standalone = trpc.firstLoop.access.useQuery(undefined, {
@@ -37,7 +37,6 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
   const title = useRef<HTMLHeadingElement>(null);
   const submit = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
-  const request = useRef<{ signature: string; requestId: string } | null>(null);
   const allowed = (data: typeof access.data) => data?.actor === actor
     && 'localSimulation' in data && data.localSimulation === true;
   if (!confirming && readProblem) return readProblem;
@@ -63,6 +62,9 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
   const finalize = async () => {
     if (!review || !confirming || lock.current || !supportsSimulatedPlan(review.facts.platform)) return;
     lock.current = true;
+    const destination = { actor, businessId, draftId: draft.draftId, sessionId: draft.sessionId, roundId: draft.roundId };
+    const attempt = begin(destination, review.signature);
+    let sent = false;
     title.current?.focus();
     setBusy(true);
     onBusy?.(true);
@@ -70,6 +72,7 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
     try {
       if (!navigator.onLine) throw new Error('OFFLINE');
       const [permission, current] = await Promise.all([access.refetch(), refresh()]);
+      if (!isCurrent(attempt)) return;
       if (permission.isError || !allowed(permission.data)) throw new Error('ACCESS_UNAVAILABLE');
       if (!current) throw new Error('READ_UNAVAILABLE');
       if (simulationPreview(current)?.signature !== review.signature) {
@@ -77,12 +80,12 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
         notify('定位资料已变化。请重新核对后再预览。');
         return;
       }
-      const id = request.current?.signature === review.signature ? request.current.requestId : crypto.randomUUID();
-      request.current = { signature: review.signature, requestId: id };
-      await write.mutateAsync({ ...review.command, requestId: id });
-      // The server acknowledged publication. Even the first verification read is now read-only.
-      open({ actor, businessId, draftId: draft.draftId, roundId: draft.roundId });
+      sent = true;
+      await write.mutateAsync({ ...review.command, requestId: attempt.requestId });
+      if (isCurrent(attempt)) open(destination);
     } catch {
+      if (!isCurrent(attempt)) return;
+      if (sent) open(destination, false);
       notify('暂时没确认到结果。再点一次「确定定稿」，不会重复。');
       requestAnimationFrame(() => submit.current?.focus());
     } finally {
@@ -137,21 +140,30 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
 function Published({ actor, businessId, draft }: Pick<Props, 'actor' | 'businessId' | 'draft'>) {
   const { open } = useGoalTarget();
   useLayoutEffect(() => {
-    open({ actor, businessId, draftId: draft.draftId, roundId: draft.roundId });
-  }, [open, actor, businessId, draft.draftId, draft.roundId]);
+    open({ actor, businessId, draftId: draft.draftId, sessionId: draft.sessionId, roundId: draft.roundId });
+  }, [open, actor, businessId, draft.draftId, draft.sessionId, draft.roundId]);
   return <p role="status">正在打开首月目标…</p>;
 }
 
 export function OpeningGoals({ children }: { children: ReactNode }) {
-  const { target, update } = useGoalTarget();
-  const { profile } = useGoalReads();
+  const { target, update, checkActor } = useGoalTarget();
+  const { profile, brands: list } = useGoalReads();
   const owner = profile.data?.id;
   const utils = trpc.useUtils();
+  // With no receipt keep the original confirmation dialog until the directory
+  // observes publication. Then verify the original draft, never reissue the write.
+  const published = target?.status === 'unknown' && list.data?.some(b => b.businessId === target.businessId && b.currentSourceVersionId);
   useLayoutEffect(() => {
-    if (!target || !owner) return;
+    if (!owner) return;
+    checkActor(owner);
+    if (!target) return;
     const { businessId, actor, draftId, roundId, origin } = target;
     if (actor !== owner) return update(target, 'clear');
-    if (target.failed) return;
+    if (target.status === 'unknown') {
+      if (published) update(target, 'retry');
+      return;
+    }
+    if (target.status === 'failed') return;
     let active = true;
     const current = () => active && location.pathname === WORKSPACE_PATH && location.search === origin
       && utils.user.getUserProfile.getData()?.id === actor;
@@ -166,7 +178,8 @@ export function OpeningGoals({ children }: { children: ReactNode }) {
         if (!current()) return;
         const brand = brands.find(b => b.businessId === businessId && !b.isArchived);
         if (!summary.brands.some(b => b.id === businessId) || !brand?.currentSourceVersionId
-          || !brand.drafts.some(d => d.draftId === draftId) || saved.draftId !== draftId || saved.roundId !== roundId
+          || !brand.drafts.some(d => d.draftId === draftId && d.sessionId === target.sessionId && d.roundId === roundId)
+          || saved.draftId !== draftId || saved.sessionId !== target.sessionId || saved.roundId !== roundId
           || !localPosition(saved) || !saved.report?.available || saved.report.id !== brand.currentSourceVersionId) {
           throw new Error('NOT_READY');
         }
@@ -185,9 +198,10 @@ export function OpeningGoals({ children }: { children: ReactNode }) {
     }
     void read();
     return () => { active = false; };
-  }, [target, owner, utils, update]);
-  if (!target || owner !== target.actor) return children;
-  if (target.failed) return <p role="alert" className={`${s.recovery} ${s.actions}`}>已定稿，暂时无法打开首月目标。
+  }, [target, owner, utils, update, published, checkActor]);
+  if (!target || owner !== target.actor || target.status === 'unknown') return children;
+  if (target.status === 'failed') return <p role="alert" className={`${s.recovery} ${s.actions}`}>
+    {target.acknowledged ? '已定稿，暂时无法打开首月目标。' : '暂时没确认到结果。'}
     <button className={s.primary} type="button" onClick={() => update(target, 'retry')}>重试</button></p>;
   return <p role="status">正在打开首月目标…</p>;
 }

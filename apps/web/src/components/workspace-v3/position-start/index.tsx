@@ -8,6 +8,7 @@ import { useVerifiedRead } from '../directory-reads';
 import { MentorStart, MentorDraft } from '../coach';
 import { useDelayedRefresh, useGoalReads } from '../account-reads';
 import { workspaceHistory } from '../workspace-history';
+import { useGoalTarget } from './goal-target';
 import { Draft } from './draft';
 import { PositionCanvas } from './canvas';
 import { editKey, usePositionEdits } from './edits';
@@ -20,6 +21,7 @@ type StartProps = { businessId?: string; recovery?: never } | { recovery: { canS
 function Create({ businessId, actor, created, recovery }: StartProps & { actor: string; created: (id: string, existing: boolean) => Promise<void> }) {
   // A recovery can create a different account. Only that path needs its own fresh grant.
   const { grant } = useGoalReads();
+  const { abandon } = useGoalTarget();
   const recoveryAccess = trpc.firstLoop.access.useQuery(undefined, { ...fresh, gcTime: 0, enabled: !!recovery });
   const access = recovery ? recoveryAccess : grant;
   const warm = useVerifiedRead('catalog') && !!businessId;
@@ -32,6 +34,7 @@ function Create({ businessId, actor, created, recovery }: StartProps & { actor: 
   const registration = simulation ? access.data?.simulationRegistration : catalog.data?.[0]?.id;
   const begin = async (existing: boolean) => {
     if (!actor || !registration || lock.current) return;
+    abandon();
     lock.current = true;
     setBusy(true);
     problemText('');
@@ -109,6 +112,7 @@ function Pilot({ actor, target, created, children }: {
 function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof useGoalReads>, 'brands' | 'profile'> }) {
   const { businessId, recovery } = props;
   const { brands: list, profile } = reads;
+  const { abandon } = useGoalTarget();
   const { edits, confirmations, selections, selectDraft } = usePositionEdits();
   const [existingId, setExistingId] = useState('');
   const [dirty, setDirty] = useState(false);
@@ -160,11 +164,11 @@ function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof
     ? <Pilot key={actor + (chosen?.draftId ?? '')} actor={actor} created={created}
         target={chosen && { draftId: chosen.draftId, businessId: chosen.businessId }}>{fallback}</Pilot>
     : fallback;
-  return <section className={s.canvas} aria-label="定位资料">
+  return <section className={s.canvas} aria-label="定位资料" onChangeCapture={() => abandon(chosen?.draftId)}>
     <header>
       <h2>梳理账号定位</h2><small>回答右边的问题，左边会自动填好</small>
       {chosen && !recovery && <select aria-label="选择定位记录" disabled={dirty || !!pending} value={chosen.draftId}
-        onChange={e => selectDraft(scope, e.target.value)}>
+        onChange={e => { abandon(); selectDraft(scope, e.target.value); }}>
         {choices.map((draft, index) => <option key={draft.draftId} value={draft.draftId}>{index + 1} · {draft.name}</option>)}
       </select>}
     </header>
