@@ -39,7 +39,11 @@ export function readTrip(key: string | undefined, data: CanvasData) {
     for (const [id, draft] of Object.entries(saved.drafts)) {
       const target = targets.find(t => t.targetId === id);
       if ((!target && id !== 'shared') || draft.assets?.some(a =>
-        a.platform !== target?.platform || a.accountId !== target.accountId)) delete saved.drafts[id];
+        a.platform !== target?.platform || a.accountId !== target.accountId)) {
+        delete draft.assets;
+        if (!Object.keys(draft.changes).length) delete saved.drafts[id];
+        else draft.basis = 'recover-only';
+      }
     }
     if (saved.id !== 'shared' && !targets.some(t => t.targetId === saved.id)) saved.id = 'shared';
     return saved;

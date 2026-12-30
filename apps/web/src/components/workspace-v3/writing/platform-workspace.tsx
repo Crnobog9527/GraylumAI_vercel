@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { AccountReads } from '../account-reads';
+import { AccountReads, useDelayedRefresh } from '../account-reads';
 import { DayContext } from '../goal-canvas/today';
 import { useContext, useRef, useState } from 'react';
 import type { StartPreview, WorkStart } from '@repo/api/src/shared/growth';
@@ -223,10 +223,12 @@ function LoadCanvas({ io, businessId, workItemId, ...props }: {
   open: (id: string) => void;
 }) {
   const profile = useContext(AccountReads)?.profile;
-  const actor = profile?.isFetchedAfterMount && !profile.isError ? profile.data?.id : undefined;
+  const delayed = useDelayedRefresh(profile ?? { data: null, isFetchedAfterMount: false, isError: false, error: null });
+  const actor = profile?.isFetchedAfterMount && (!profile.isError || delayed) ? profile.data?.id : undefined;
   const query = trpc.growth.canvas.useQuery({ businessId, workItemId }, { ...fresh, refetchOnWindowFocus: false, refetchOnMount: 'always' });
   if (query.isError && !query.data) return <button onClick={() => query.refetch()}>重新读取画布</button>;
   if (!query.data || !query.isFetchedAfterMount) return <p role="status">正在读取画布…</p>;
   if (profile && !profile.isFetchedAfterMount && !profile.isError) return <p role="status">正在核对账号…</p>;
+  if (profile && !actor) return <button onClick={() => profile.refetch()}>未能核对账号，点击重试</button>;
   return <PlatformCanvas actor={actor} {...props} io={io} initial={query.data}/>;
 }

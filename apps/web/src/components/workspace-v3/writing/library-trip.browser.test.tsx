@@ -22,7 +22,7 @@ beforeAll(async () => {
     } else {
       link.id = 'trip'; link.href = libraryHrefForView({brand,tab:'works',platform:'all'},'work-${work}');
       link.textContent = '资料库';
-      const targets = ['x','instagram'].map(platform => ({platform, targetId:platform, accountId:platform,
+      const targets = (sessionStorage.removed ? ['x'] : ['x','instagram']).map(platform => ({platform, targetId:platform, accountId:platform,
         form:'article',version:1,state:'draft',reason:sessionStorage.locked || null}));
       const content = { title:'标题', description:'简介', body:'原稿', assets:[], manual:[], outdated:[] };
       const data = {title:'标题',businessId:brand.id,workItemId:'${work}',primary:'x',form:'article',
@@ -37,7 +37,7 @@ beforeAll(async () => {
 }, 60000);
 afterAll(async () => { await browser?.close(); });
 
-for (const scenario of ['return','actor','version','locked']) it('keeps edits on a library trip: ' + scenario, async () => {
+for (const scenario of ['return','actor','version','locked','removed']) it('keeps edits on a library trip: ' + scenario, async () => {
   const { page, close, errors } = await openTab(browser, html);
   try {
     const dialogs: string[] = [];
@@ -55,7 +55,12 @@ for (const scenario of ['return','actor','version','locked']) it('keeps edits on
     await page.locator('#trip').click();
     await page.waitForURL(href);
     if (scenario === 'actor') await ui(body).toHaveValue('原稿');
-    else {
+    else if (scenario === 'removed') {
+      await page.getByText(/Instagram.*取回未保存的修改/).click();
+      await ui(page.locator('details textarea[readonly]')).toHaveValue('图片说明\n ');
+      await page.getByRole('button',{name:/X · v1/}).click();
+      await ui(body).toHaveValue('X 草稿');
+    } else {
       await ui(body).toHaveValue('图片说明\n ');
       if (scenario === 'return') {
         await ui(body).toBeFocused();

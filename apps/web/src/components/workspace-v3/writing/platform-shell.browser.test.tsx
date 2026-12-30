@@ -11,6 +11,12 @@ const base = ORIGIN + '/app/workspace?business=' + id + '&platform=all&tab=';
 let browser: Browser;
 let html: string;
 const fixture = `
+    if (location.search.includes('profileTest')) trpc.user.getUserProfile.useQuery = () => {
+      const [failed, setFailed] = useSummaryState(true);
+      window.failProfile = setFailed;
+      return { ...answer({id:'u1',nickname:'小王'}), isError:failed, error:failed ? Error('offline') : null,
+        refetch:()=>setFailed(false) };
+    };
     const query = fn => ({useQuery: input => answer(fn(input))});
     const mutation = mutateAsync => ({ useMutation: () => ({ mutateAsync }) });
     if (sessionStorage.expired) trpc.user.getEntitlements = query(() => ({level:'free'}));
@@ -846,6 +852,28 @@ it.each([false, true])('opens the daily receipt for an absent platform without l
     await ui(panel).not.toContainText('今日任务对应回执');
     await ui(panel).not.toContainText('原稿来源不可用，仅显示结果。');
     await ui(panel).toContainText('TikTok · 第 2 批');
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 20000);
+
+it('checks account before opening and keeps edits across a failed profile refresh and recovery', async () => {
+  const { page, errors, close } = await openTab(browser, html, { summary });
+  try {
+    await page.goto(base + 'works&slot=old&profileTest=1');
+    const body = page.getByRole('textbox', {name:'正文',exact:true});
+    const retry = page.getByRole('button',{name:/未能核对账号/});
+    await ui(retry).toBeVisible();
+    await ui(body).toHaveCount(0);
+    await retry.click();
+    await body.fill('未保存正文');
+    for (const failed of [true,false]) {
+      await page.evaluate(async value => {
+        (window as unknown as {failProfile:(v:boolean)=>void}).failProfile(value);
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      },failed);
+      await ui(body).toHaveValue('未保存正文');
+      await ui(page.getByText('未存')).toBeVisible();
+    }
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 20000);
