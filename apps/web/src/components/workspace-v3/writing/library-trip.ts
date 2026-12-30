@@ -17,8 +17,8 @@ const trip = z.strictObject({
   })),
 });
 type Trip = z.infer<typeof trip>;
-export const tripKey = (actor: string | undefined, data: CanvasData) => actor &&
-  JSON.stringify(['library-trip', actor, data.businessId, data.workItemId, new URLSearchParams(location.search).get('platform')]);
+export const tripKey = (actor: string | undefined, data: CanvasData, filter = 'all') => actor &&
+  JSON.stringify(['library-trip', actor, data.businessId, data.workItemId, filter]);
 
 // Only hand off local edits. The returning page reads locks, permissions and versions afresh.
 export function rememberTrip(key: string | undefined, value: Trip) {

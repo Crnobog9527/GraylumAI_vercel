@@ -14,7 +14,8 @@ const fixture = `
     if (location.search.includes('profileTest')) trpc.user.getUserProfile.useQuery = () => {
       const [failed, setFailed] = useSummaryState(true);
       window.failProfile = setFailed;
-      return { ...answer({id:'u1',nickname:'小王'}), isError:failed, error:failed ? Error('offline') : null,
+      return { ...answer({id:failed==='switch'?'u2':'u1',nickname:'小王'}), isError:!!failed && failed!=='switch',
+        error:typeof failed==='number'?{data:{httpStatus:failed}}:failed ? Error('offline') : null,
         refetch:()=>setFailed(false) };
     };
     const query = fn => ({useQuery: input => answer(fn(input))});
@@ -866,9 +867,9 @@ it('checks account before opening and keeps edits across a failed profile refres
     await ui(body).toHaveCount(0);
     await retry.click();
     await body.fill('未保存正文');
-    for (const failed of [true,false]) {
+    for (const failed of [500,false,true,false]) {
       await page.evaluate(async value => {
-        (window as unknown as {failProfile:(v:boolean)=>void}).failProfile(value);
+        (window as unknown as {failProfile:(v:boolean|number)=>void}).failProfile(value);
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       },failed);
       await ui(body).toHaveValue('未保存正文');
@@ -877,3 +878,25 @@ it('checks account before opening and keeps edits across a failed profile refres
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 20000);
+
+it.each([401,403,'switch'])('drops the prior draft on focus refresh: %s', async outcome => {
+  const { page, errors, close } = await openTab(browser, html, { summary });
+  try {
+    await page.goto(base + 'works&slot=old&profileTest=1');
+    const retry = page.getByRole('button',{name:/未能核对账号/});
+    await retry.click();
+    const body = page.getByRole('textbox',{name:'正文',exact:true});
+    await body.fill('前一人的草稿');
+    await page.evaluate(value => {
+      (window as unknown as {failProfile:(v:string|number)=>void}).failProfile(value);
+    },outcome);
+    if (outcome === 'switch') await ui(body).not.toHaveValue('前一人的草稿');
+    else {
+      await ui(retry).toBeVisible();
+      await ui(body).toHaveCount(0);
+      await retry.click();
+      await ui(body).not.toHaveValue('前一人的草稿');
+    }
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+},20000);

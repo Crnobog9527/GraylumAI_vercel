@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { AccountReads, useDelayedRefresh } from '../account-reads';
+import { AccountReads } from '../account-reads';
 import { DayContext } from '../goal-canvas/today';
 import { useContext, useRef, useState } from 'react';
 import type { StartPreview, WorkStart } from '@repo/api/src/shared/growth';
@@ -182,7 +182,8 @@ export function PlatformWorkspace(props: Props) {
   };
   if (slot.workItemId && (mapped || (slot.id.startsWith('work-') && !props.daySlot))) {
     const fromWork = from && typeof from === 'object' && 'fromWork' in from && from.fromWork;
-    return <LoadCanvas focus={taskFocus(props)} day={facts.today} io={io} workItemId={slot.workItemId} businessId={businessId} readOnly={!!readOnly}
+    return <LoadCanvas filter={props.view.platform} focus={taskFocus(props)} day={facts.today} io={io}
+      workItemId={slot.workItemId} businessId={businessId} readOnly={!!readOnly}
       open={choose} back={() => fromWork ? workspaceHistory.back() : open('works')}/>;
   }
   if (slot.workItemId) return <Existing {...props} workItemId={slot.workItemId} io={io} opened={choose}/>;
@@ -205,7 +206,7 @@ function Existing(props: Props & { workItemId: string; io: CanvasIO; opened: (id
   const utils = trpc.useUtils();
   if (check.isError) return <button onClick={() => check.refetch()}>重新读取作品状态</button>;
   if (!check.data || !check.isFetchedAfterMount) return <p role="status">正在核对作品…</p>;
-  if ('mapped' in check.data) return <LoadCanvas focus={taskFocus(props)} {...key} day={props.slot.plannedOn} io={io}
+  if ('mapped' in check.data) return <LoadCanvas filter={props.view.platform} focus={taskFocus(props)} {...key} day={props.slot.plannedOn} io={io}
     readOnly={!!readOnly} open={opened} back={() => open('works')}/>;
   return <>
     {!check.data.reason && !readOnly && <LegacyWork preview={check.data} readOnly={false} openWork={opened}
@@ -218,17 +219,23 @@ function taskFocus({ dayView, view, publicationId }: Props) {
   return dayView && { panel: dayView, platform: view.platform, publicationId };
 }
 
-function LoadCanvas({ io, businessId, workItemId, ...props }: {
+type LoadProps = {
+  filter: string;
   focus?: ReturnType<typeof taskFocus>; day: string; io: CanvasIO; businessId: string; workItemId: string; readOnly: boolean; back: () => void;
   open: (id: string) => void;
-}) {
+};
+
+function LoadCanvas(props: LoadProps) {
   const profile = useContext(AccountReads)?.profile;
-  const delayed = useDelayedRefresh(profile ?? { data: null, isFetchedAfterMount: false, isError: false, error: null });
-  const actor = profile?.isFetchedAfterMount && (!profile.isError || delayed) ? profile.data?.id : undefined;
+  const actor = profile?.isFetchedAfterMount && !profile.isError ? profile.data?.id : undefined;
+  if (profile && !profile.isFetchedAfterMount && !profile.isError) return <p role="status">正在核对账号…</p>;
+  if (profile && !actor) return <button onClick={() => profile.refetch()}>未能核对账号，点击重试</button>;
+  return <VerifiedCanvas key={actor} actor={actor} {...props}/>;
+}
+
+function VerifiedCanvas({ io, businessId, workItemId, ...props }: LoadProps & {actor?: string}) {
   const query = trpc.growth.canvas.useQuery({ businessId, workItemId }, { ...fresh, refetchOnWindowFocus: false, refetchOnMount: 'always' });
   if (query.isError && !query.data) return <button onClick={() => query.refetch()}>重新读取画布</button>;
   if (!query.data || !query.isFetchedAfterMount) return <p role="status">正在读取画布…</p>;
-  if (profile && !profile.isFetchedAfterMount && !profile.isError) return <p role="status">正在核对账号…</p>;
-  if (profile && !actor) return <button onClick={() => profile.refetch()}>未能核对账号，点击重试</button>;
-  return <PlatformCanvas actor={actor} {...props} io={io} initial={query.data}/>;
+  return <PlatformCanvas {...props} io={io} initial={query.data}/>;
 }

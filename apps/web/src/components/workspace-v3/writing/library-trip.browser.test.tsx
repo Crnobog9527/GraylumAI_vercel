@@ -42,7 +42,7 @@ for (const scenario of ['return','actor','version','locked','removed']) it('keep
   try {
     const dialogs: string[] = [];
     page.on('dialog', async dialog => { dialogs.push(dialog.message()); await dialog.accept(); });
-    await page.goto(href);
+    await page.goto(href.replace('&platform=all',''));
     const body = page.getByLabel('正文',{exact:true});
     await body.fill('X 草稿');
     await page.getByRole('button',{name:/Instagram · v1/}).click();

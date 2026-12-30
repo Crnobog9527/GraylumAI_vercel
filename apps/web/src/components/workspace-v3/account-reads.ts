@@ -28,7 +28,8 @@ export function useDelayedRefresh(query: {
 // this visit only. A previous visit's cached result is not proof of access.
 export function useAccountReads(admitted: boolean) {
   const entitlements = trpc.user.getEntitlements.useQuery(undefined, { ...fresh, refetchInterval: 60_000 });
-  const profile = trpc.user.getUserProfile.useQuery(undefined, fresh);
+  const user = trpc.user.getUserProfile.useQuery(undefined, fresh);
+  const profile = useDelayedRefresh(user) ? { ...user, isError: false as const } : user;
   const list = trpc.opc.businesses.useQuery(undefined, fresh);
   const brands = useDelayedRefresh(list) ? { ...list, isError: false as const } : list;
   const grant = trpc.firstLoop.access.useQuery(undefined, { ...fresh, gcTime: 0, staleTime: 0 });
