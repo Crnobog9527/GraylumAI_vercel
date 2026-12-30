@@ -10,6 +10,8 @@ import { PlatformIcon } from '../platform-icon';
 import { PLATFORMS } from '../platforms';
 import type { PlatformId } from '../workspace-types';
 import { weekLabel, weekOf, workState } from './directory-model';
+import { DayContext, dayScope } from '../goal-canvas/today';
+import { DirectoryView } from './directory-view';
 import { findWork } from './model';
 import s from './directory.module.css';
 
@@ -53,6 +55,16 @@ function WorkRows({ page, slots, data }: Props & { data?: Parameters<typeof find
   const [tab, setTab] = useState('全部');
   const [query, search] = useState('');
   const [direction, filter] = useState('');
+  const [grid, setGrid] = useState(false);
+  const day = useContext(DayContext);
+  const priorities = new Map<string, string>();
+  if (day?.data?.businessId === facts.businessId && !day.busy && !day.stale && !day.unconfirmed) {
+    for (const task of dayScope(day.data, view.platform).rows) {
+      if (!task.workId || task.status === 'done') continue;
+      const level = task.manual ?? task.auto;
+      if (level < (priorities.get(task.workId) ?? 'Z')) priorities.set(task.workId, level);
+    }
+  }
   const choices = directions(slots);
   const selected = choices.includes(direction) ? direction : '';
   const plan = planSlots(facts, view.platform);
@@ -63,7 +75,7 @@ function WorkRows({ page, slots, data }: Props & { data?: Parameters<typeof find
     const history = view.brand.works.find(work => work.id === slot.workItemId)?.publications ?? [];
     const state = workState(slot, view.platform, item, facts.publications, history);
     const statuses = state.confirmation && state.status === '已发布' ? ['已发布', '模拟成功'] : [state.status];
-    return { slot, title: item?.title || slotName(slot), statuses, ...state };
+    return { slot, priority: priorities.get(slot.workItemId!), title: item?.title || slotName(slot), statuses, ...state };
   });
   const shown = works.filter(w => (tab === '全部' || w.statuses.includes(tab)) && w.title.toLowerCase().includes(query.trim().toLowerCase()));
   const weeks = [...new Set(shown.map(w => weekOf(w.slot.plannedOn)))];
@@ -77,23 +89,30 @@ function WorkRows({ page, slots, data }: Props & { data?: Parameters<typeof find
         <option value="">全部内容方向</option>
         {choices.map(d => <option key={d} value={d}>{d}</option>)}
       </select>
+      <DirectoryView grid={grid} change={setGrid} />
+      {(query || selected || tab !== '全部') && <button onClick={() => {
+        search(''); filter(''); setTab('全部');
+      }}>清除筛选</button>}
     </div>
     {works.some(w => w.confirmation) && <small>模拟发布不计入实绩。同一作品若也真实发布，两栏各计一次。</small>}
     {!slots.length ? <p className={s.empty}>还没有作品，先定下一个选题。<button onClick={() => open('topics')}>去选题</button></p>
-      : !shown.length && <p className={s.empty}>没有符合筛选条件的作品。<button onClick={() => {
-        search(''); filter(''); setTab('全部');
-      }}>清除筛选</button></p>}
+      : !shown.length && <p className={s.empty}>没有符合筛选条件的作品。</p>}
     {weeks.map(week => {
       const group = shown.filter(w => weekOf(w.slot.plannedOn) === week);
       return <section className={s.group} key={week}>
         <h3>{weekLabel(week, facts.today)} <small>{group.length}</small></h3>
-        {group.map(({ slot, title, step, platforms, badge, confirmation }) => <div className={s.work} key={slot.id}>
+        <div className={grid ? s.grid : undefined}>
+        {group.map(({ slot, title, priority, step, progress, platforms, badge, confirmation }) => <div className={s.work} key={slot.id}>
           <button className={s.workRow} onClick={() => open('works', slot.id)}>
-            <span className={s.thumb}>{platforms.includes('youtube') ? <Video size={15} /> : <FileText size={15} />}</span>
+            <span aria-hidden={!priority} className={s.priority} data-level={priority}
+              title={priority ? '今日未完成任务的最高优先级' : '暂无今日优先级'}>
+              {priority ?? '—'}</span>
+            <span className={s.thumb}>{platforms.includes('youtube') ? <Video size={15} /> : <FileText size={15} />}{grid && <small>暂无封面</small>}</span>
             <b title={title}>{title}</b>
             <span className={s.direction} title={directionOf(slot)}>
               <DirectionDot slot={slot} palette={palette} />{directionOf(slot)}</span>
-            <span className={s.progress}><small>{step}</small></span>
+            <span className={s.progress}><small title="按选题、定稿、发布三步计算，含模拟进度">
+              {progress !== null && Math.round(progress * 100 / 3) + '% '}{step}</small></span>
             <Platforms ids={platforms} />
             <time dateTime={slot.plannedOn}>{slot.id.startsWith('work-') ? '创建' : '计划'} {displayDate(slot.plannedOn)}</time>
             <span className={s.tag}>{badge}</span>
@@ -101,6 +120,7 @@ function WorkRows({ page, slots, data }: Props & { data?: Parameters<typeof find
           {confirmation && !slot.id.startsWith('work-') && <button className={s.review}
             onClick={() => open('review', slot.id, confirmation.platform)}>看复盘</button>}
         </div>)}
+        </div>
       </section>;
     })}
   </>;

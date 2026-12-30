@@ -107,6 +107,12 @@ it.each([360,1440])('keeps real topic and publication states distinct when searc
     await ui(main.getByRole('button',{name:/^已排期\s*0$/})).toBeVisible();
     expect(await fits()).toBe(true);
     await shot('works-directory');
+    await click(/^网格视图$/);
+    await ui(main).toContainText('暂无封面');
+    await ui(main).toContainText('33%');
+    await ui(main).toContainText('100%');
+    expect(await fits()).toBe(true);
+    await shot('works-grid');
     await click(/^正在做\s*1$/);
     await ui(main).not.toContainText('荷花选盆');
     await page.getByLabel('搜作品标题').fill('没有这个标题');
