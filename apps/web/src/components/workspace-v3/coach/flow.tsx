@@ -122,7 +122,6 @@ function Research({ identity, session, minimum, active, verified, compact, verif
   const { actor, businessId, draftId, sessionId, roundId } = identity;
   const key = ['coach-choice', actor, businessId, draftId, sessionId, roundId].join(':');
   const [latest, setLatest] = useState<(Latest & { savedHere?: boolean; cardId?: string }) | null>(() => readLatest(key));
-  const [searchOnly, setSearchOnly] = useState<string>();
   const remember = (id: string, cardId?: string) => {
     const record = { id, step } as const;
     setLatest({ ...record, savedHere: true, cardId });
@@ -161,36 +160,53 @@ function Research({ identity, session, minimum, active, verified, compact, verif
   const disabled = !active || session.disabled || !!session.edit;
   const table = <ResearchSessionBenchmarks {...input} handlesReadError disabled interactiveSources note="点击数字旁的编号可查看对应来源。未查到的数据不按零计算。" />;
   const continuation = round.isFetchedAfterMount && !round.isError && storedUnfinishedRound(round.data);
-  const direct = !!suggestion && !!continuation && suggestion.id === searchOnly;
-  const canType = (log.messages.length > 0 || session.openFailed) && !session.text;
+  const pending = active && session.blocked && session.live?.atCard;
   const actionBox = useRef<HTMLDivElement>(null);
-  const clickScroll = useRef<number | null>(null);
-  const hasAction = !!suggestion || failed;
-  // A confirmation can collapse a tall form above the tap. Reserve only the lost space
-  // at the viewport edge, never scroll the page or follow a user who has moved on.
+  const reveal = useRef(!!pending);
+  useEffect(() => {
+    const cancel = () => { reveal.current = false; };
+    const controller = new AbortController();
+    const { signal } = controller;
+    // A restored panel can move before its cards mount. A click can instead cause
+    // native scroll anchoring as the conversation grows, so track input then.
+    if (reveal.current) actionBox.current?.closest('main')?.addEventListener('scroll', cancel, { signal, once: true });
+    for (const type of ['wheel', 'touchmove', 'keydown', 'pointerdown'])
+      document.addEventListener(type, cancel, { signal, capture: true });
+    return () => controller.abort();
+  }, []);
+  // After a reload the action can move from the fallback into its card as reads settle.
   useLayoutEffect(() => {
+    if (!reveal.current || session.busy || confirming || choosing || rereading) return;
+    if (pending ? loading && !offline : !failed && !suggestion) return;
     const box = actionBox.current;
-    if (box && !hasAction && !reading) box.style.paddingTop = '';
-    if (!box || !latest?.savedHere || !hasAction || rereading || clickScroll.current === null) return;
-    if (window.scrollY === clickScroll.current) {
-      const top = box.getBoundingClientRect().top;
-      if (top < 0) box.style.paddingTop = (8 - top) + 'px';
-    }
-    clickScroll.current = null;
-  }, [latest, hasAction, reading, rereading]);
-  const actions = <div key={latest?.id} ref={actionBox} className={s.panel + ' ' + s.choiceActions}>
+    const pane = box?.closest('main');
+    if (!box || !pane) return;
+    const show = () => {
+      if (!reveal.current) return;
+      reveal.current = false;
+      const target = box.querySelector('#coach-choice') ?? box;
+      const rect = target.getBoundingClientRect();
+      const bounds = pane.getBoundingClientRect();
+      if (rect.top < bounds.top || rect.bottom > bounds.bottom)
+        target.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    };
+    if (!pending) return show();
+    const timer = window.setTimeout(show, 100);
+    return () => window.clearTimeout(timer);
+  });
+  const actions = <div key={latest?.id} ref={actionBox} data-coach-actions="" className={s.panel + ' ' + s.choiceActions}>
     {offline && <p role="status">网络已断开，联网后会自动重新读取，不会发送消息。</p>}
     {reading && !offline && <ChoiceReadNotice saved={!!latest?.savedHere && waiting}
       failed={failed && !rereading && !cards.isFetching && !status.isFetching}
       reread={async () => {
-        clickScroll.current = window.scrollY;
+        reveal.current = true;
         setRereading(true);
         try { await Promise.all([cards.refetch(), status.refetch()]); }
         finally { setRereading(false); }
       }} />}
     {suggestion && <p>{suggestion.text}</p>}
     {suggestion && <button type="button" className={s.primary}
-      disabled={disabled || direct || !!choosing || !!confirming || suggestion.action === 'locked'} onClick={() => {
+      disabled={disabled || !!choosing || !!confirming || suggestion.action === 'locked'} onClick={() => {
       const current = readLatest(key);
       if (current && (current.step !== step || current.id !== suggestion.id)) {
         setLatest(current);
@@ -198,22 +214,16 @@ function Research({ identity, session, minimum, active, verified, compact, verif
       }
       session.send(suggestion.text, undefined, 'ask', suggestion.id);
     }}>将选择发给教练 · 消耗积分</button>}
-    {continuation && <div className={s.panel}>
-      <button type="button" disabled={disabled || round.isFetching || reading || (!!suggestion && !direct)}
-        onClick={() => session.send(AUTO_CONTINUE_INPUT, undefined, 'ask')}>继续搜索对标账号 · 消耗积分</button>
-      {suggestion && !disabled && (direct
-        ? <div className={s.row}>只续搜，不发送这项选择。<button type="button" onClick={() => setSearchOnly(undefined)}>改回发送选择</button></div>
-        : canType
-          ? <p>有选择还没发送。想直接续搜，可在<a href="#coach-reply">输入框</a>发「{AUTO_CONTINUE_INPUT}」。</p>
-          : <div className={s.row}>有选择还没发送。只想续搜？{session.text ? '会保留草稿。' : '不用先开场。'}
-            <button type="button" onClick={() => setSearchOnly(suggestion.id)}>切换到只续搜</button></div>)}
-    </div>}
+    {continuation && <button type="button" disabled={disabled || round.isFetching || reading}
+      onClick={() => session.send(AUTO_CONTINUE_INPUT, undefined, 'search')}>继续搜索对标账号 · 消耗积分</button>}
+    {pending && <SendStatus session={session} retryDisabled={reading} />}
   </div>;
   const target = rows.find(({ card, confirmation }) => latest?.cardId === card.cardId
     || (!!confirmation && confirmation.confirmationId === (latest?.id ?? suggestion?.id)));
   return <>
     <section id="coach-sources" className={s.research} aria-label="对标来源" onClickCapture={event => {
-      if (event.target instanceof Element && event.target.closest('[data-selection-card] button')) clickScroll.current = window.scrollY;
+      if (event.target instanceof Element && event.target.closest('[data-selection-card] button, [data-coach-actions] > button'))
+        reveal.current = true;
     }}>
       <h3>平台对标</h3>
       <p>贴账号主页链接，或告诉教练想参考哪个方向。发送可能查询公开资料并消耗积分。只按查到的记录计数。</p>
@@ -226,9 +236,6 @@ function Research({ identity, session, minimum, active, verified, compact, verif
       {compact && verified
         ? <details><summary>回看对标数据与来源</summary>{table}</details>
         : table}
-      {active && session.blocked && session.live?.choice && <div className={s.panel}>
-        <SendStatus session={session} loading={!!loading} retryDisabled={reading} />
-      </div>}
     </section>
     <Notes session={session} confirmBlocked={!verified || !active} verify={verify} />
   </>;

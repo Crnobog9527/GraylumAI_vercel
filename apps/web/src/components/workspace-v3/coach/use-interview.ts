@@ -15,7 +15,7 @@ function noteSaved({ draft, stepId }: Loaded, edit: Edit) {
     && (saved.status === 'deferred') === edit.defer;
 }
 
-type Live = { choice?: boolean; text: string; reply: string; phase: string };
+type Live = { atCard?: boolean; text: string; reply: string; phase: string };
 const publishedDraft = Symbol('published');
 const unavailable = '暂时不能核对这份定位，请检查连接和账号权限。';
 const checking = '正在核对保存结果…';
@@ -118,7 +118,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
       const busy = state === 'running' || state === 'paused' || unknown;
       block(busy);
       if (busy) {
-        if (p) show(previous => previous ?? { choice: !!p.confirmationId, text: p.text, reply: '', phase: checking });
+        if (p) show(previous => previous ?? { atCard: !!p.confirmationId || p.search, text: p.text, reply: '', phase: checking });
         warn(state === 'paused' ? '本轮已暂停。未完成前不能再次发送。'
           : state === 'running' ? '教练还在回复，正在同步…'
           : canRetry && p?.confirmationId ? '还没确认选择是否发出。可以手动重试，不会重复扣费。'
@@ -135,7 +135,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
             sessionStorage.setItem(key + ':openingFailed', '1');
             allowFirstMessage(true);
           }
-          if (!p.confirmationId && p.text && words.current !== p.text) {
+          if (!p.confirmationId && !p.search && p.text && words.current !== p.text) {
             const unsent = words.current ? p.text + '\n' + words.current : p.text;
             write(unsent);
           }
@@ -223,7 +223,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     } finally { lock.current = false; status(''); }
   };
 
-  function send(raw: string, optionIndex?: number, action: 'reply' | 'open' | 'ask' = 'reply', confirmationId?: string) {
+  function send(raw: string, optionIndex?: number, action: 'reply' | 'open' | 'ask' | 'search' = 'reply', confirmationId?: string) {
     const input = raw.trim();
     const opening = action === 'open';
     if (edit || !input || pending.current) return;
@@ -239,7 +239,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
         : confirmationId ? sessionStorage.getItem(retryKey + ':' + confirmationId) ?? confirmationId : crypto.randomUUID();
       const line = opening ? '' : input;
       const answer = action === 'reply' && log.card ? { sourceSeq: log.card.sourceSeq, optionIndex } : undefined;
-      let item: Pending = { confirmationId, requestId, text: line, version: draft.snapshot.steps[stepId]!.version, answer };
+      let item: Pending = { confirmationId, search: action === 'search', requestId, text: line, version: draft.snapshot.steps[stepId]!.version, answer };
       // Only cross failed replays that were already closed when the user clicked.
       // A new failure (including one in another tab) needs another explicit click.
       const cutoff = log.last?.turnId ?? 0;
@@ -273,22 +273,22 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
 
   async function deliver(item: Pending, draft: Draft, stepId: string) {
     const { text: line, requestId, answer, version } = item;
-    const choice = !!item.confirmationId;
-    show({ choice, text: line, reply: '', phase: waiting });
+    const atCard = !!item.confirmationId || item.search;
+    show({ atCard, text: line, reply: '', phase: waiting });
     const input = line || OPENING_INPUT;
     const scope = { draftId, businessId, projectId, roundId, version };
     const result = await streamTurn({ kind: 'mentor', moduleId: draft.moduleId, sessionId, stepId, requestId,
       text: input, coach: scope, organizeAfter: true, answer }, io.request, turnId => {
       item.turnId = turnId;
       sessionStorage.setItem(key + ':pending', JSON.stringify(item));
-    }, (reply, notes) => show({ choice, text: line, reply, phase: notes ? '正在更新笔记…' : waiting }));
+    }, (reply, notes) => show({ atCard, text: line, reply, phase: notes ? '正在更新笔记…' : waiting }));
     if (!alive.current) return;
     show(previous => previous && { ...previous, phase: checking });
     const end = result.state === 'finished' ? result.last : undefined;
     const failure = result.state === 'refused' && result.status < 500 && result.status !== 408 ? result.code
       : end?.type === 'error' && end.code !== 'TURN_REQUEST_REPLAYED' ? end.code : undefined;
     const next = await restore(failure);
-    if (next && choice && end?.type === 'error' && end.code === 'TURN_REQUEST_REPLAYED' && end.turnId === item.turnId
+    if (next && item.confirmationId && end?.type === 'error' && end.code === 'TURN_REQUEST_REPLAYED' && end.turnId === item.turnId
       && next.current === stepId && !next.draft.snapshot.steps[stepId]?.valid && next.draft.snapshot.steps[stepId]?.version === version
       && next.log.last?.settlement !== 'pending' && recovery(next.log, item) === 'failed') return item.turnId;
     if (next && end?.type === 'result') {

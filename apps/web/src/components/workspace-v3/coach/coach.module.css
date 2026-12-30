@@ -31,8 +31,7 @@
 .research { min-width: 0; overflow-x: auto; overflow-wrap: anywhere; padding-block: 12px; }
 .research > p { font-size: 13px; color: #656565; margin-block: 6px; }
 .panel.choiceActions { gap: 5px; font-size: 13px; }
+.choiceActions, .choiceActions .status { scroll-margin-block: 6px; }
 .panel.choiceActions p { padding-block: 0; }
-.choiceActions a, .choiceActions .row button { text-decoration: underline; text-underline-offset: 3px; }
-.choiceActions a { display: inline; }
 .readNotice { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 10px; background: #f8f4eb; line-height: 1.4; }
 .readNotice button { flex: none; background: #fff; border: 1px solid #cbb690; border-radius: 8px; padding: 0 8px; }

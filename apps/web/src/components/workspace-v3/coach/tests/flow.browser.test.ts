@@ -129,7 +129,9 @@ const api=(path,input)=>{
   }
 };
 const json=data=>new Response(JSON.stringify(data),{headers:{'content-type':'application/json'}});
-window.fetch=async (url,init)=>transaction(()=>{
+window.fetch=async (url,init)=>{
+  if(init?.body&&params.has('sendlag'))await new Promise(r=>setTimeout(r,900));
+  return transaction(()=>{
   if(!navigator.onLine)throw new TypeError('offline');
   const address=new URL(url,location.href);
   const writing=state.report&&Date.now()<state.finishAt;
@@ -140,6 +142,11 @@ window.fetch=async (url,init)=>transaction(()=>{
   state.posts.push(input);
   const turnId=state.posts.length;
   const card=input.text?.startsWith('我确认了这些关键词')||input.text==='我选择继续找对标账号'||input.text?.startsWith('我选择先用现有的');
+  const search=input.text==='继续搜索对标账号';
+  if(search&&!state.rejected&&(params.has('searchlimit')||params.has('searchunknown'))){
+    state.rejected=true;save();
+    return new Response(JSON.stringify({error:'TURN_RATE_LIMIT'}),{status:params.has('searchlimit')?429:503});
+  }
   const message=input.text==='模拟普通消息';
   if(!state.rejected&&((card&&(params.has('cardlimit')||params.has('cardunknown')))||(message&&params.has('messageunknown')))){
     state.rejected=true;save();
@@ -152,7 +159,7 @@ window.fetch=async (url,init)=>transaction(()=>{
     state.active={turnId,state:'running'};
   }
   const failCount=params.has('cardthree')?3:params.has('cardtwice')?2:params.has('cardfail')?1:0;
-  const failed=(params.has('openfail')&&!state.failures)||(card&&(state.failures||0)<failCount);
+  const failed=(search&&params.has('searchfail')&&!state.failures)||(params.has('openfail')&&!state.failures)||(card&&(state.failures||0)<failCount);
   if(input.kind==='mentor'&&!previous){
     opened[input.requestId]=turnId;
     state.last={turnId,settlement:'done',failureCode:failed?'TURN_FAILED':null};
@@ -188,7 +195,8 @@ window.fetch=async (url,init)=>transaction(()=>{
   if(card&&params.has('cardlost'))throw Error('lost response');
   if(params.has('lost')&&input.kind==='report')throw Error('lost response');
   return new Response([{type:'opened',turnId},{type:'result',turnId,kindResult:{result:'applied'}}].map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''));
-});
+  });
+};
 if(params.has('ready'))save();
 const readCounts={cards:0,shortfall:0};
 const client=trpc.createClient({links:[httpLink({url:'/trpc',fetch:async(url,init)=>{
@@ -223,10 +231,11 @@ function Goals(){
 function App(){
   const reads=useAccountReads(true);
   return h(AccountReads.Provider,{value:reads},h(PositionEdits,null,
-    h('main',{style:{containerType:'inline-size',maxWidth:1180,margin:'16px auto',padding:12}},
+    h('div',{className:workspace.frame},h('div',{className:workspace.body},h('div',{className:workspace.center},
+    h('main',{className:workspace.pane,'data-workspace-pane':''},
       h('p',null,'本机模拟 · 虚构对话、对标和积分，不连接外部服务'),
       h('button',{onClick:()=>{for(const key of Object.keys(sessionStorage))if(key==='fixture'||key.startsWith('coach:')||key.startsWith('coach-report:'))sessionStorage.removeItem(key);location.replace('/')}},'新建模拟案例'),
-      params.get('tab')==='goals'?h('div',{className:workspace.pane},h(Goals)):h(PositionStart))));
+      params.get('tab')==='goals'?h(Goals):h(PositionStart)))))));
 }
 createRoot(document.getElementById('root')).render(h(trpc.Provider,{client,queryClient},h(QueryClientProvider,{client:queryClient},h(App))));
 `;
@@ -311,7 +320,7 @@ for(const width of [1280,390]) it('continues three verified steps, asks before a
     const count=p.getByText('0 / 12',{exact:true}).first();
     await ui(count).toBeVisible();
     expect(await count.evaluate(e=>e.getBoundingClientRect().right)).toBeLessThanOrEqual(width);
-    expect(await p.evaluate(()=>{const pane=document.querySelector('main > div')!;return pane.scrollWidth-pane.clientWidth})).toBe(0);
+    expect(await p.evaluate(()=>{const pane=document.querySelector('main[data-workspace-pane]')!;return pane.scrollWidth-pane.clientWidth})).toBe(0);
     expect(await p.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await shot(p,'adopted-'+width);
     expect(result.finals).toBe(1);
@@ -872,6 +881,7 @@ for(const kind of ['keywords','short'])it('shows single retry at the card: '+kin
     await ui(card.getByRole('button',{name:/重试同一请求/})).toBeEnabled();
     await ui(card.getByRole('button',{name:/只查结果/})).toBeEnabled();
     await ui(retry(p)).toHaveCount(1);
+    await ui(pay(p).locator('..').locator('#coach-choice')).toHaveCount(1);
     await ui(card.locator('#coach-choice')).toBeInViewport({ratio:1});
     await ui(button(p,/消耗积分/).and(p.locator(':enabled'))).toHaveCount(1);
     await retry(p).click();
@@ -1054,11 +1064,12 @@ for(const kind of ['short','keywords'])it('scrolls to the restored retry once af
     await ui(p.locator('body')).toHaveAttribute('data-moves','1');
     await p.waitForTimeout(850);
     await ui(area).toBeInViewport({ratio:1});
-    await p.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
+    await p.locator('main').evaluate(el=>el.scrollTo({top:0,behavior:'instant'}));
     await p.evaluate(()=>window.dispatchEvent(new Event('focus')));
     await p.waitForTimeout(1900);
     expect(await p.locator('body').getAttribute('data-moves')).toBe('1');
     expect(await p.evaluate(()=>window.scrollY)).toBe(0);
+    expect(await p.locator('main').evaluate(el=>el.scrollTop)).toBe(0);
     await retry(p).click();
     await sentOnce(p);
   }finally{await close()}
@@ -1180,7 +1191,7 @@ it('choice read after reload never pays or unlocks a pending retry on unverified
   }finally{await close();}
 },20000);
 
-it('choice read keeps the paid action unique while a search can also continue',async()=>{
+it('choice read offers separate selection and search actions only after verification',async()=>{
   const {page:p,close}=await start(390,'?second&ready&unfinished&keywords&read=cards&fail=2');
   try{
     await ui(button(p,/继续搜索对标账号/)).toBeEnabled();
@@ -1190,7 +1201,8 @@ it('choice read keeps the paid action unique while a search can also continue',a
     expect(await charges.count()).toBe(0);
     await reread(p).click();
     await ui(pay(p)).toBeEnabled();
-    expect(await charges.count()).toBe(1);
+    await ui(button(p,/^继续搜索对标账号 ·/)).toBeEnabled();
+    expect(await charges.count()).toBe(2);
   }finally{await close();}
 });
 
@@ -1271,7 +1283,7 @@ for(const kind of ['cards','shortfall'])it('choice feedback keeps verified contr
     expect((await state(p)).posts).toHaveLength(0);
   }finally{await close();}
 });
-for(const width of [390,1280])for(const mode of ['unopened','empty','draft']){
+for(const width of [390,1280])for(const mode of ['unopened','empty','draft','typed']){
   it('choice feedback gives a working direct search path for '+mode+' at '+width,async()=>{
     const {page:p,close}=await start(width,'?second&ready&unfinished&keywords');
     try{
@@ -1280,21 +1292,15 @@ for(const width of [390,1280])for(const mode of ['unopened','empty','draft']){
       await button(p,/确认关键词/).click();
       await ui(pay(p)).toBeEnabled();
       const search=button(p,/^继续搜索对标账号 ·/);
-      await ui(search).toBeDisabled();
-      const hint=search.locator('..');
-      await ui(hint).toContainText('有选择还没发送',{timeout:1500});
+      await ui(search).toBeEnabled({timeout:1500});
+      await ui(button(p,/切换到只续搜|改回发送选择/)).toHaveCount(0);
       const before=(await state(p)).posts.length;
-      if(mode==='empty'){
-        await ui(hint).toContainText('继续搜索对标账号」');
+      if(mode==='draft')await ui(button(p,/^发送 ·/)).toBeEnabled();
+      expect(before).toBe(mode==='unopened'?0:1);
+      if(mode==='typed'){
         await reply(p).fill('继续搜索对标账号');
         await button(p,/^发送 ·/).click();
-      }else{
-        await button(p,/切换到只续搜/).click();
-        await ui(pay(p)).toBeDisabled();
-        await ui(search).toBeEnabled();
-        expect((await state(p)).posts).toHaveLength(before);
-        await search.click();
-      }
+      }else await search.click();
       await ui(p.getByText(/已核实 3 个/)).toBeVisible();
       const posts=(await state(p)).posts;
       expect(posts).toHaveLength(before+1);
@@ -1303,3 +1309,112 @@ for(const width of [390,1280])for(const mode of ['unopened','empty','draft']){
     }finally{await close();}
   },15000);
 }
+
+for(const width of [390,1280]){
+  for(const flag of ['searchfail','searchlimit','searchunknown'])it('direct search preserves the exact draft on '+flag+' at '+width,async()=>{
+    const {page:p,close}=await start(width,'?second&ready&unfinished&keywords&'+flag);
+    try{
+      await button(p,/开始诊断与对标/).click();
+      await button(p,/确认关键词/).click();
+      await ui(pay(p)).toBeEnabled();
+      const draft='  手写的草稿\n没有提交  ';
+      await reply(p).fill(draft);
+      const search=button(p,/^继续搜索对标账号 ·/);
+      await search.click();
+      if(flag==='searchunknown'){
+        await ui(retry(p)).toBeEnabled();
+        await ui(search).toBeDisabled();
+        await ui(button(p,/^发送 ·/)).toBeDisabled();
+        await ui(pay(p)).toBeDisabled();
+        await ui(search.locator('..').locator('#coach-choice')).toHaveCount(1);
+        await ui(p.locator('button:enabled').filter({hasText:'消耗积分'})).toHaveCount(1);
+        await p.reload();
+        await ui(retry(p)).toBeEnabled();
+        await retry(p).click();
+        await ui(p.getByText(/已核实 3 个/)).toBeVisible();
+        const {posts}=await state(p);
+        expect(posts).toHaveLength(3);
+        expect(posts[1].requestId).toBe(posts[2].requestId);
+      }else{
+        await ui(search).toBeEnabled();
+        expect((await state(p)).posts).toHaveLength(2);
+      }
+      await ui(pay(p)).toBeEnabled();
+      await ui(reply(p)).toHaveValue(draft,{timeout:1000});
+    }finally{await close();}
+  },15000);
+  it('panel recovery follows no further after the user moves at '+width,async()=>{
+    const {page:p,close}=await start(width,'?second&ready&keywords&read=cards&slow');
+    try{
+      await button(p,/确认关键词/).click();
+      await ui(p.getByText(/选择已保存，正在读取/)).toBeVisible();
+      const pane=p.locator('main');
+      await pane.hover();
+      await p.mouse.wheel(0,950);
+      await p.waitForTimeout(350);
+      expect(await pane.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+      expect(await p.evaluate(()=>window.scrollY)).toBe(0);
+      const marker=p.locator('#coach-notes');
+      const top=(await marker.boundingBox())!.y;
+      await ui(pay(p)).toBeEnabled();
+      await p.waitForTimeout(250);
+      expect(await pay(p).evaluate(el=>el.parentElement!.style.paddingTop)).toBe('');
+      expect(Math.abs((await marker.boundingBox())!.y-top)).toBeLessThan(90);
+    }finally{await close();}
+  },12000);
+}
+
+it('panel recovery keeps a retry without its original card',async()=>{
+  const {page:p,close}=await start(390,'?second&keywords&cardunknown');
+  try{
+    await choose(p,'keywords');
+    await pay(p).click();
+    await ui(retry(p)).toBeEnabled();
+    await p.goto(p.url().replace('&keywords',''));
+    await ui(p.locator('[data-selection-card]')).toHaveCount(0);
+    await ui(p.locator('#coach-sources #coach-choice')).toBeInViewport({ratio:1});
+    await retry(p).click();
+    await sentOnce(p);
+  }finally{await close();}
+},15000);
+
+for(const mode of ['wheel','touchmove','keyboard','scrollbar','pane-scroll'])it('panel recovery respects '+mode+' during a pending reload',async()=>{
+  const {page:p,close}=await start(390,'?second&short&cardunknown&layoutlag');
+  try{
+    await choose(p,'short');
+    await pay(p).click();
+    await ui(retry(p)).toBeEnabled();
+    await p.reload();
+    const pane=p.locator('main');
+    await p.locator('#coach-choice').waitFor({state:'attached'});
+    await pane.evaluate((el,kind)=>{
+      if(kind==='keyboard')document.dispatchEvent(new KeyboardEvent('keydown',{key:'PageDown',bubbles:true}));
+      else if(kind==='scrollbar')el.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+      else if(kind!=='pane-scroll')el.dispatchEvent(new Event(kind,{bubbles:true}));
+      el.scrollTop=30;
+    },mode);
+    await ui(retry(p)).toBeEnabled();
+    await p.waitForTimeout(900);
+    expect(await pane.evaluate(el=>el.scrollTop)).toBe(30);
+    expect((await state(p)).posts).toHaveLength(3);
+  }finally{await close();}
+},16000);
+
+for(const action of ['choice','search','draft'] as const)it('locks other sends while sending '+action,async()=>{
+  const {page:p,close}=await start(390,'?second&ready&unfinished&keywords&sendlag');
+  try{
+    await button(p,/开始诊断与对标/).click();
+    await button(p,/确认关键词/).click();
+    await ui(pay(p)).toBeEnabled();
+    const typed='这是我的补充说明';
+    await reply(p).fill(action==='draft'?typed:draftText);
+    const actions={choice:pay(p),search:button(p,/^继续搜索对标账号 ·/),draft:button(p,/^发送 ·/)};
+    for(const b of Object.values(actions))await ui(b).toBeEnabled();
+    await actions[action].dblclick();
+    for(const b of Object.values(actions))await ui(b).toBeDisabled();
+    await ui(p.getByRole('log').getByText(action==='choice'?choiceText:action==='search'?'继续搜索对标账号':typed)).toHaveCount(1);
+    await ui(p.getByText('本轮尚未确认保存')).toHaveCount(0);
+    await ui(reply(p)).toHaveValue(action==='draft'?'':draftText);
+    expect((await state(p)).posts).toHaveLength(2);
+  }finally{await close();}
+},15000);

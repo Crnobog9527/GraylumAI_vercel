@@ -85,43 +85,15 @@ export function Dialogue({ session }: { session: Session }) {
   </div>;
 }
 
-export function SendStatus({ session, loading = false, retryDisabled = false }: { session: Session; loading?: boolean; retryDisabled?: boolean }) {
+export function SendStatus({ session, retryDisabled = false }: { session: Session; retryDisabled?: boolean }) {
   const { live, busy, problem, blocked, sync } = session;
   const retryChoice = session.retryable === 'choice';
-  const atCard = blocked && live?.choice;
-  const notice = useRef<HTMLDivElement>(null);
-  const moved = useRef(false);
-  useEffect(() => {
-    const node = notice.current;
-    if (!atCard || !node || moved.current) return;
-    // After reload the benchmark table above this notice may arrive later than the turn.
-    // Wait for the research reads and a quiet layout, then leave scrolling to the user.
-    let timer: number;
-    const cancel = () => { moved.current = true; };
-    const settle = () => {
-      window.clearTimeout(timer);
-      if (!loading && !moved.current) timer = window.setTimeout(() => {
-        if (moved.current) return;
-        moved.current = true;
-        node.scrollIntoView({ block: 'center' });
-      }, 100);
-    };
-    const resize = new ResizeObserver(settle);
-    resize.observe(node.closest('section') ?? node);
-    window.addEventListener('wheel', cancel);
-    window.addEventListener('touchmove', cancel);
-    return () => {
-      window.clearTimeout(timer);
-      resize.disconnect();
-      window.removeEventListener('wheel', cancel);
-      window.removeEventListener('touchmove', cancel);
-    };
-  }, [atCard, loading]);
+  const atCard = blocked && live?.atCard;
   return (
-    <div ref={notice} id={atCard ? 'coach-choice' : undefined} role="status" className={retryChoice ? s.status + ' ' + s.row : s.status}>
+    <div id={atCard ? 'coach-choice' : undefined} role="status" className={retryChoice ? s.status + ' ' + s.row : s.status}>
       {blocked ? problem : live?.phase || busy || problem}
       {session.retryable && <button type="button" className={retryChoice ? s.primary : undefined} onClick={session.retry} disabled={!!busy || retryDisabled}>
-        {retryChoice ? '用原选择' : '用原话'}重试同一请求 · 消耗积分</button>}
+        {retryChoice ? '用原选择' : atCard ? '继续搜索，' : '用原话'}重试同一请求 · 消耗积分</button>}
       {blocked && <button type="button" onClick={sync} disabled={!!busy}>只查结果</button>}
     </div>
   );
@@ -133,7 +105,7 @@ export function Composer({ session, phase = 1, needsEvidence }: { session: Sessi
   const frozen = disabled || !!edit;
   const ready = !done && !frozen && review(data!.draft, data!.stepId).ready;
   return <div className={s.panel}>
-    {blocked && live?.choice ? <a href="#coach-choice">选择还在核对，去卡片查看进度</a> : <SendStatus session={session} />}
+    {blocked && live?.atCard ? <a href="#coach-choice">发送结果还在核对，去卡片查看进度</a> : <SendStatus session={session} />}
     {done ? <p>第一步已确认。访谈停在这里，不会继续查询或扣积分。</p>
       : !started ? <button type="button" className={s.primary} disabled={frozen} onClick={open}>{phase === 1 ? '开始对话'
         : phase === 2 ? '开始诊断与对标' : '讨论定位与执行方案'} · 消耗积分</button>

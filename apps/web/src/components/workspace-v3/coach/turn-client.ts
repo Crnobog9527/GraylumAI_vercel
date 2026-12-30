@@ -35,7 +35,7 @@ export async function conversation(sessionId: string, roundId: string, stepId: s
 }
 
 export type Log = Awaited<ReturnType<typeof conversation>>;
-export type Pending = { confirmationId?: string; requestId: string; text: string; turnId?: number; version: number;
+export type Pending = { confirmationId?: string; search?: boolean; requestId: string; text: string; turnId?: number; version: number;
   answer?: { sourceSeq: number; optionIndex?: number } };
 export function recovery(log: Log, pending?: Pending) {
   if (log.active) return log.active.state === 'paused' ? 'paused' : 'running';
