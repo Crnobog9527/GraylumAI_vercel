@@ -69,10 +69,10 @@ try {
   const beforeSearchRepeat = catalog();
   sql(search);
   assert.equal(catalog(), beforeSearchRepeat, '0244 repeat must not change schema/permissions');
-  const guard = readFileSync(resolve(root, 'packages/db/migrations/0376_library_storage_write_guard.sql'), 'utf8');
+  const storageGuardSql = readFileSync(resolve(root, 'packages/db/migrations/0376_library_storage_write_guard.sql'), 'utf8');
   const triggers = () => sql("SELECT string_agg(tgname,',') FROM pg_trigger WHERE tgrelid='storage.objects'::regclass");
   const beforeGuardRepeat = [catalog(), triggers()];
-  sql(guard);
+  sql(storageGuardSql);
   assert.deepEqual([catalog(), triggers()], beforeGuardRepeat, '0376 repeat must not change schema/permissions/triggers');
   const limits = readFileSync(resolve(root, 'packages/db/migrations/0381_ticket_upload_limits.sql'), 'utf8');
   const beforeLimitsRepeat = catalog();
