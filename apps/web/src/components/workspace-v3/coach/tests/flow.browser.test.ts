@@ -32,9 +32,12 @@ const fields=[
 const titles=['目标','方向','受众','平台','已有条件','参考','时间','诊断','推荐平台','对标发现','定位','账号名称与简介','首月安排','服务'];
 const labels=Object.fromEntries(fields.flatMap(f=>Object.keys(f)).map((k,i)=>[k,titles[i]]));
 const initial=params.has('report')?3:params.has('second')?1:0;
-const state=JSON.parse(sessionStorage.fixture||'null')||{created:!!initial,count:initial,filled:initial,posts:[],confirms:[],messages:[],
+const shared=params.get('shared')?'coach-test:'+params.get('shared'):null;
+const snapshot=()=>JSON.parse((shared?localStorage.getItem(shared):sessionStorage.fixture)||'null');
+let state=snapshot()||{created:!!initial,count:initial,filled:initial,posts:[],confirms:[],messages:[],
   qualified:initial===3?3:0,finalized:false,report:null,finals:0,edited:{},edits:[0,0,0],revision:1};
-const save=()=>sessionStorage.fixture=JSON.stringify(state);
+const save=()=>{sessionStorage.fixture=JSON.stringify(state);if(shared)localStorage.setItem(shared,sessionStorage.fixture)};
+const transaction=fn=>shared?navigator.locks.request(shared,()=>{state=snapshot()||state;return fn()}):fn();
 const data={platforms:[{role:'main',platform:'YouTube'}],topics:[{title:'周末生日蛋糕怎么订',forWhom:'家长',tests:'取货流程'}],
   content:{pillars:['周末预订']},summary:'周末给本地家长做生日蛋糕'};
 const body='## 定位建议\n周末给本地家长做生日蛋糕。\n\n## 执行方案\n本周拍摄一次取货过程。';
@@ -126,25 +129,33 @@ const api=(path,input)=>{
   }
 };
 const json=data=>new Response(JSON.stringify(data),{headers:{'content-type':'application/json'}});
-window.fetch=async (url,init)=>{
+window.fetch=async (url,init)=>transaction(()=>{
+  if(!navigator.onLine)throw new TypeError('offline');
   const address=new URL(url,location.href);
   const writing=state.report&&Date.now()<state.finishAt;
   if(address.pathname==='/api/turn/report')return json({report:writing?{...state.report,delivered:false,body:null,state:'running',settlement:'pending'}:state.report});
   if(address.pathname!=='/api/turn')throw Error('unexpected transport');
-  if(!init?.body)return json({activeTurn:writing?{state:'running',turnId:state.report.turnId}:null,lastTurn:null,messages:state.messages,calls:[]});
+  if(!init?.body)return json({activeTurn:writing?{state:'running',turnId:state.report.turnId}:null,lastTurn:state.last||null,messages:state.messages,calls:[]});
   const input=JSON.parse(init.body);
   state.posts.push(input);
   const turnId=state.posts.length;
-  const card=input.text?.startsWith('我确认了这些关键词')||input.text==='我选择继续找对标账号';
+  const card=input.text?.startsWith('我确认了这些关键词')||input.text==='我选择继续找对标账号'||input.text?.startsWith('我选择先用现有的');
   if(card&&!state.rejected&&(params.has('cardlimit')||params.has('cardunknown'))){
     state.rejected=true;save();
     return new Response(JSON.stringify({error:'TURN_RATE_LIMIT'}),{status:params.has('cardlimit')?429:503});
   }
-  if(input.kind==='mentor' && (state.failed===input.requestId || (!state.failed &&
-    (params.has('openfail') || (params.has('cardfail') && card))))){
-    const replay=!!state.failed;
-    state.failed=input.requestId;save();
-    return new Response([{type:'opened',turnId},{type:'error',code:replay?'TURN_REQUEST_REPLAYED':'TURN_FAILED',turnId}]
+  const opened=state.opened??={};
+  const previous=opened[input.requestId];
+  const failCount=params.has('cardtwice')?2:params.has('cardfail')?1:0;
+  const failed=(params.has('openfail')&&!state.failures)||(card&&(state.failures||0)<failCount);
+  if(input.kind==='mentor'&&!previous){
+    opened[input.requestId]=turnId;
+    state.last={turnId,settlement:'done',failureCode:failed?'TURN_FAILED':null};
+    if(failed)state.failures=(state.failures||0)+1;
+  }
+  if(input.kind==='mentor' && (previous||failed)){
+    save();
+    return new Response([{type:'opened',turnId:previous||turnId},{type:'error',code:previous?'TURN_REQUEST_REPLAYED':'TURN_FAILED',turnId:previous||turnId}]
       .map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''));
   }
   if(input.kind==='mentor'){
@@ -168,15 +179,16 @@ window.fetch=async (url,init)=>{
     if(params.has('restricted'))Object.assign(state.report,{restricted:true,body:null,diagnosis:{statement:'仅诊断',verdict:'建议尝试',platform:'YouTube',reasons:['适合本地'],sample:'样例'}});
   }
   save();
+  if(card&&params.has('cardlost'))throw Error('lost response');
   if(params.has('lost')&&input.kind==='report')throw Error('lost response');
   return new Response([{type:'opened',turnId},{type:'result',turnId,kindResult:{result:'applied'}}].map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''));
-};
+});
 const client=trpc.createClient({links:[httpLink({url:'/trpc',fetch:async(url,init)=>{
   const u=new URL(url,location.href);
   if(params.has('keywords')&&u.pathname.endsWith('.shortfall'))await new Promise(r=>setTimeout(r,300));
   const path=u.pathname.split('.').pop();
   if(path==='read'&&state.finalized&&params.has('lag'))await new Promise(r=>setTimeout(r,250));
-  const result=api(path,JSON.parse(init.body||u.searchParams.get('input')||'null'));
+  const result=await transaction(()=>api(path,JSON.parse(init.body||u.searchParams.get('input')||'null')));
   if(path==='information'&&params.has('notelag'))await new Promise(r=>setTimeout(r,1500));
   if(path==='information'&&params.has('notelost'))throw Error('lost response');
   if(params.has('finallost')&&['positionPublish','reportFinalize'].includes(path))throw Error('lost response');
@@ -624,7 +636,7 @@ for(const failure of ['cardlimit','cardfail']) it('recognizes the successful ret
   }finally{await close()}
 },20000);
 
-it('only queries when the outcome of a choice is unknown',async()=>{
+it('only queries until the user explicitly retries an unknown choice',async()=>{
   const {page:p,close}=await start(390,'?second&keywords&cardunknown');
   try{
     await button(p,/开始诊断与对标/).click();
@@ -634,9 +646,16 @@ it('only queries when the outcome of a choice is unknown',async()=>{
     await p.reload();
     await button(p,/只查结果/).click();
     await ui(button(p,/只查结果/)).toBeEnabled();
-    await ui(button(p,/重试同一请求/)).toHaveCount(0);
+    await ui(button(p,/重试同一请求/)).toBeEnabled();
     await ui(button(p,/将选择发给教练/)).toBeDisabled();
     expect((await state(p)).posts).toHaveLength(2);
+    await ui(p.getByText(/不会重复扣费/)).toBeVisible();
+    await ui(button(p,/用原选择重试同一请求/)).toBeEnabled();
+    await button(p,/重试同一请求/).click();
+    await sentOnce(p,'');
+    const {posts}=await state(p);
+    expect(posts).toHaveLength(3);
+    expect(posts[2].requestId).toBe(posts[1].requestId);
   }finally{await close()}
 },20000);
 
@@ -652,5 +671,139 @@ it('acknowledges a recovered note after a lost response',async()=>{
     await ui(p.getByText(/修改已保存/).first()).toBeVisible();
     await ui(p.getByText(/未能核对操作结果/)).toHaveCount(0);
     expect((await state(p)).edits[0]).toBe(1);
+  }finally{await close()}
+},20000);
+
+const pay=(p:Page)=>button(p,/将选择发给教练/);
+const retry=(p:Page)=>button(p,/重试同一请求/);
+const reply=(p:Page)=>p.getByLabel('给教练的回复');
+const draftText='保留我的草稿';
+const choiceText=/我确认了这些关键词|我选择继续找对标账号|我选择先用现有的/;
+async function choose(p:Page,kind:string){
+  await button(p,/开始诊断与对标/).click();
+  if(kind!=='keywords'){
+    await button(p,/继续搜索对标账号/).click();
+    if(kind==='generate')await p.getByRole('radio',{name:/用现有 1 个/}).check();
+  }
+  await button(p,kind==='keywords'?/确认关键词/:/确认选择/).click();
+  await reply(p).fill(draftText);
+  await ui(pay(p)).toBeEnabled();
+}
+async function sentOnce(p:Page,words=draftText){
+  await ui(p.getByRole('log').getByText(choiceText)).toHaveCount(1);
+  await ui(pay(p)).toHaveCount(0);
+  await ui(retry(p)).toHaveCount(0);
+  await ui(reply(p)).toHaveValue(words);
+  if(words)await ui(button(p,/^发送 ·/)).toBeEnabled();
+  else await ui(button(p,/^发送 ·/)).toBeDisabled();
+}
+async function another(p:Page){
+  const q=await p.context().newPage();
+  q.setDefaultTimeout(7000);
+  await q.route('**/*',r=>r.request().isNavigationRequest()?r.fulfill({contentType:'text/html',body:html}):r.fulfill({status:204}));
+  await q.goto(p.url());
+  await ui(reply(q)).toHaveValue('');
+  await reply(q).fill('另一个窗口');
+  return q;
+}
+for(const kind of ['keywords','short']) {
+  it('recovers an offline choice with its original id: '+kind,async()=>{
+    const {page:p,close}=await start(390,'?second&'+kind);
+    try{
+      await choose(p,kind);
+      const before=(await state(p)).posts.length;
+      await p.context().setOffline(true);
+      await p.waitForFunction(()=>!navigator.onLine);
+      await pay(p).click();
+      await ui(button(p,/只查结果/)).toBeEnabled();
+      await ui(retry(p)).toHaveCount(0);
+      const pending=await p.evaluate(()=>JSON.parse(sessionStorage[Object.keys(sessionStorage).find(k=>k.endsWith(':pending'))!]));
+      await p.context().setOffline(false);
+      await ui(retry(p)).toBeEnabled();
+      await p.reload();
+      await ui(retry(p)).toBeEnabled();
+      expect((await state(p)).posts).toHaveLength(before);
+      await retry(p).dblclick();
+      await sentOnce(p);
+      expect((await state(p)).posts.at(-1).requestId).toBe(pending.requestId);
+      expect((await state(p)).posts).toHaveLength(before+1);
+    }finally{await close()}
+  },20000);
+  it('recognizes a choice saved before a lost response: '+kind,async()=>{
+    const {page:p,close}=await start(390,'?second&'+kind+'&cardlost');
+    try{
+      await choose(p,kind);
+      const before=(await state(p)).posts.length;
+      await pay(p).click();
+      await sentOnce(p);
+      await p.reload();
+      await sentOnce(p);
+      expect((await state(p)).posts).toHaveLength(before+1);
+    }finally{await close()}
+  },20000);
+  it('recovers earlier failed ids in a fresh tab: '+kind,async()=>{
+    const twice=kind==='keywords';
+    const {page:p,close}=await start(1280,'?second&shared=b&'+kind+(twice?'&cardtwice':'&cardfail'));
+    try{
+      await choose(p,kind);
+      await pay(p).click();
+      await ui(pay(p)).toBeEnabled();
+      if(twice)await pay(p).click();
+      else{
+        await reply(p).fill('先聊其他问题');
+        await button(p,/^发送 ·/).click();
+        await ui(p.getByRole('log').getByText('先聊其他问题')).toBeVisible();
+        await reply(p).fill(draftText);
+      }
+      await ui(pay(p)).toBeEnabled();
+      const q=await another(p);
+      for(let i=0;i<(twice?2:1);i++){
+        await pay(q).click();
+        await ui(pay(q)).toBeEnabled();
+        await ui(reply(q)).toHaveValue('另一个窗口');
+      }
+      await Promise.all([pay(p).click(),pay(q).click()]);
+      await sentOnce(p);
+      await sentOnce(q,'另一个窗口');
+      await p.reload();
+      await q.reload();
+      await sentOnce(p);
+      await sentOnce(q,'另一个窗口');
+      const saved=await p.evaluate(()=>JSON.parse(localStorage['coach-test:b']));
+      const attempts=saved.posts.filter((x:{text:string})=>choiceText.test(x.text));
+      expect(new Set(attempts.map((x:{requestId:string})=>x.requestId)).size).toBe(twice?3:2);
+      expect(saved.messages.filter((m:{content:string})=>choiceText.test(m.content))).toHaveLength(1);
+    }finally{await close()}
+  },25000);
+}
+it('rechecks a 503 retry after the other tab succeeded without sending again',async()=>{
+  const {page:p,close}=await start(1280,'?second&short&shared=a&cardunknown');
+  try{
+    await choose(p,'short');
+    await pay(p).click();
+    await ui(retry(p)).toBeEnabled();
+    const q=await another(p);
+    await pay(q).click();
+    await sentOnce(q,'另一个窗口');
+    await retry(p).click();
+    await sentOnce(p);
+    const saved=await p.evaluate(()=>JSON.parse(localStorage['coach-test:a']));
+    expect(saved.posts).toHaveLength(4);
+    expect(saved.posts[3].requestId).toBe(saved.posts[2].requestId);
+  }finally{await close()}
+},20000);
+it('retains the generate choice after failure and reload until sent',async()=>{
+  const {page:p,close}=await start(390,'?second&short&cardfail');
+  try{
+    await choose(p,'generate');
+    await pay(p).click();
+    await ui(pay(p)).toBeEnabled();
+    await p.reload();
+    await ui(pay(p)).toBeEnabled();
+    await pay(p).click();
+    await sentOnce(p);
+    await p.reload();
+    await sentOnce(p);
+    expect((await state(p)).posts).toHaveLength(4);
   }finally{await close()}
 },20000);

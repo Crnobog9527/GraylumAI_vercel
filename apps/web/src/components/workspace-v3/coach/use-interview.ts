@@ -1,10 +1,10 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { OPENING_INPUT, openingRequestId } from '@repo/api/src/shared/opcQuestions';
+import { OPENING_INPUT, openingRequestId, nextChoiceAttempt } from '@repo/api/src/shared/opcQuestions';
 import { editedValue, fieldMeta, sameVisibleStep, stepBody, visibleStep, type CaptureSuggestion } from '@/components/opc/capture-state';
 import { statusOf } from '@/trpc/read-retry';
 import { resolveCaptureUpdate } from '@/hooks/use-capture-resolve';
-import { conversation, nextChoiceAttempt, recovery, streamTurn, type Log, type Pending } from './turn-client';
+import { conversation, recovery, streamTurn, type Log, type Pending } from './turn-client';
 import { lengthProblem, confirmation, matches, review, type CoachIO, type Draft, type Identity } from './model';
 
 type Loaded = { current: string; draft: Draft; stepId: string; log: Log };
@@ -48,9 +48,12 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
   const [text, compose] = useState('');
   const [edit, change] = useState<Edit>();
   const [blocked, block] = useState(false);
-  const [retryable, setRetry] = useState(false);
+  const [retryable, setRetry] = useState<false | 'choice' | 'message'>(false);
   const retryCheck = useRef(false);
-  const retryAllowed = useCallback((allowed: boolean) => { retryCheck.current = allowed; setRetry(allowed); }, []);
+  const retryAllowed = useCallback((allowed: boolean, choice?: string) => {
+    retryCheck.current = allowed;
+    setRetry(allowed && (choice ? 'choice' : 'message'));
+  }, []);
   const lock = useRef(false);
   const alive = useRef(false);
   const pending = useRef<Pending | undefined>(undefined);
@@ -109,13 +112,17 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
       const p = pending.current;
       const state = recovery(next.log, p);
       const unknown = state === 'unknown' && !failure && (!!p?.confirmationId || !next.draft.snapshot.steps[next.stepId]?.valid);
-      retryAllowed(unknown && !!p && !p.confirmationId && !p.turnId && next.log.last?.settlement !== 'pending');
+      const canRetry = unknown && !!p && !p.turnId && next.log.last?.settlement !== 'pending'
+        && next.current === next.stepId && !next.draft.snapshot.steps[next.stepId]?.valid;
+      retryAllowed(canRetry, p?.confirmationId);
       const busy = state === 'running' || state === 'paused' || unknown;
       block(busy);
       if (busy) {
         if (p) show(previous => previous ?? { text: p.text, reply: '', phase: checking });
         warn(state === 'paused' ? '本轮已暂停。未完成前不能再次发送。'
-          : state === 'running' ? '教练还在回复，正在同步…' : '连接中断，尚未查到本次结果。不会自动重发。');
+          : state === 'running' ? '教练还在回复，正在同步…'
+          : canRetry && p?.confirmationId ? '还没确认选择是否发出。可以手动重试，不会重复扣费。'
+          : '连接中断，尚未查到本次结果。不会自动重发。');
         return;
       }
       if (p) {

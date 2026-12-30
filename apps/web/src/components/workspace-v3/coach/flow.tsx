@@ -103,11 +103,14 @@ function Research({ session, minimum, active, verified, compact, verify }: {
   const [selection, suggest] = useState<{ text: string; id: string }>();
   // Check the whole round, including successful retries from other tabs.
   const shortage = status.isFetchedAfterMount && !status.isError && status.data?.card;
-  const resumed = shortage && shortage.choice === 'continue' && shortage.confirmationId && !log.choiceSent(shortage.confirmationId)
-    ? { text: shortfallChoiceInput('continue', shortage.chosenQualified ?? shortage.offeredQualified), id: shortage.confirmationId } : undefined;
+  // Choosing existing samples satisfies the evidence gate before the separate paid message is sent.
+  const resumed = shortage && shortage.choice && shortage.confirmationId && !log.choiceSent(shortage.confirmationId)
+    && (!verified || shortage.choice === 'generate')
+    ? { text: shortfallChoiceInput(shortage.choice, shortage.chosenQualified ?? shortage.offeredQualified), id: shortage.confirmationId }
+    : undefined;
   const restored = cards.isFetchedAfterMount && !cards.isError && last
     ? { text: researchConfirmedInput(last), id: last.confirmationId } : undefined;
-  const choice = selection ?? (verified ? undefined : resumed ?? restored);
+  const choice = selection ?? resumed ?? (verified ? undefined : restored);
   const suggestion = choice && !log.choiceSent(choice.id) ? choice : undefined;
   const disabled = !active || session.disabled || !!session.edit;
   const table = <ResearchSessionBenchmarks {...input} disabled interactiveSources note="点击数字旁的编号可查看对应来源。未查到的数据不按零计算。" />;

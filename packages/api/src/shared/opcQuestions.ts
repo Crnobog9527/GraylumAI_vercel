@@ -274,6 +274,15 @@ export function openingRequestId(
   const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
+
+// The confirmation UUID is attempt zero. Advance only the second UUID group on a
+// confirmed post-open failure. The other 106 random bits identify this choice
+// across tabs, and two tabs retrying the same failed attempt use the same UUID.
+export function nextChoiceAttempt(id: string) {
+  const attempt = (Number.parseInt(id.slice(9, 13), 16) + 1) % 65536;
+  return id.slice(0, 9) + attempt.toString(16).padStart(4, '0') + id.slice(13);
+}
+
 /** The same entry identity as a private per-round browser marker key. */
 export function openingEntryKey(
   draftId: string,

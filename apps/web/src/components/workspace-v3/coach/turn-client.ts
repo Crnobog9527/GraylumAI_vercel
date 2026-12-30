@@ -5,13 +5,6 @@ import { STEP_SUMMARY_INPUT } from '../../../../../../packages/api/src/shared/op
 import { readTurnView, turnHistory } from '@/components/opc/positioning-report/mentor-turn-path';
 import { runTurn } from '@/lib/turn-stream';
 
-// The confirmation UUID is attempt zero. Advance only the second UUID group on a
-// confirmed post-open failure. The other 106 random bits identify this choice
-// across tabs, and two tabs retrying the same failed attempt use the same UUID.
-export function nextChoiceAttempt(id: string) {
-  const attempt = (Number.parseInt(id.slice(9, 13), 16) + 1) % 65536;
-  return id.slice(0, 9) + attempt.toString(16).padStart(4, '0') + id.slice(13);
-}
 const choiceKey = (id: string) => id.slice(0, 9) + id.slice(13);
 
 export async function conversation(sessionId: string, roundId: string, stepId: string, request: typeof fetch) {
@@ -51,7 +44,7 @@ export function recovery(log: Log, pending?: Pending) {
   if (log.messages.some(m => m.requests.includes(pending.requestId))) return 'saved';
   if (pending.turnId && log.last) {
     if (log.last.turnId === pending.turnId && log.last.failureCode) return 'failed';
-    if (!pending.confirmationId && log.last.turnId > pending.turnId) return 'failed';
+    if (log.last.turnId > pending.turnId) return 'failed';
   }
   return 'unknown';
 }

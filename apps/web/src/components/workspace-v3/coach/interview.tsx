@@ -94,7 +94,7 @@ export function Composer({ session, phase = 1, needsEvidence }: { session: Sessi
     <div role="status" className={s.status}>
       {blocked ? problem : live?.phase || busy || problem}
       {session.retryable && <button type="button" onClick={session.retry} disabled={!!busy}>
-        用原话重试同一请求 · 消耗积分</button>}
+        {session.retryable === 'choice' ? '用原选择' : '用原话'}重试同一请求 · 消耗积分</button>}
       {blocked && <button type="button" onClick={sync} disabled={!!busy}>只查结果</button>}
     </div>
     {done ? <p>第一步已确认。访谈停在这里，不会继续查询或扣积分。</p>

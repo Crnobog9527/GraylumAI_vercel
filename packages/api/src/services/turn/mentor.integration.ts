@@ -1751,7 +1751,7 @@ it('RUNTIME: workspace coach pilot seven fields, membership, fixed card and answ
     expect(access?.bound?.openQuestions).toContain('你打算先在哪个平台做？');
     const coach = await scope();
     const input = { coach, text:'杭州', sessionId:f.session, requestId:randomUUID(), moduleId:f.moduleId, stepId:'step-0' };
-    const check = (i:typeof input) => withCatalogRequest(() => admitCoach(f.admin,f.user,f.actor,i));
+    const check = (i:Parameters<typeof admitCoach>[3]) => withCatalogRequest(() => admitCoach(f.admin,f.user,f.actor,i));
     expect(await check(input)).toEqual(coach);
     expect(await check({...input, sessionId: randomUUID()})).toBeNull();
     let patches: object[] = [];
@@ -1767,7 +1767,7 @@ it('RUNTIME: workspace coach pilot seven fields, membership, fixed card and answ
       return events;
     }
     const { handleTurnRequest } = await import('./http');
-    const { openingRequestId } = await import('../../shared/opcQuestions');
+    const { openingRequestId, nextChoiceAttempt } = await import('../../shared/opcQuestions');
     const opening = {...input, kind:'mentor', organizeAfter:true, text:'HOST_OPEN_CURRENT_QUESTION',
       requestId:openingRequestId(f.draftId,coach.roundId,'step-0','coach')};
     const post = (body:object) => withCatalogRequest(async () => {
@@ -1811,14 +1811,23 @@ it('RUNTIME: workspace coach pilot seven fields, membership, fixed card and answ
         await researchOn();
         const accept = stepId === 'step-2';
         const text = accept ? '每周仅有一小时' : '每周只有两小时';
-        const next = { ...input, stepId, coach:await scope(), text, requestId:randomUUID() };
+        // Exercise the browser's derived retry UUID through coach admission and the real isolated turn ledger.
+        const next = { ...input, stepId, coach:await scope(), text, requestId:nextChoiceAttempt(randomUUID()) };
         const authorized = await check(next);
         expect(authorized?.upstream).toEqual(accept ? ['step-0','step-1'] : ['step-0']);
         patches = [{stepId:'step-0',fieldId:'resources',value:text,nature:'fact',status:'provisional',basis:'user_statement'}];
         const events:TurnEvent[] = [];
-        await withCatalogRequest(() => runMentorTurn({admin:f.admin,clients:turnClients(f.admin),slots,transport:mock.fn,research:tiktokVendors(),
+        const submit = () => withCatalogRequest(() => runMentorTurn({admin:f.admin,clients:turnClients(f.admin),slots,transport:mock.fn,research:tiktokVendors(),
           newWork:{message:admit,calls:admit}}, {...next,actorId:f.actor,organizeAfter:true,coach:authorized!}, e=>events.push(e)));
+        await submit();
         expect(events.at(-1)?.type,JSON.stringify(events.at(-1))).toBe('result');
+        if (!accept) {
+          const calls = mock.bodies.length;
+          const opened = events.find(e => e.type === 'opened')!;
+          await submit();
+          expect(events.at(-1)).toMatchObject({type:'error', code:'TURN_REQUEST_REPLAYED', turnId:opened.turnId});
+          expect(mock.bodies).toHaveLength(calls);
+        }
         const latest = await service.read(f.draftId);
         const prior = latest.information['step-0'];
         expect(prior.values.resources.value).not.toBe(text);
