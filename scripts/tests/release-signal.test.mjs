@@ -79,3 +79,40 @@ test('an exited group leader does not leave a running descendant behind', async 
     assert.equal(alive, false, 'descendant exited');
   } finally { try { process.kill(descendant, 'SIGKILL'); } catch {} }
 });
+
+test('SIGKILL leaves a detached guard that removes only IDs selected by the run label', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sim-kill-'));
+  const log = join(dir, 'calls');
+  const id = 'a'.repeat(64), network = 'b'.repeat(64);
+  writeFileSync(join(dir, 'docker'), `#!/bin/sh
+echo "$*" >> "${log}"
+case "$*" in
+  "ps "*io.graylum.test-run=*) echo ${id};;
+  "network ls "*io.graylum.test-run=*) echo ${network};;
+  *pg_isready*) exit 1;;
+esac
+`, { mode: 0o755 });
+  const runner = spawn(process.execPath, [resolve('scripts/e2e-sim/run.mjs'), '--release-preflight'], {
+    env: { PATH: dir, HOME: dir }, stdio: 'ignore',
+  });
+  const until = async needle => {
+    for (let i = 0; i < 200; i++) {
+      if (existsSync(log) && readFileSync(log, 'utf8').includes(needle)) return readFileSync(log, 'utf8');
+      await delay(50);
+    }
+    assert.fail('missing ' + needle);
+  };
+  try {
+    const startup = await until('pg_isready');
+    const label = startup.match(/--label (io\.graylum\.test-run=[a-f0-9-]{36})/)[1];
+    assert.ok(startup.includes('run -d --label ' + label));
+    runner.kill('SIGKILL');
+    const calls = await until('network rm ' + network);
+    assert.ok(calls.includes('rm -f -v ' + id));
+    for (const line of calls.split('\n').filter(s => /^(ps |network ls )/.test(s)))
+      assert.ok(line.endsWith('--filter label=' + label) || line.endsWith('--filter label=' + label.replace('test-run', 'local-rate-limit')));
+  } finally {
+    if (runner.exitCode === null && !runner.signalCode) runner.kill('SIGKILL');
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
