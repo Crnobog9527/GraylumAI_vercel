@@ -11,7 +11,11 @@ function card({name,hint,dates,issue,skipped}:Pace):Values {
 
 export function replanOptions(base:PlanCalendar) {
   const {late,options}=monthOptions(base);
-  return {late,initial:options.map(card)};
+  const initial=options.map(option=>{
+    const limit=option.name.match(/^每周 (\d+) 条$/);
+    return limit ? card(pacedMonth(base,false,Number(limit[1]),option)) : card(option);
+  });
+  return {late,initial};
 }
 
 export function customPlan(base:PlanCalendar,weekend:boolean,limit:number):Values {

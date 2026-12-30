@@ -142,3 +142,47 @@ it('shows later estimates without weekly breakdown or difficulty badges',()=>{
 it('includes the final question preset',()=>{
   expect(next.initial[2]).toMatchObject({label:'结尾只问一个问题，留言更多',reason:'看的是留言数，不影响留存'});
 });
+
+it.each(['开头改短，同时更口语','开头要短，还要更直接','只改开头，结尾不变','收尾不动，开头要短'])(
+  'keeps one change including its constraints: %s',async q=>{
+    const result=await next.respond(q,[],[]);
+    expect(result.add?.map(x=>x.label)).toEqual([q]);
+    expect(result.reply).not.toMatch(/分两条|先选一处/);
+  },
+);
+it('recognizes a second part by alias and keeps the explicit two-experiment question',async()=>{
+  const result=await next.respond('开头和收尾都改',[],[]);
+  expect(result.split).toBe(true);
+  expect(result.add?.map(x=>x.label)).toEqual(['开头','收尾']);
+  expect((await next.respond('一次能验证两件吗？',[],[])).reply).toContain('分两条试');
+});
+
+it.each([1,2,3,4,5])('counts a fixed work towards the weekly cap of %i',async limit=>{
+  const base=calendar(false);
+  Object.assign(base.slots[1],{state:'taken',workId:'W'});
+  const original=structuredClone(base);
+  const scene=replan(base);
+  const typed=(await scene.respond('一周最多 '+limit+' 条',scene.initial,[])).add![0];
+  const card=scene.initial.find(x=>x.limit===String(limit));
+  if([1,2,4].includes(limit)) expect(card?.detail).toBe(typed.detail);
+  const dates=typed.detail.match(/2026-12-\d+/g)??[];
+  expect(dates).not.toContain('2026-12-18');
+  expect(dates.filter(d=>d<='2026-12-21').length+1).toBeLessThanOrEqual(limit);
+  expect(dates.filter(d=>d>'2026-12-21').length).toBeLessThanOrEqual(limit);
+  expect(dates).toHaveLength(Math.min(5,2*limit-1));
+  expect(base).toEqual(original);
+});
+it('counts protected weekdays on weekend plans, preserves blocked and out-of-stage options',async()=>{
+  const b=calendar();
+  b.slots[1].reason='protected';
+  const s=replan(b);
+  const weekend=(await s.respond('周末每周 1 条',s.initial,[])).add![0];
+  expect(weekend.detail.match(/2026-12-\d+/g)).toEqual(['2026-12-26']);
+  b.today='2026-12-28';
+  const full=replan(b);
+  expect(full.initial.every(v=>v.disabled)).toBe(true);
+  expect((await full.respond('只排周末',full.initial,[])).add![0].disabled).toContain('没有空位');
+  const late=calendar(true);
+  late.today='2026-12-25';
+  expect(replan(late).initial.find(v=>v.label==='整体顺延')?.disabled).toContain('跨阶段');
+});

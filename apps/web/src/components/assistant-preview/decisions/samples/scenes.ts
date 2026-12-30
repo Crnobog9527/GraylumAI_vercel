@@ -106,10 +106,10 @@ export function experiment(work:string,evidence:string|null):Scene {
       if(q.includes('为什么')) return evidence?describe('open',evidence+'。先换第一句，改动最少。'):{reply:disabled};
       if(!evidence) return {reply:disabled};
       const parts=new Map<string,string>();
-      const sections=q.split(/(?:[、，,。；;]|同时|并且|以及|还要|又要|然后|也要|再把|和(?=结尾|标题|封面|开头|节奏|中段))+/);
+      const sections=q.split(/(?:[、，,。；;]|同时|并且|以及|还要|又要|然后|也要|再把|和(?=开头|第一句|开场|结尾|最后一句|收尾|中段|标题|封面|节奏))+/);
       for(const section of sections) {
         const part=section.match(/开头|第一句|开场|结尾|最后一句|收尾|中段|标题|封面|节奏/);
-        if(!part) continue;
+        if(!part || /不变|不动|不改|保持原样|不用改|别改/.test(section)) continue;
         const key=part[0].replace(/第一句|开场/,'开头').replace(/最后一句|收尾/,'结尾');
         parts.set(key,own(section.trim()).replace(/都改$/,''));
       }
@@ -117,7 +117,7 @@ export function experiment(work:string,evidence:string|null):Scene {
         const choices=[...parts.values()].map(t=>option('try:'+t,t,'一次只试一处'));
         return {reply:'两处一起改，没法分清原因。先选一处。',add:choices,split:true};
       }
-      if(q.includes('两件') || /同时|又要|还要/.test(q)) return {reply:'两处一起改，没法分清原因。分两条试，先选一处。'};
+      if(q.includes('两件')) return {reply:'两处一起改，没法分清原因。分两条试，先选一处。'};
       return custom(own(q),'用户猜想 · 还没有证据，只试这一处');
     }};
 }
