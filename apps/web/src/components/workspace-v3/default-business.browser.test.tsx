@@ -1,0 +1,170 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { chromium, expect as ui, type Browser } from '@playwright/test';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { buildWorkspacePage, openTab, ORIGIN } from './__tests__/workspace-test-harness';
+
+const user = '11111111-1111-4111-8111-111111111111';
+const other = '22222222-2222-4222-8222-222222222222';
+const key = 'graylum:workspace-default:' + user;
+const a = '30000000-0000-4000-a000-000000000000';
+const b = '40000000-0000-4000-a000-000000000000';
+const today = '2026-12-28';
+let browser: Browser;
+let html: string;
+
+beforeAll(async () => {
+  html = await buildWorkspacePage('', `
+    import { Component, createElement as h } from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+    import { trpc } from '@/trpc/client';
+    import { transportLink } from '@/trpc/transport-link';
+    import AppLayout from '@/app/(zh-hans)/app/layout';
+    import { WorkspaceGate } from '@/components/workspace-v3/workspace-gate';
+    class Boundary extends Component {
+      state = {};
+      static getDerivedStateFromError(error) { return { error }; }
+      render() { return this.state.error ? this.state.error.message : this.props.children; }
+    }
+    const client = trpc.createClient({links:[transportLink({url:'/api/trpc',maxItems:10,headers:()=>({})})]});
+    const queryClient = new QueryClient({defaultOptions:{queries:{retry:false}}});
+    createRoot(document.getElementById('root')).render(h(trpc.Provider,{client,queryClient},
+      h(QueryClientProvider,{client:queryClient},h(AppLayout,null,h(Boundary,null,h(WorkspaceGate))))));
+  `);
+  browser = await chromium.launch();
+}, 60000);
+afterAll(async () => { await browser?.close(); });
+
+async function open({ width = 1280, actor = user, saved = a, ids = [a, b], search = '', denied = '', stale = 0, blocked = false } = {}) {
+  const tab = await openTab(browser, html, { width });
+  const { page } = tab;
+  await page.addInitScript(({ actor, saved, key, blocked }) => {
+    const token = 'x.' + btoa(JSON.stringify({ sub: actor })) + '.x';
+    document.cookie = 'sb-test-auth-token=' + encodeURIComponent(JSON.stringify({ access_token: token })) + ';path=/';
+    if (saved) localStorage.setItem(key, saved);
+    if (blocked) Object.defineProperty(window, 'localStorage', { get() { throw new Error('denied'); } });
+    new MutationObserver(() => {
+      if (document.querySelector('[data-workspace-v3]')) document.body.dataset.shown = '1';
+    }).observe(document, { childList: true, subtree: true });
+  }, { actor, saved, key, blocked });
+  const first = Promise.withResolvers<void>();
+  const old = Promise.withResolvers<void>();
+  const plans: string[] = [];
+  const calls: string[] = [];
+  const answers: Record<string, unknown> = {
+    'workspaceV3.access': { enabled: denied !== 'access' },
+    'workspaceV3.summary': { source: 'live', brands: ids.map(id => ({
+      id, name: id === a ? '甲业务' : '乙业务', platforms: [{ platform: 'instagram', name: '手作', fans: 1 }], works: [], asOf: today,
+    })) },
+    'user.getEntitlements': { level: 'pro' },
+    'user.getUserProfile': { id: actor, nickname: '测试' },
+    'firstLoop.access': { actor, localSimulation: false },
+    'opc.businesses': ids.map(businessId => ({ businessId, currentSourceVersionId: 'v1', drafts: [] })),
+    'opc.catalog': [{ id: 'manual' }],
+    'opc.library': { businesses: [] },
+  };
+  await page.route('**/api/trpc/**', async route => {
+    const url = new URL(route.request().url());
+    const paths = decodeURIComponent(url.pathname.split('/api/trpc/')[1]).split(',');
+    const input = JSON.parse(url.searchParams.get('input') ?? '{}');
+    calls.push(...paths);
+    const index = paths.indexOf('growth.summary');
+    const businessId = (input[index] ?? input)?.businessId;
+    if (index >= 0) {
+      plans.push(businessId);
+      if (businessId === a && stale === -1) await old.promise;
+    }
+    if (paths.includes('workspaceV3.summary')) await first.promise;
+    const data = paths.map(path => {
+      const status = path === 'user.getEntitlements' && denied === 'member' ? 403
+        : path === 'growth.summary' && businessId === a && stale > 0 ? stale : 0;
+      if (status) return { error: { message: 'refused', code: -32003, data: { httpStatus: status, code: 'FORBIDDEN' } } };
+      return { result: { data: path !== 'growth.summary' ? answers[path] : {
+        businessId, today, stage: { id: 's', number: 1, planRevision: 1, startsOn: today },
+        goals: [{ id: 'g', platform: 'instagram', version: 1, weeks: [100, 200, 300, 400], positioningVersionId: 'v1' }],
+        days: [], slots: [], lessons: [], tries: [], publications: [], connections: [], undated: [], waiting: [],
+      } } };
+    });
+    await route.fulfill({ json: url.searchParams.has('batch') ? data : data[0] });
+  });
+  await page.goto(ORIGIN + '/app/workspace' + search);
+  await expect.poll(() => calls).toContain('workspaceV3.summary');
+  return { ...tab, calls, plans, release: first.resolve, goal: page.getByText(/这一段的目标/),
+    close: async () => { first.resolve(); old.resolve(); await tab.close(); } };
+}
+
+for (const width of [1280, 390]) it('starts only the saved plan before admission at ' + width, async () => {
+  const t = await open({ width });
+  try {
+    await expect.poll(() => t.plans).toEqual([a]);
+    expect(t.calls).not.toContain('opc.library');
+    expect(await t.page.locator('body').getAttribute('data-shown')).toBeNull();
+    t.release();
+    await ui(t.goal).toBeVisible();
+    expect(t.plans).toEqual([a]);
+    await expect.poll(() => t.calls.filter(p => p === 'opc.library')).toHaveLength(1);
+    expect(t.errors).toEqual([]);
+  } finally { await t.close(); }
+}, 15000);
+
+for (const stale of [-1, 0, 403, 404]) it('uses the fresh default despite the old read: ' + stale, async () => {
+  const t = await open({ ids: stale > 0 ? [b] : [b, a], stale });
+  try {
+    await expect.poll(() => t.plans).toEqual([a]);
+    t.release();
+    await ui(t.goal).toBeVisible();
+    expect(t.plans).toEqual([a, b]);
+    for (const path of ['user.getEntitlements', 'opc.library', 'firstLoop.access', 'workspaceV3.summary']) {
+      await expect.poll(() => t.calls.filter(p => p === path)).toHaveLength(1);
+    }
+    expect(await t.page.evaluate(k => localStorage.getItem(k), key)).toBe(b);
+    await ui(t.page.getByRole('alert')).toHaveCount(0);
+    expect(t.errors).toEqual([]);
+  } finally { await t.close(); }
+}, 15000);
+
+for (const options of [{ actor: other }, { saved: 'bad' }, { saved: '' }, { blocked: true }]) {
+  it('ignores an unavailable or foreign hint ' + JSON.stringify(options), async () => {
+    const t = await open({ ids: [b], ...options });
+    try {
+      expect(t.plans).toEqual([]);
+      t.release();
+      await ui(t.goal).toBeVisible();
+      expect(t.plans).toEqual([b]);
+      if (!options.blocked) expect(await t.page.evaluate(k => localStorage.getItem(k), 'graylum:workspace-default:' + (options.actor ?? user))).toBe(b);
+      expect(t.errors).toEqual([]);
+    } finally { await t.close(); }
+  }, 15000);
+}
+
+it('honours the URL but remembers the server default, not the explicitly selected business', async () => {
+  const t = await open({ search: '?business=' + b });
+  try {
+    await expect.poll(() => t.plans).toEqual([b]);
+    t.release();
+    await ui(t.goal).toBeVisible();
+    expect(t.plans).toEqual([b]);
+    expect(await t.page.evaluate(k => localStorage.getItem(k), key)).toBe(a);
+  } finally { await t.close(); }
+}, 15000);
+
+it('forgets a deleted last business without waiting for its plan', async () => {
+  const t = await open({ ids: [], stale: -1 });
+  try {
+    await expect.poll(() => t.plans).toEqual([a]);
+    t.release();
+    await ui(t.page.getByRole('button', { name: '建立定位草稿' })).toBeVisible();
+    expect(await t.page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+    expect(t.calls).not.toContain('opc.library');
+  } finally { await t.close(); }
+}, 15000);
+
+for (const denied of ['access', 'member']) it('keeps a completed plan hidden on refusal: ' + denied, async () => {
+  const t = await open({ denied });
+  try {
+    await expect.poll(() => t.plans).toEqual([a]);
+    t.release();
+    await ui(t.page.getByText(denied === 'access' ? 'NOT_FOUND' : '当前账号没有访问权限。')).toBeVisible();
+    expect(await t.page.locator('body').getAttribute('data-shown')).toBeNull();
+  } finally { await t.close(); }
+}, 15000);

@@ -8,13 +8,16 @@ import { withWorkNames } from './writing/model';
 import { useWorkspaceHistory } from './workspace-history';
 import type { WorkspaceView } from './workspace-url';
 
-function usePlan(businessId: string, editing: boolean) {
+function usePlan(businessId: string, editing: boolean, speculative: boolean) {
   const query = trpc.growth.summary.useQuery({ businessId }, {
+    // Use the separate directory batch while the first batch is pending. A stale hint must
+    // never delay the real summary, and the library itself waits for a confirmed business.
+    trpc: { context: { workspaceDirectory: speculative } },
     refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
   });
   const hasWorks = query.isFetchedAfterMount && query.data?.businessId === businessId
     && (query.data.slots.some(slot => !!slot.workItemId) || !!query.data.independentWorks?.length);
-  const library = useWorkLibrary(editing);
+  const library = useWorkLibrary(editing, !speculative);
   const delayed = useDelayedRefresh(library);
   const verified = library.isFetchedAfterMount && (!library.isError || delayed);
   const failed = hasWorks && !verified && library.isError;
@@ -26,13 +29,13 @@ function usePlan(businessId: string, editing: boolean) {
 
 export const Plan = createContext<ReturnType<typeof usePlan> | null>(null);
 
-export function PlanReads({ businessId, view, admitted, children }: {
-  businessId: string; view?: WorkspaceView; admitted: boolean; children: ReactNode;
+export function PlanReads({ businessId, view, admitted, speculative, children }: {
+  businessId: string; view?: WorkspaceView; admitted: boolean; speculative: boolean; children: ReactNode;
 }) {
   const { search } = useWorkspaceHistory();
   const editing = view?.tab === 'works' && !!new URLSearchParams(search).get('slot');
   const { membership, profile, brands, grant } = useGoalReads();
-  const plan = usePlan(businessId, editing);
+  const plan = usePlan(businessId, editing, speculative);
   const { query, library } = plan;
   const visit = view ? view.tab + ':' + view.platform : '';
   useNavigationRefresh(visit, [membership, profile, brands, grant, query, library]);
