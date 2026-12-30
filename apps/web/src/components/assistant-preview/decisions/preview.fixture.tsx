@@ -94,6 +94,11 @@ export function Preview() {
       <button onClick={()=>setDenied(!denied)}>{denied?'恢复权限':'撤权'}</button>
       {current && <button onClick={()=>setRevision(n=>n+1)}>模拟换版</button>}
       {k==='replan' && <button onClick={()=>setLate(!late)}>{late?'无漏发':'有漏发'}</button>}
+      {k==='goal' && <select aria-label="平台" value={combined?'all':basis.platform}
+        onChange={e=>setCombined(e.target.value==='all')}>
+        <option value={basis.platform}>{PLATFORMS[basis.platform].name}</option>
+        {(basis.facts.goal?.platforms.length??0)>1 && <option value="all">全部平台</option>}
+      </select>}
       {k==='goal' && <select aria-label="阶段样例" value={scenario} onChange={e=>setScenario(e.target.value)}>
         {Object.keys(sequences).map(n=><option key={n}>{n}</option>)}</select>}
       {scoped && <select aria-label="平台" value={platform} onChange={e=>setPlatform(e.target.value)}>
@@ -103,15 +108,13 @@ export function Preview() {
       {(k==='hyp'||k==='plan') && <button onClick={()=>setLimited(!limited)}>{limited?'恢复样例':k==='hyp'?'无目标稿':'仅剩一个平台'}</button>}
     </nav>
     {denied ? <p>无权读取当前品牌。</p> : <Conversations key={JSON.stringify([actor,origin])}>
-      {current==='adapt' ? <Adaptation key={JSON.stringify(scope)} scope={scope} onBack={back}
+      {current==='adapt' ? <Adaptation key={JSON.stringify([scope.brand,scope.platform])} scope={scope} onBack={back}
         fields={platform==='TikTok'?fields:instagram} evidence={evidence} reasons={labels}/> :
       current ? <Session key={JSON.stringify(scope)} scene={scenes[current]()} scope={scope}
         role={k==='hyp'?'分析师':k==='fork'?'选题策划':'运营总监'} onBack={back}
         extra={k==='goal'&&!combined?<Proof key={scenario} basis={basis}/>:null}>
         {k==='jury' && <select aria-label="章节" value={index} onChange={e=>setIndex(Number(e.target.value))}>
           {chapters.map(([title],i)=><option key={title} value={i}>{title}</option>)}</select>}
-        {k==='goal' && (basis.facts.goal?.platforms.length??0)>1 &&
-          <button onClick={()=>setCombined(!combined)}>{combined?PLATFORMS[basis.platform].name:'全部平台一起调'}</button>}
       </Session> : <section className={s.menu}>
         <h1>和教练商量方案</h1><p>从一件想调整的事开始。可以反复比较、提条件，确认只留在当前预览里。</p>
         {Object.entries(menu).map(([key,label])=><button key={key}

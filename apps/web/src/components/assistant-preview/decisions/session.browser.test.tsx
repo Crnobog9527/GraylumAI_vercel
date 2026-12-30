@@ -40,8 +40,9 @@ it('requires an explicit choice and keeps multiple angles, drafts and focus with
     await ui(apply).toBeDisabled();
     await ui(choices).toHaveCount(6);
     await apply.click();
-    await ui(page.getByText('已确认 2 项意图 · 还没生效')).toBeVisible();
-    await btn('撤回确认').click();
+    await ui(start).toBeFocused();
+    await start.click();
+    await ui(page.locator('button[aria-pressed=true]')).toHaveCount(2);
     await box.fill('还没发');
     await page.keyboard.press('Escape');
     await ui(start).toBeFocused();
@@ -112,3 +113,45 @@ it('selects a new proposal, splits experiments, keeps checked angles and advance
     expect(errors).toEqual([]);
   } finally {await close();}
 },30000);
+
+it.each(['history','revision','target','failure','confirm'])('follows prototype flow: %s',async mode=>{
+  const {page,errors,close}=await openTab(browser,html,{width:1280});
+  const btn=(name:string)=>page.getByRole('button',{name,exact:true});
+  const box=page.getByLabel('给教练发消息');
+  const log=page.getByRole('log');
+  try {
+    await page.goto(ORIGIN);
+    if(mode==='history'||mode==='revision'){
+      await btn('平台适配').click();
+      await btn('拉新').click();
+      await btn('30 秒内的过程短视频').click();
+      if(mode==='revision'){
+        await btn('模拟换版').click();
+        await ui(page.getByText('你定的',{exact:true})).toHaveCount(2);
+      }
+      await ui(log).toContainText('拉新');
+      await ui(log).toContainText('30 秒内的过程短视频');
+      await ui(log).toContainText('用途');
+      await ui(log).toContainText('频率');
+    }else if(mode==='target'){
+      await btn('和教练商量目标').click();
+      await ui(btn('全部平台一起调')).toHaveCount(0);
+      await page.getByLabel('平台',{exact:true}).selectOption('all');
+      await ui(page.getByLabel('选一个')).toContainText('16,000');
+    }else{
+      const start=btn('下一条验证什么');
+      await start.click();
+      await page.getByLabel('选一个').locator('button').first().click();
+      if(mode==='failure'){
+        await box.fill('没有发出的条件');
+        await page.context().setOffline(true);await box.press('Enter');
+        await ui(btn('重试')).toBeVisible();await page.context().setOffline(false);
+        await ui(btn('确认想法')).toBeEnabled();
+      }else{
+        await btn('确认想法').click();
+        await ui(start).toBeFocused();
+      }
+    }
+    expect(errors).toEqual([]);
+  }finally{await close();}
+},20000);

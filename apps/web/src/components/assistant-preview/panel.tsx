@@ -8,11 +8,13 @@ import s from './panel.module.css';
 export const previewOn = coachPreviewEnabled();
 
 type Scope = {
-  selection?: 'single'|'multiple'; actor: string; brand: string; work: string; platform: string; node: string; field: string; source: string };
-type Exchange = { question: string; reply: string };
+  inputKey?:string; selection?: 'single'|'multiple';
+  actor: string; brand: string; work: string; platform: string; node: string; field: string; source: string };
+type Exchange = { prompt?:string; question: string; reply: string };
 export type Values = Record<string,string>;
 type Suggestion = { source:string; values:Values };
 type Thread = {
+  inputs?:Record<string,{draft:string;failedQuestion?:string}>;
   draft:string; log:Exchange[]; failedQuestion?:string; values:Values; basis?:string;
   highlight?:string;
   pending?:{id:string; question:string; source:string};
@@ -57,16 +59,26 @@ function suggestions(current:Thread, choices:Values[], source:string, selection:
   return {options,selected:selection==='multiple'?selected:selected.slice(0,1)};
 }
 
-export function useThread({actor,brand,work,platform,node,field,source,selection}: Scope) {
+export function useThread({actor,brand,work,platform,node,field,source,selection,inputKey}: Scope, answerFields?:string[]) {
   const store = useContext(Context);
   const key = JSON.stringify([actor,brand,work,platform,node,field]);
   const update=store?.update;
-  const change=useCallback((patch:Patch)=>update?.(key,patch),[update,key]);
+  // A continuous adaptation transcript has an independent composer for each field.
+  const change=useCallback((patch:Patch)=>update?.(key,t=>{
+    if(!inputKey) return typeof patch==='function'?patch(t):patch;
+    const input=t.inputs?.[inputKey]??{draft:''};
+    const delta=typeof patch==='function'?patch({...t,...input}):patch;
+    if(!delta || !('draft' in delta || 'failedQuestion' in delta)) return delta;
+    const {draft=input.draft,failedQuestion,...rest}=delta;
+    return {...rest,inputs:{...t.inputs,[inputKey]:{draft,failedQuestion:'failedQuestion' in delta?failedQuestion:input.failedQuestion}}};
+  }),[update,key,inputKey]);
   if (!store) throw Error('Missing conversations');
   const current=store.threads[key] ?? empty;
   const selected=current.options[current.selected[0]];
   const stale=current.options.some(item=>item.source!==source);
-  const values=current.basis && current.basis!==source ? {} : current.values;
+  const values=current.basis && current.basis!==source
+    ? Object.fromEntries(Object.entries(current.values).filter(([name])=>answerFields?.includes(name)))
+    : current.values;
   const accepted=current.basis===source ? current.accepted : undefined;
   function toggle(index:number) {
     change(t=>{
@@ -77,7 +89,7 @@ export function useThread({actor,brand,work,platform,node,field,source,selection
       return {selected,notice:undefined};
     });
   }
-  const thread={...current,values,accepted,proposed:stale ? undefined : selected?.values};
+  const thread={...current,...(inputKey && current.inputs?.[inputKey]),values,accepted,proposed:stale ? undefined : selected?.values};
   return {key,source,thread,stale,change,selection,toggle,
     choose:(verdict:Verdict)=>change(latest=>latest.pending ? null : decide(latest,source,verdict))};
 }
@@ -112,7 +124,7 @@ function ConversationPanel({chat,role,subject,intro,quick,onInput,answer,childre
   const {draft,log,failedQuestion,pending}=thread;
   const list=useRef<HTMLDivElement>(null);
   // The response belongs to its original thread, even after navigation.
-  useEffect(()=>{ if(list.current) list.current.scrollTop=list.current.scrollHeight; },[pending,log,thread.notice]);
+  useEffect(()=>{ if(list.current) list.current.scrollTop=list.current.scrollHeight; },[pending,log,thread.notice,intro]);
 
   function send(text:string,typed=false) {
     const question=text.trim();
@@ -120,7 +132,7 @@ function ConversationPanel({chat,role,subject,intro,quick,onInput,answer,childre
     if (!navigator.onLine) { change({failedQuestion:question,notice:'网络不可用。'}); return; }
     if(onInput?.(question)) {
       change(t=>({draft:typed?'':t.draft,notice:undefined,failedQuestion:undefined,
-        log:[...t.log,{question,reply:''}]}));
+        log:[...t.log,{prompt:intro,question,reply:''}]}));
       return;
     }
     const id=crypto.randomUUID();
@@ -138,7 +150,7 @@ function ConversationPanel({chat,role,subject,intro,quick,onInput,answer,childre
             ...(choices && chat.selection && {
               accepted:undefined,
             }),
-            log:[...t.log,{question,reply:result.reply}],
+            log:[...t.log,{prompt:onInput?intro:undefined,question,reply:result.reply}],
             ...(choices && suggestions(t,choices,source,chat.selection,result.auto,result.clear)),
             ...(result.values && {values:result.values,basis:source}),
             ...(result.verdict && decide(t,source,result.verdict))};
@@ -151,14 +163,17 @@ function ConversationPanel({chat,role,subject,intro,quick,onInput,answer,childre
   return <aside className={s.panel} aria-label="AI 教练">
     <header><Feather size={18}/><strong>AI 教练</strong><small>{role}</small><span>{subject}</span></header>
     <div className={s.log} role="log" ref={list}>
-      <p>{intro}</p>
-      {log.map(({question,reply},i)=><div key={i}><p className={s.mine}>{question}</p>{reply && <p>{reply}</p>}</div>)}
+      {!onInput && <p>{intro}</p>}
+      {log.map(({prompt,question,reply},i)=><div key={i}>
+        {prompt && <p>{prompt}</p>}<p className={s.mine}>{question}</p>{reply && <p>{reply}</p>}
+      </div>)}
+      {onInput && <p>{intro}</p>}
       {pending && <><p className={s.mine}>{pending.question}</p><p role="status">正在回复…</p></>}
       {failedQuestion && draft.trim()!==failedQuestion && <p className={s.mine}>{failedQuestion}</p>}
       {thread.notice && <p role="status">{thread.notice}</p>}
       {!pending && <div className={s.actions}>{failedQuestion ?
         <button onClick={()=>send(failedQuestion,draft.trim()===failedQuestion)}>重试</button>
-        : quick.map(q=><button key={q} onClick={()=>{if(!onInput?.(q)) send(q);}}>{q}</button>)}</div>}
+        : quick.map(q=><button key={q} onClick={()=>send(q)}>{q}</button>)}</div>}
     </div>
     <fieldset disabled={!!pending}>{children}</fieldset>
     <div className={s.composer}>

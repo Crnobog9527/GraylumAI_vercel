@@ -100,14 +100,21 @@ export function experiment(work:string,evidence:string|null):Scene {
     intro:'每次只验证一处。',
     quick:['为什么先验证它？','一次能验证两件吗？'],
     initial:[{...option('open','第一句先说结果','只换开头，看留存'),disabled},
-      {...option('frame','前十秒加快切换画面','需要补拍镜头'),disabled}],
+      {...option('frame','前十秒加快切换画面','需要补拍镜头'),disabled},
+      {...option('end','结尾只问一个问题，留言更多','看的是留言数，不影响留存'),disabled}],
     async respond(q){
       if(q.includes('为什么')) return evidence?describe('open',evidence+'。先换第一句，改动最少。'):{reply:disabled};
       if(!evidence) return {reply:disabled};
-      const parts=q.split(/(?:[、，,。；;]|同时|并且|以及|还要|又要|然后|也要|再把|和(?=结尾|标题|封面|开头|节奏))+/)
-        .map(t=>own(t.trim())).filter(Boolean);
-      if(parts.length>1) {
-        const choices=[...new Set(parts)].map(t=>option('try:'+t,t,'一次只试一处'));
+      const parts=new Map<string,string>();
+      const sections=q.split(/(?:[、，,。；;]|同时|并且|以及|还要|又要|然后|也要|再把|和(?=结尾|标题|封面|开头|节奏|中段))+/);
+      for(const section of sections) {
+        const part=section.match(/开头|第一句|开场|结尾|最后一句|收尾|中段|标题|封面|节奏/);
+        if(!part) continue;
+        const key=part[0].replace(/第一句|开场/,'开头').replace(/最后一句|收尾/,'结尾');
+        parts.set(key,own(section.trim()).replace(/都改$/,''));
+      }
+      if(parts.size>1) {
+        const choices=[...parts.values()].map(t=>option('try:'+t,t,'一次只试一处'));
         return {reply:'两处一起改，没法分清原因。先选一处。',add:choices,split:true};
       }
       if(q.includes('两件') || /同时|又要|还要/.test(q)) return {reply:'两处一起改，没法分清原因。分两条试，先选一处。'};

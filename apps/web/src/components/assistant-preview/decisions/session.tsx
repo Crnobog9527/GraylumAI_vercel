@@ -15,7 +15,7 @@ type Props={
 export function Session({scope,scene,role,onBack,children,extra,onAnswer}:Props) {
   const chat=useThread({...scope,selection:scene.multi?'multiple':'single'});
   const {thread,change,source,stale}=chat;
-  const {options,selected,highlight,accepted}=thread;
+  const {options,selected,highlight}=thread;
   const left=useRef<HTMLDivElement>(null);
   const busy=!!thread.pending;
   const picked=selected.map(i=>options[i].values);
@@ -40,8 +40,9 @@ export function Session({scope,scene,role,onBack,children,extra,onAnswer}:Props)
       auto:extra?.length===1 ? extra[0].id : undefined,clear:result.split};
   }
   function confirm() {
-    if(!ready || accepted) return;
-    change(t=>t.pending || t.accepted ? null : {accepted:picked,basis:source,notice:'仅确认想法，未保存，还没生效。'});
+    if(!ready) return;
+    change({accepted:picked,basis:source,notice:undefined});
+    onBack();
   }
   return <div className={s.dialog}>
     <header className={s.head}><h2>{scene.title}</h2><span>方案预览 · 还没生效</span>
@@ -53,7 +54,7 @@ export function Session({scope,scene,role,onBack,children,extra,onAnswer}:Props)
         {!stale && !onAnswer &&
           <div className={s.list} aria-label={scene.multi?'可多选':'选一个'}>
             {options.map(({values:v},i)=><button key={v.id} aria-pressed={selected.includes(i)}
-              data-highlight={highlight===v.id} disabled={busy || !!v.disabled || !!accepted}
+              data-highlight={highlight===v.id} disabled={busy || !!v.disabled}
               onClick={()=>chat.toggle(i)}>
               <span aria-hidden>{selected.includes(i)?'✓':scene.multi?'□':'○'}</span>
               <span><b>{v.label} {v.fresh && <em>{v.fresh}</em>}</b><small>{v.reason}</small>
@@ -68,8 +69,7 @@ export function Session({scope,scene,role,onBack,children,extra,onAnswer}:Props)
         onInput={onAnswer}/>
     </div>
     <footer className={s.foot}>
-      {onAnswer ? null : accepted ? <><span role="status">已确认 {accepted.length} 项意图 · 还没生效</span>
-        <button onClick={()=>change({accepted:undefined,notice:'已撤回确认，原数据不变。'})}>撤回确认</button></> :
+      {!onAnswer &&
         <>
           <span>{busy?'':!picked.length?'先在左边选'+(scene.multi?'一项或多项':'一项'):'已选 '+picked.length+' 项'}</span>
           <button className={s.primary} disabled={!ready} onClick={confirm}>确认想法</button>

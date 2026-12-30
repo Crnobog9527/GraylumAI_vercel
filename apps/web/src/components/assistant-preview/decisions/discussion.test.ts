@@ -51,8 +51,8 @@ it('recalculates only the requested goal with an explicit floor',async()=>{
   expect((await context.respond('TikTok 定 2 万',[],[])).add![0].detail).not.toContain('instagram');
   expect((await context.respond('一共 2 万',[],[])).add![0].detail).toContain('5,000');
   expect((await context.respond('一共 8100',[],[])).reply).toContain('重填');
-  expect((await context.respond('一共 2 万',[],[])).add![0].detail).toContain('难度未知');
-  expect(goal(sample('少发')).initial[0].detail).toContain('15,000、18,000');
+  expect((await context.respond('一共 2 万',[],[])).add![0].detail).toContain('instagram 4,000 → 5,000');
+  expect(goal(sample('少发')).initial[0].detail).toContain('第 3 个月约 15,000（不变）\n第 4–6 个月约 18,000');
 });
 it('keeps weekend restriction when revising a weekly cap and reports excluded titles',async()=>{
   let current=schedule.initial;
@@ -110,4 +110,35 @@ it('offers the three calendar choices, then a selectable fifth pace',async()=>{
   expect(replan(calendar(true)).initial.map(v=>v.label)).toEqual(['减少重复方向','一条不减','整体顺延']);
   expect(schedule.initial.map(v=>v.label)).toEqual(['每周 2 条','每周 1 条','每周 4 条']);
   expect((await schedule.respond('每周 5 条',schedule.initial,[])).add?.[0].limit).toBe('5');
+});
+
+it.each(['我想试试不露脸，只拍手','第一句先说价格，别铺垫','把开头改短、更口语','先拍切面，再给价格','开头改短，第一句说重点'])('keeps one experiment: %s',async q=>{
+  const result=await next.respond(q,[],[]);
+  expect(result.add).toHaveLength(1);
+  expect(result.split).toBeFalsy();
+});
+it('separates two named parts even in shorthand',async()=>{
+  const result=await next.respond('开头和结尾都改',[],[]);
+  expect(result.split).toBe(true);
+  expect(result.add?.map(x=>x.label)).toEqual(['开头','结尾']);
+  expect(next.initial.map(x=>x.label)).toContain('结尾只问一个问题，留言更多');
+});
+it.each([1,2,4])('uses the same dates for a weekly card and typed cap %i',async n=>{
+  const card=schedule.initial.find(x=>x.limit===String(n))!;
+  const typed=(await schedule.respond('一周最多 '+n+' 条',schedule.initial,[])).add![0];
+  const dates=(s:string)=>s.match(/2026-12-\d+/g);
+  expect(dates(typed.detail)).toEqual(dates(card.detail));
+  if(n===2) expect(dates(typed.detail)).toEqual([16,20,23,27].map(d=>'2026-12-'+d));
+});
+it('does not display the transaction limit in a preview',()=>{
+  const large=calendar();
+  large.slots=Array.from({length:110},(_,i)=>({...large.slots[0],slotId:String(i)}));
+  expect(JSON.stringify(replan(large).initial)).not.toContain('100 条');
+});
+it('shows later estimates without weekly breakdown or difficulty badges',()=>{
+  expect(context.initial[0].detail).not.toMatch(/四周|较难|可尝试/);
+  expect(context.initial[0].detail).toContain('24,000');
+});
+it('includes the final question preset',()=>{
+  expect(next.initial[2]).toMatchObject({label:'结尾只问一个问题，留言更多',reason:'看的是留言数，不影响留存'});
 });

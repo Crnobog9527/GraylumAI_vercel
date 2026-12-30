@@ -30,7 +30,7 @@ it('distinguishes missing values, genuine zero and threshold boundaries', () => 
 it('waits for three ordinary posts and leaves closed weeks untouched', () => {
   for(const [n,s] of ['观察','再看两条','再看一条'].entries()) expect(analyze(sequences[s],1000).wait).toBe(3-n);
   expect(goalChoices(data).map(o=>o.total)).toEqual(['15600','13800','12000']);
-  expect(goalChoices(data)[0].detail).toContain('3,000 / 3,000 / 4,800 / 4,800');
+  expect(allocate(data,15600,'tiktok')?.[0].weeks).toEqual([3000,3000,4800,4800]);
   expect(goalChoices(sample('偶发'))[2].label).toContain('不建议');
   expect(goalChoices(sample('仅一空位'))[0].label).toContain('1 条');
   expect(goalChoices(sample('无空位'))[0].label).toContain('0 条');
@@ -56,10 +56,10 @@ it('filters actual weekends and protects occupied slots and weekly capacity', ()
 });
 
 it('projects later months using the remaining pace, not a ratio diluted by closed weeks',()=>{
-  expect(goalChoices(data)[0].detail).toContain('24,000、29,000');
-  expect(goalChoices(data)[1].detail).toContain('19,500、23,000');
+  expect(goalChoices(data)[0].detail).toContain('第 3 个月约 24,000（原来 15,000）\n第 4–6 个月约 29,000');
+  expect(goalChoices(data)[1].detail).toContain('第 3 个月约 19,500（原来 15,000）\n第 4–6 个月约 23,000');
   expect(goalChoices(sample('少发'))[1].detail).toContain('还差 7,000');
-  expect(goalChoices(sample('缺数'))[0].detail).toContain('难度未知');
+  expect(goalChoices(sample('缺数'))[0].detail).not.toMatch(/日常的|较难|可尝试/);
 });
 it('cannot infer a trend from simulated, undated, deleted or mixed-metric rows',()=>{
   const current=data.details[1];
@@ -77,4 +77,12 @@ it('skips unread posts before evaluating the ordinary sample',()=>{
   }
   expect(goalChoices(sample('有效后缺数')).map(v=>v.total)).toEqual(['15600','13800','12000']);
   expect(goalChoices(sample('不足')).map(v=>v.id)).toEqual(['keep','push','ease']);
+});
+
+it('labels future stages using the prototype ranges and compares old estimates',()=>{
+  const detail=goalChoices(data)[0].detail;
+  expect(detail).toContain('第 3 个月约 24,000（原来 15,000）');
+  expect(detail).toContain('第 4–6 个月约 29,000（原来 18,000）');
+  expect(detail).toContain('第 7–12 个月');
+  expect(goalChoices(sample('少发'))[0].detail).toContain('第 3 个月约 15,000（不变）');
 });

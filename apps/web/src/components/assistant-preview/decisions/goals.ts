@@ -107,17 +107,21 @@ export function proposal(b:Basis,id:string,title:string,n:number,scope:GrowthPla
     const ratio=per!==null && usual ? per/usual : null;
     const past=sum(g.weeks.slice(0,week-1));
     const factor=b.fewer!==undefined || g.target===past ? 1 : (g.total-past)/(g.target-past);
-    const future=b.future[g.platform]?.map(x=>{
-      const estimate=x*factor;
+    const future=['1','2','3','4–6','7–12'].slice(b.facts.stage!.number).map((range,i)=>{
+      const name='第 '+range+' 个月';
+      const original=b.future[g.platform]?.[i];
+      if(original===undefined) return name+'未知';
+      const estimate=original*factor;
       const round=estimate<1000?20:estimate<20000?100:1000;
-      return num(Math.round(estimate/round)*round);
+      const revised=Math.round(estimate/round)*round;
+      return name+'约 '+num(revised)+(revised===original?'（不变）':'（原来 '+num(original)+'）');
     });
     const missing=g.value===null || g.state==='unknown'
       || trend.posts.some(p=>p.reach===null && p.postedAt.slice(0,10)>=b.facts.stage!.startsOn) ? null : Math.max(0,g.total-g.value);
     const gap=missing===null || !slots?'实际差额未知':'还差 '+num(missing)+'，平均每条需 '+num(Math.ceil(missing/slots));
-    return [g.platform+' '+num(g.target)+' → '+num(g.total)+'，四周 '+g.weeks.map(num).join(' / '),
-      gap,'计划每条 '+(per===null?'未知':num(Math.round(per)))+(ratio===null?'，难度未知':'，日常的 '+ratio.toFixed(2)+' 倍'+(ratio>1.2?'，较难':'，可尝试')),
-      future?.length?'后续各月约 '+future.join('、')+'（待定）':'后续月份未知'].join('\n');
+    return [g.platform+' '+num(g.target)+' → '+num(g.total),
+      gap,'计划每条 '+(per===null?'未知':num(Math.round(per)))+(ratio===null?'':'，日常的 '+ratio.toFixed(2)+' 倍'),
+      future.join('\n')].join('\n');
   }).join('\n');
   return {id,label:title+' · '+num(total),total:String(total),detail,reason};
 }
