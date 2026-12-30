@@ -16,18 +16,28 @@ BEGIN
   FROM profiles p JOIN membership_plans mp ON mp.level=p.membership_level WHERE p.id=a GROUP BY p.membership_level;
  IF p_window_days>days THEN RAISE EXCEPTION 'PUBLISH_MONITOR_ENTITLEMENT_REQUIRED';END IF;
  since:=clock_timestamp()-make_interval(days=>p_window_days);
- WITH accounts AS (SELECT c.id,c.platform FROM social_connections c WHERE c.actor_id=a AND c.role='benchmark'
+ WITH accounts AS (SELECT c.id,c.platform,c.business_id FROM social_connections c WHERE c.actor_id=a AND c.role='benchmark'
   AND c.status='connected' AND c.consent_read AND gold),
- posts AS (SELECT p.* FROM social_posts p JOIN accounts c ON c.id=p.connection_id
-  WHERE p.actor_id=a AND p.posted_at>=since AND p.posted_at<=clock_timestamp() ORDER BY p.posted_at DESC,p.id LIMIT 30)
- SELECT jsonb_build_object('connections',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'platform',platform)) FROM accounts),'[]'),
- 'posts',coalesce((SELECT jsonb_agg(jsonb_build_object('id',p.id,'connectionId',p.connection_id,'postedAt',p.posted_at,
+ posts AS (SELECT p.*,c.business_id AS review_brand FROM social_posts p JOIN accounts c ON c.id=p.connection_id
+  WHERE p.actor_id=a AND NOT p.work_erased
+     AND NOT EXISTS (SELECT FROM growth_publications gp WHERE gp.actor_id=a AND gp.post_id=p.id AND gp.simulated)
+    AND p.posted_at>=since AND p.posted_at<=clock_timestamp() ORDER BY p.posted_at DESC,p.id LIMIT 30)
+ SELECT jsonb_build_object(
+ 'ownPosts',coalesce((SELECT jsonb_agg(jsonb_build_object('id',q.id,'businessId',q.business_id)) FROM (
+   SELECT p.id,c.business_id FROM social_posts p JOIN social_connections c ON c.id=p.connection_id AND c.actor_id=a
+   WHERE p.actor_id=a AND c.role='own' AND c.status NOT IN ('deleting','pending_selection')
+     AND coalesce(p.posted_at,p.created_at)>=since AND NOT p.work_erased
+     AND NOT EXISTS (SELECT FROM growth_publications gp WHERE gp.actor_id=a AND gp.post_id=p.id AND gp.simulated)
+   ORDER BY coalesce(p.posted_at,p.created_at) DESC,p.id LIMIT 500
+ ) q),'[]'),
+ 'connections',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'platform',platform)) FROM accounts),'[]'),
+ 'posts',coalesce((SELECT jsonb_agg(jsonb_build_object('id',p.id,'businessId',p.review_brand,'connectionId',p.connection_id,'postedAt',p.posted_at,
   'source',p.source,'titleExcerpt',p.title_excerpt)) FROM posts p),'[]'),
  'histories',coalesce((SELECT jsonb_agg(jsonb_build_object('postId',p.id,'snapshots',coalesce((SELECT jsonb_agg(
   jsonb_build_object('capturedOn',s.captured_on,'metrics',s.metrics,'missingFields',to_jsonb(s.missing_fields),'source',s.source)
   ORDER BY s.captured_on) FROM social_metric_snapshots s WHERE s.post_id=p.id AND s.actor_id=a
    AND s.captured_on>=(since AT TIME ZONE 'UTC')::date),'[]'))) FROM posts p),'[]'),
- 'followers',coalesce((SELECT jsonb_agg(jsonb_build_object('connectionId',c.id,'platform',c.platform,'source',c.source,
+ 'followers',coalesce((SELECT jsonb_agg(jsonb_build_object('connectionId',c.id,'businessId',c.business_id,'platform',c.platform,'source',c.source,
   'current',(SELECT jsonb_build_object('date',s.captured_on,'value',s.metrics->'followers') FROM social_metric_snapshots s
    WHERE s.connection_id=c.id AND s.post_id IS NULL AND s.actor_id=a AND s.metrics ? 'followers'
     AND NOT ('followers'=ANY(s.missing_fields)) ORDER BY s.captured_on DESC LIMIT 1),

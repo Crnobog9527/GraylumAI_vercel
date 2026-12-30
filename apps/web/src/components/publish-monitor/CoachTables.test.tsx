@@ -73,6 +73,14 @@ describe('the brand review tables', () => {
     expect(text).toContain('内容方向成绩单（近 8 周，满 7 天的作品）');
   });
 
+  it('does not report a missing experiment sample as failure to execute', () => {
+    const coach = coachTable({ ...pack, ledger: { to_review: [{ id:'lost', hypothesis:'开头先给结论',
+      result:{verdict:'inconclusive',reason:'data_unavailable',samples:0,next_status:'concluded'} }] } });
+    const html = renderToStaticMarkup(<CoachTables coach={coach} />);
+    expect(html).toContain('数据不足');
+    expect(html).not.toContain('没有执行');
+  });
+
   it('show the best and worst posts, single-post diagnoses and the experiments in words, never codes', () => {
     const coach = coachTable(pack);
     // An id the pack no longer lists (trimmed) drops out instead of showing an empty row.
