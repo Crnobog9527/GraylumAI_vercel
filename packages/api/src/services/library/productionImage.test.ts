@@ -72,7 +72,7 @@ it('uploads a 4K file, resumes missing parts only, seals once and downloads iden
     let published = false;
     const rpc = vi.fn(async (name:string,args:{p?:{op:string}}) => {
       if (name==='library_cleanup_candidates') return {data:[]};
-      if (name==='library_document_read') return {data:{path,filename:input.filename,kind:'image'}};
+      if (name==='library_document_read') return {data:{path,filename:input.filename,kind:'image',format:'png'}};
       if (name!=='library_image_upload') throw new Error(name);
       if (args.p?.op==='publish') published = true;
       return {data:{documentId,status:published?'ready':'uploading',expires:new Date(Date.now()+900000).toISOString()}};
@@ -101,6 +101,11 @@ it('uploads a 4K file, resumes missing parts only, seals once and downloads iden
     const link = await libraryService({rpc} as never,actor).signedUrl(documentId,false);
     expect(Buffer.from(await (await fetch(link.url)).arrayBuffer()).equals(bytes)).toBe(true);
     expect(rpc.mock.calls.filter(([n])=>n==='library_document_read')).toHaveLength(2);
+    const service = libraryService({rpc} as never,actor);
+    const {jpeg} = await service.thumbnail(documentId);
+    expect(jpeg.length).toBeLessThan(100_000);
+    expect(await sharp(Buffer.from(jpeg,'base64')).metadata()).toMatchObject({format:'jpeg',width:256,height:144});
+    expect(rpc.mock.calls.filter(([n])=>n==='library_document_read')).toHaveLength(4);
   } finally { server.close(); }
 },30000);
 

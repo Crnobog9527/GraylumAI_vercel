@@ -83,6 +83,25 @@ export function libraryService(client: SupabaseClient, actorId: string, storage:
       }
     },
     remove,
+    async thumbnail(documentId: string) {
+      const doc = await read(documentId);
+      if (doc.kind !== 'image' || !['png', 'jpeg', 'webp'].includes(doc.format)) {
+        throw new TRPCError({ code: 'BAD_REQUEST', message: 'LIBRARY_TYPE' });
+      }
+      let jpeg: Buffer;
+      try {
+        const file = await storage.inspect(doc.path, 'thumbnail');
+        verifyHeader(doc.format, file.bytes.subarray(0, 12));
+        const sharp = (await import('sharp')).default;
+        jpeg = await sharp(file.bytes, { limitInputPixels: 40_000_000 })
+          .rotate().resize(256, 192, { fit: 'inside', withoutEnlargement: true })
+          .flatten({ background: '#f5f4f1' }).jpeg({ quality: 78 }).toBuffer();
+      } catch {
+        throw new TRPCError({ code: 'SERVICE_UNAVAILABLE', message: 'LIBRARY_STORAGE_UNAVAILABLE' });
+      }
+      await read(documentId);
+      return { jpeg: jpeg.toString('base64') };
+    },
     async signedUrl(documentId: string, preview: boolean) {
       const doc = await read(documentId);
       if (preview && doc.kind !== 'image') throw new TRPCError({ code: 'BAD_REQUEST', message: 'LIBRARY_TYPE' });

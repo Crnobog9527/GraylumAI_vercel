@@ -166,3 +166,18 @@ it('lists without cleaning up: the cron and the write paths do that (ARCH-FIX A1
   expect(rpc.mock.calls.map(c => c[0])).toEqual(['library_list', 'library_list_page']);
   expect(storage.remove).not.toHaveBeenCalled();
 });
+
+it('withholds thumbnails on missing ownership or deletion during conversion', async () => {
+  const service = libraryService(client,a,storage);
+  deleted = true;
+  await expect(service.thumbnail(id)).rejects.toThrow('LIBRARY_NOT_FOUND');
+  expect(storage.inspect).not.toHaveBeenCalled();
+  deleted = false;
+  const sharp = (await import('sharp')).default;
+  const bytes = await sharp({create:{width:4,height:8,channels:3,background:'white'}}).png().toBuffer();
+  vi.mocked(storage.inspect).mockImplementationOnce(async () => {
+    deleted = true;
+    return {bytes,size:bytes.length,contentType:'image/png'};
+  });
+  await expect(service.thumbnail(id)).rejects.toThrow('LIBRARY_NOT_FOUND');
+});

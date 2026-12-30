@@ -35,7 +35,7 @@ function useCanvasIO(businessId: string): CanvasIO {
     media: library && {
       // Inline preview only accepts images. Play video from the owner's short-lived read URL.
       preview: (documentId, video) => video
-        ? library.download.mutate({ documentId }) : library.preview.mutate({ documentId }),
+        ? library.download.mutate({ documentId }) : library.thumbnail.mutate({ documentId }),
       page: key => library.grantPage.query(key),
       save: async (input,retry) => {
         const {requestId} = input.command;

@@ -40,12 +40,12 @@ const fixture = `
     const signed = 'https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/mock/library-documents/sample'
       +'?X-Amz-SignedHeaders=host&X-Amz-Signature='+'a'.repeat(64);
     const library = media ? {
-      preview:{mutate:async ({documentId}) => {
+      thumbnail:{mutate:async ({documentId}) => {
         if(documentId==='釉' && !window.retried) {
           window.retried=true;
           return {url:'https://invalid.example/image'};
         }
-        return {url:signed};
+        return {jpeg:document.createElement('canvas').toDataURL('image/jpeg').split(',')[1]};
       }},
       download:{mutate:async () => {
         window.reads=(window.reads||0)+1;
@@ -596,8 +596,7 @@ it.each(['image_text','video'])('orders %s and saves explicit claims once after 
         return route.fulfill({status:206, body:sample.subarray(start), contentType:'video/webm',
           headers:{'Accept-Ranges':'bytes','Content-Range':'bytes '+start+'-'+(sample.length-1)+'/'+sample.length}});
       }
-      const body = Buffer.from(await page.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1]), 'base64');
-      await route.fulfill({body, contentType:'image/png'});
+      await route.abort();
     });
     await button(video?'选成片':'选图片').click();
     if (video) {
@@ -638,7 +637,7 @@ it.each(['image_text','video'])('orders %s and saves explicit claims once after 
     } else {
       await button('预览失败，重试 釉').click();
       await page.waitForFunction(() => ['泥','釉'].every(name =>
-        Array.from(document.images).some(img => img.alt === name && img.naturalWidth > 0)));
+        Array.from(document.images).some(img => img.alt === name && img.src.startsWith('data:image/jpeg;base64,') && img.naturalWidth > 0)));
     }
     expect(await page.evaluate('window.sent')).toBeUndefined();
     await button('选择 泥 · 未归属').click();
