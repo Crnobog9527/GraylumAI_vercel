@@ -21,13 +21,15 @@ import { createLocalStorage, LOCAL_BUCKET } from './local-storage.mjs';
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-export async function startStack({ root, log = console.log, isAborted = () => false, releaseStorage = false }) {
+export async function startStack({ root, log = console.log, isAborted = () => false, releaseStorage = false, disposable = false }) {
   const checkAbort = () => { if (isAborted()) throw new Error('simulation interrupted'); };
   const tag = `graylum-sim-${randomUUID().slice(0, 8)}`;
   const names = { db: `${tag}-db`, rest: `${tag}-rest`, auth: `${tag}-auth` };
   const secret = randomUUID() + randomUUID();
-  const guard = guardTestRun();
-  const rateLimit = createLocalRateLimit({ tag, ownerId: guard.owner });
+  // Shared previews also use startStack and can outlive their launcher.
+  const guard = disposable ? guardTestRun() : undefined;
+  const labels = guard?.labels ?? [];
+  const rateLimit = createLocalRateLimit({ tag, ownerId: guard?.owner });
   let gateway, redisShim;
   const psql = (input, args = []) => execFileSync('docker', ['exec', '-i', names.db, 'psql', '-X', '-q', '-U', 'postgres', '-d', 'sim',
     '-v', 'ON_ERROR_STOP=1', ...args], { input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] });
@@ -37,12 +39,12 @@ export async function startStack({ root, log = console.log, isAborted = () => fa
     for (const name of Object.values(names)) { try { docker('rm', '-f', '-v', name); } catch { cleaned = false; } }
     try { docker('network', 'rm', tag); } catch { cleaned = false; }
     try { rateLimit.cleanup(); } catch (error) { cleaned = false; log(String(error.message)); }
-    if (cleaned) guard.done();
+    if (cleaned) guard?.done();
   };
   try {
     checkAbort();
-    docker('network', 'create', ...guard.labels, tag);
-    docker('run', '-d', ...guard.labels, '--name', names.db, '--network', tag, '-p', '127.0.0.1::5432', '-e', 'POSTGRES_DB=sim',
+    docker('network', 'create', ...labels, tag);
+    docker('run', '-d', ...labels, '--name', names.db, '--network', tag, '-p', '127.0.0.1::5432', '-e', 'POSTGRES_DB=sim',
       '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', POSTGRES_IMAGE);
     for (let i = 0; ; i++) {
       checkAbort();
@@ -68,11 +70,11 @@ export async function startStack({ root, log = console.log, isAborted = () => fa
       + " INSERT INTO system_settings VALUES ('maintenance_mode','false') ON CONFLICT (key) DO NOTHING;");
     // The JWT secret goes in by variable name only, never on a command line.
     const secretEnv = { env: { ...process.env, PGRST_JWT_SECRET: secret, GOTRUE_JWT_SECRET: secret }, stdio: ['ignore', 'pipe', 'pipe'] };
-    execFileSync('docker', ['run', '-d', ...guard.labels, '--name', names.rest, '--network', tag, '-p', '127.0.0.1::3000',
+    execFileSync('docker', ['run', '-d', ...labels, '--name', names.rest, '--network', tag, '-p', '127.0.0.1::3000',
       '-e', `PGRST_DB_URI=postgres://authenticator@${names.db}:5432/sim`, '-e', 'PGRST_DB_SCHEMAS=public',
       '-e', 'PGRST_DB_ANON_ROLE=anon', '-e', 'PGRST_JWT_SECRET', POSTGREST_IMAGE], secretEnv);
     // GoTrue: email sign-in only, no sign-up, no mail; users are created through its admin API by the seed.
-    execFileSync('docker', ['run', '-d', ...guard.labels, '--name', names.auth, '--network', tag, '-p', '127.0.0.1::9999',
+    execFileSync('docker', ['run', '-d', ...labels, '--name', names.auth, '--network', tag, '-p', '127.0.0.1::9999',
       '-e', 'GOTRUE_API_HOST=0.0.0.0', '-e', 'PORT=9999', '-e', 'GOTRUE_DB_DRIVER=postgres',
       '-e', `DATABASE_URL=postgres://sim_auth@${names.db}:5432/sim?sslmode=disable`, '-e', 'GOTRUE_SITE_URL=http://127.0.0.1',
       '-e', 'API_EXTERNAL_URL=http://127.0.0.1', '-e', 'GOTRUE_JWT_SECRET', '-e', 'GOTRUE_JWT_AUD=authenticated',
@@ -124,7 +126,7 @@ export async function startStack({ root, log = console.log, isAborted = () => fa
     checkAbort();
     log(`local backend ready on ${apiUrl}`);
     return {
-      watchApp: guard.watchApp, apiUrl, secret, redis, stop, psql, redisStats: () => redisShim.stats,
+      watchApp: guard?.watchApp, apiUrl, secret, redis, stop, psql, redisStats: () => redisShim.stats,
       // The app's file store pointed at the stand-in (release preflight only; R2_ENDPOINT accepts loopback only).
       storageEnv: releaseStorage ? { R2_ENDPOINT: apiUrl, R2_BUCKET: LOCAL_BUCKET, R2_ACCESS_KEY_ID: storageKey,
         R2_SECRET_ACCESS_KEY: randomBytes(16).toString('hex') } : {},

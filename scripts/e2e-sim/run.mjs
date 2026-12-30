@@ -81,7 +81,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
   if (activeTests) void stopProcessGroup(activeTests);
 });
 try {
-  stack = await startStack({ root, isAborted: () => interrupted, releaseStorage: release });
+  stack = await startStack({ root, disposable: true, isAborted: () => interrupted, releaseStorage: release });
   checkAbort();
   sim = createSim();
   await new Promise(r => sim.listen(0, '127.0.0.1', r));
