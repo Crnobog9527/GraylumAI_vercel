@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import type { GrantPage, MediaEdit } from '@repo/api/src/shared/libraryGrants';
 import type { AttemptPage, BasisDetail, BasisDetailKey, CanvasCommand, CanvasData, CanvasResult, PlatformHistory,
   PlatformHistoryKey, StartPreview, TargetReceipt, WorkBasisCommand, WorkStart } from '@repo/api/src/shared/growth';
 
@@ -7,7 +8,10 @@ export type Platform = CanvasData['primary'];
 export type Form = CanvasData['form'];
 export type Detail = CanvasData['details'][number];
 export type Target = CanvasData['view']['targets'][number];
-export type Asset = Detail['media'][number]['asset'];
+export type Asset = Detail['media'][number]['asset'] & {
+  label?: string;
+  grant?: { id:string; version:number; revision:number; name:string; destination:string };
+};
 export type TextFields = { title: string; description: string; body: string };
 export type Field = keyof TextFields;
 export const labels = { title: '标题', description: '简介', body: '正文' };
@@ -20,6 +24,10 @@ export const forms: Record<Platform, Form[]> = {
 
 type WorkKey = Pick<CanvasData, 'businessId' | 'workItemId'>;
 export type CanvasIO = {
+  media?: {
+    page: (input:WorkKey & {targetId:string;afterId?:string})=>Promise<GrantPage>;
+    save: (input:MediaEdit,retry:boolean)=>Promise<{versionId:string;revision:number}>;
+  };
   load: (key: WorkKey) => Promise<CanvasData>;
   change: (command: CanvasCommand) => Promise<CanvasResult>;
   history: (input: PlatformHistoryKey) => Promise<PlatformHistory>;

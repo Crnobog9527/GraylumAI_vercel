@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { trpc } from '@/trpc/client';
+import { releasePositionWarnings } from '@/lib/sign-out';
 import { createClient } from '@/lib/supabase';
 import { sendPhoneReauthCode, verifyPhoneReauth } from '@/lib/phoneReauth';
 import {
@@ -99,14 +100,18 @@ export function useAccountErasure(options: { email?: string; usesPassword: boole
   const reauthWithGoogle = () => run(async () => {
     if (!options.userId) return setError(OAUTH_REAUTH_MESSAGES.failed);
     rememberOAuthReauth(window.sessionStorage, options.userId, Date.now());
-    const { error: oauthError } = await createClient().auth.signInWithOAuth({
+    const { data, error: oauthError } = await createClient().auth.signInWithOAuth({
       provider: 'google',
       options: {
+        skipBrowserRedirect: true,
         redirectTo: oauthReauthRedirect(window.location.origin),
         queryParams: { prompt: 'select_account', ...(options.email ? { login_hint: options.email } : {}) },
       },
     });
-    if (oauthError) setError(OAUTH_REAUTH_MESSAGES.failed);
+    if (oauthError || !data.url) return setError(OAUTH_REAUTH_MESSAGES.failed);
+    // Release only after the provider has prepared the reauthentication URL.
+    releasePositionWarnings();
+    window.location.assign(data.url);
   }).catch(() => setError(OAUTH_REAUTH_MESSAGES.failed));
 
   const verify = () => run(async () => {
@@ -138,6 +143,7 @@ export function useAccountErasure(options: { email?: string; usesPassword: boole
       }
       if (!isAccountClosedError(confirmError)) return setError(describeErasureError(confirmError));
     }
+    releasePositionWarnings();
     await createClient().auth.signOut({ scope: 'local' }).catch(() => undefined);
     setStep('done');
   });

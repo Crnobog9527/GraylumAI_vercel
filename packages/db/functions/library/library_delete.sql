@@ -19,6 +19,8 @@ BEGIN
   RETURN jsonb_build_object('status',d.status); END IF;
  UPDATE library_documents SET status='deleting',deleted_at=coalesce(deleted_at,clock_timestamp()),
   filename=NULL,purpose=NULL,format=NULL,original_bytes=0,text_bytes=0 WHERE id=did;
+ UPDATE opc_library_requests SET payload=NULL,result=NULL,erased_at=clock_timestamp()
+  WHERE actor_id=a AND erased_at IS NULL AND payload->>'kind' IN ('media','scope') AND payload->'documents'?did::text;
  DELETE FROM library_item_scopes WHERE actor_id=a AND source_kind='document' AND source_id=did;
  DELETE FROM library_document_segments WHERE document_id=did;
  DELETE FROM library_recognition_units WHERE document_id=did AND bill2_request_id IS NULL;

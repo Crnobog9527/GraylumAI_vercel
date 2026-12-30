@@ -1,8 +1,7 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { createContext, useContext, useEffect, useMemo, useRef } from 'react';
+import { useContext, useEffect, useRef } from 'react';
 import { independentRows } from './writing/directory-model';
-import { withWorkNames } from './writing/model';
 import Link from 'next/link';
 import { Wallet } from 'lucide-react';
 import { WorkspaceFeedback } from './workspace-feedback';
@@ -10,12 +9,10 @@ import light from '@/components/design/light-tokens.module.css';
 import { LanguageSwitch } from '@/components/layout/LanguageSwitch';
 import { GlobalHeader } from '@/components/opc/rail-view';
 import { AccountAvatar } from '@/components/profile/AccountAvatar';
-import { useCreditsBalance } from '@/hooks/use-credits';
 import { accountDisplayName } from '@/lib/account-presentation';
 import { trpc } from '@/trpc/client';
-import { statusOf } from '@/trpc/read-retry';
-import { AccountReads, useAccountReads, useDelayedRefresh, useNavigationRefresh } from './account-reads';
-import { DirectoryReads, useWorkLibrary, WorkLibrary } from './directory-reads';
+import { useGoalReads, useDelayedRefresh } from './account-reads';
+import { Plan } from './plan-reads';
 import { AccountHeader } from './account-header';
 import { PositionProgress } from './position-progress';
 import { AccountRail } from './account-rail';
@@ -24,8 +21,7 @@ import { BottomTabs } from './bottom-tabs';
 import { libraryHrefForView } from './library-route';
 import { GlobalMenu } from './global-menu';
 import { GoalsPage } from './goals-page';
-import { PositionEdits } from './position-start/edits';
-import { EmptyPositionStart, PositionStart } from './position-start';
+import { PositionStart } from './position-start';
 import { GoalCanvas } from './goal-canvas';
 import { WritingCanvas } from './writing';
 import { DayContext, DayProvider } from './goal-canvas/today';
@@ -39,16 +35,9 @@ import type { WorkspaceTab } from './workspace-pages';
 import { calendarDate, viewFromCard, viewFromSearch, workspaceHref, WORKSPACE_PATH, type WorkspaceView } from './workspace-url';
 import styles from './workspace-v3.module.css';
 
-function useAccountLinks() {
-  const profile = trpc.user.getUserProfile.useQuery(undefined, { refetchOnMount: 'always' });
-  const credits = useCreditsBalance();
-  return { profile: profile.isFetchedAfterMount && !profile.isError ? profile : { data: undefined }, credits };
-}
-
-const AccountLinks = createContext<ReturnType<typeof useAccountLinks> | null>(null);
-
 function ProfileLinks({ rail = false }: { rail?: boolean }) {
-  const { profile, credits } = useContext(AccountLinks)!;
+  const { profile: read, credits } = useGoalReads();
+  const profile = read.isFetchedAfterMount && !read.isError ? read : { data: undefined };
   const name = accountDisplayName(profile) ?? '我的账户';
   const level = profile.data?.membership_level;
   const tier = level === 'pro' ? 'Pro' : level === 'gold' ? 'Gold' : level === 'free' ? '免费版' : null;
@@ -85,60 +74,27 @@ function Sidebar({ children }: { children?: React.ReactNode }) {
   </div>;
 }
 
-function usePlan(businessId: string, editing: boolean, localPlan: boolean) {
-  const query = trpc.growth.summary.useQuery({ businessId }, {
-    refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
-  });
-  const hasWorks = query.isFetchedAfterMount && query.data?.businessId === businessId
-    && (query.data.slots.some(slot => !!slot.workItemId) || !!query.data.independentWorks?.length);
-  const library = useWorkLibrary(!!hasWorks || localPlan, editing);
-  const delayed = useDelayedRefresh(library);
-  const verified = library.isFetchedAfterMount && (!library.isError || delayed);
-  const failed = hasWorks && !verified && library.isError;
-  const names = !hasWorks ? undefined : verified && library.data ? library.data
-    : failed ? '作品名暂不可用' : '正在读取作品名…';
-  const facts = useMemo(() => query.data && withWorkNames(query.data, names), [query.data, names]);
-  return { query, facts, library, retryNames: failed ? () => void library.refetch() : undefined };
-}
-
 function LiveAccount({ view, origin }: { view: WorkspaceView; origin: unknown }) {
   const businessId = view.brand.id;
-  const { search } = useWorkspaceHistory();
-  const editing = view.tab === 'works' && !!new URLSearchParams(search).get('slot');
-  const reads = useAccountReads();
-  const { membership, profile, brands, grant, memberDelayed } = reads;
-  const localPlan = grant.isFetchedAfterMount && !grant.isError && grant.data?.localSimulation
-    && membership.isFetchedAfterMount && !membership.isError && ['pro', 'gold'].includes(membership.data?.level ?? '')
-    && brands.isFetchedAfterMount && !brands.isError && brands.data?.some(b => b.businessId === businessId && !b.isArchived && b.currentSourceVersionId);
-  const { query, facts, library, retryNames } = usePlan(businessId, editing, !!localPlan);
+  const { membership, memberDelayed } = useGoalReads();
+  const { query, facts, retryNames } = useContext(Plan)!;
   const planDelayed = useDelayedRefresh(query);
-  const visit = view.tab + ':' + view.platform;
-  useNavigationRefresh(visit, [membership, profile, brands, grant, query, library]);
-  if (membership.isError) return <main className={styles.pane}><p role="alert">
-    {statusOf(membership.error) === 403 || membership.error?.data?.code === 'FORBIDDEN'
-      ? '当前账号没有访问权限。' : '暂时无法核对会员资格。'}
-    <button onClick={() => void membership.refetch()}>重试</button></p></main>;
-  if (!membership.isFetchedAfterMount) return <main className={styles.pane} role="status">正在核对会员资格…</main>;
   if ((query.isError && !planDelayed) || (query.data && query.data.businessId !== businessId)) {
     return <main className={styles.pane}><p role="alert">暂时读不到当前账号的计划。
       <button type="button" onClick={() => void query.refetch()}>重试</button></p></main>;
   }
-  if (!query.isFetchedAfterMount || !facts) return <main className={styles.pane} role="status">正在读取目标和计划…</main>;
+  if (!query.isFetchedAfterMount || !facts) {
+    return <main className={styles.pane}><p role="status">正在读取目标和计划…</p></main>;
+  }
   const paid = ['pro', 'gold'].includes(membership.data?.level ?? '');
   const notice = <>
     {memberDelayed && <p role="alert">会员资格暂时未能更新。<button onClick={() => void membership.refetch()}>重试</button></p>}
     {planDelayed && <p role="alert">计划暂时未能更新，显示上次读取的内容。<button onClick={() => void query.refetch()}>重试</button></p>}
   </>;
   const area = <AccountArea view={view} origin={origin} paid={paid} facts={facts} retryNames={retryNames} notice={notice} />;
-  return <AccountReads.Provider value={reads}>
-    <WorkLibrary.Provider value={library}>
-      <DirectoryReads facts={facts} view={view} visit={visit}>
-        {facts.dayActorId && (paid || facts.stage) ?
-          <DayWorkspace key={[facts.dayActorId, businessId, paid].join('/')} actorId={facts.dayActorId}
-            businessId={businessId} readOnly={!paid} refresh={query.dataUpdatedAt}>{area}</DayWorkspace> : area}
-      </DirectoryReads>
-    </WorkLibrary.Provider>
-  </AccountReads.Provider>;
+  return facts.dayActorId && (paid || facts.stage) ?
+    <DayWorkspace key={[facts.dayActorId, businessId, paid].join('/')} actorId={facts.dayActorId}
+      businessId={businessId} readOnly={!paid} refresh={query.dataUpdatedAt}>{area}</DayWorkspace> : area;
 }
 
 function DayWorkspace({ children, ...props }: {
@@ -259,7 +215,6 @@ function AccountArea({ view, origin, facts, paid, retryNames, notice }: {
  * (workspace-url.ts, workspace-history.ts).
  */
 export function WorkspaceShell({ summary }: { summary: WorkspaceSummary }) {
-  const links = useAccountLinks();
   const { search, from, sheet } = useWorkspaceHistory();
   const view = viewFromSearch(search, summary.brands);
   const params = new URLSearchParams(search);
@@ -268,16 +223,16 @@ export function WorkspaceShell({ summary }: { summary: WorkspaceSummary }) {
     scheduleDate: params.get('date') }) : WORKSPACE_PATH;
   const Account = summary.source === 'live' ? LiveAccount : AccountArea;
   return (
-    <AccountLinks.Provider value={links}><PositionEdits><div className={`${light.light} ${styles.frame}`} data-workspace-v3="">
+    <div className={`${light.light} ${styles.frame}`} data-workspace-v3="">
       <TopBar chatHref={chatHref} libraryHref={libraryHref} />
       {view
         ? <Account key={view.brand.id} view={{ ...view, canSwitch: summary.brands.length > 1 }} origin={from} />
         : <div className={styles.body}><Sidebar />
-          <div className={styles.center}><main className={styles.pane}><h1 className="sr-only">还没有账号</h1><EmptyPositionStart /></main></div>
+          <div className={styles.center}><main className={styles.pane}><h1 className="sr-only">还没有账号</h1><PositionStart /></main></div>
         </div>}
       <GlobalMenu chatHref={chatHref} libraryHref={libraryHref} open={sheet === 'menu'} />
       {view && <AccountSheets sheet={sheet} brands={summary.brands} brand={view.brand} onBrand={id => workspaceHistory.openFromSheet(
         workspaceHref({ businessId: id, tab: view.tab, platform: 'all' }), { businessId: view.brand.id, tab: view.tab, platform: view.platform })} />}
-    </div></PositionEdits></AccountLinks.Provider>
+    </div>
   );
 }

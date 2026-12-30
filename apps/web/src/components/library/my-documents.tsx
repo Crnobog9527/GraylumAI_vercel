@@ -8,6 +8,7 @@ import { useLibraryUploads } from '@/hooks/use-library-uploads';
 import type { ScanRecognition } from '@/hooks/use-scan-recognition';
 import { libraryErrorMessage } from '@/lib/library-documents/format';
 import { isSignedStorageUrl, startDownload } from '@/lib/library-documents/signed-url';
+import { DocumentGrants } from './document-grants';
 import { DocumentList, SpacePanel, UploadPanel } from './my-documents-view';
 import { DeleteConfirmDialog, DocumentDetailDialog } from './document-dialogs';
 import styles from './my-documents.module.css';
@@ -81,6 +82,7 @@ export function MyDocuments({ scan }: { scan: ScanRecognition }) {
           ? library.capacityBytes - library.usedBytes : undefined)} onRetry={uploads.retry} onDismiss={uploads.dismiss}/>
       <SpacePanel usedBytes={ready ? library.usedBytes : undefined} capacityBytes={ready ? library.capacityBytes : undefined}/>
     </div>
+    <DocumentGrants />
     {!!library.error && <p role="alert" className={styles.error}>
       我的文档读取失败：{libraryErrorMessage(library.error)}{' '}
       <button type="button" className={styles.linkButton} onClick={() => { void library.reload(); }}>重试</button>

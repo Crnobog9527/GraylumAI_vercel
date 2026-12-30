@@ -11,7 +11,8 @@ import { PLATFORMS } from '../platforms';
 import { planTitle, startIssue } from './model';
 import { Advice, TopicBasis } from './topic-context';
 import { AccountBrief, WithBrief, type Brief } from './directory-brief';
-import { TopicDirectory, WorksDirectory } from './directories';
+import { TopicDirectory } from './topic-directory';
+import { WorksDirectory } from './directories';
 import d from './directory.module.css';
 import { independentRows } from './directory-model';
 import { PlatformWorkspace } from './platform-workspace';
@@ -113,7 +114,7 @@ export function WritingCanvas(props: LoopPageProps) {
   }
   return <WithBrief page={props}>
     {brief => <section className={d.page} key={[view.brand.id, view.platform, view.tab, slotId].join(':')}>
-      <AccountBrief page={props} brief={brief} />
+      {(works || (selected && slotId)) && <AccountBrief page={props} brief={brief} />}
       {slotId && !selected && <p role="status">这项安排不在当前列表，请重新选择。</p>}
       {works ? <WorksDirectory page={props} slots={slots} />
         : selected && slotId ? <div className={s.frame}>
@@ -122,7 +123,7 @@ export function WritingCanvas(props: LoopPageProps) {
             <button onClick={() => open('topics')}>返回选题目录</button>
           </header>
           <Choose {...props} slot={selected} brief={brief} />
-        </div> : <TopicDirectory page={props} slots={slots} brief={brief} />}
+        </div> : <TopicDirectory key={brief.version} page={props} slots={slots} brief={brief} />}
     </section>}
   </WithBrief>;
 }

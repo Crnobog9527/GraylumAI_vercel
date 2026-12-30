@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { ReactNode } from 'react';
 import { Eye, Sparkles, UserRound } from 'lucide-react';
-import { savedFormalReport, savedFormalStrategy, type FormalReport } from '@/app/(zh-hans)/app/positioning/[draftId]/saved-report';
+import { savedFormalReport, savedFormalStrategy, type FormalReport } from '@/components/opc/positioning-report/saved-report';
 import type { LocalPosition } from '../goal-canvas/local-plan';
 import { CurrentReport } from '../goal-canvas/positioning';
 import { useGoalReads } from '../account-reads';

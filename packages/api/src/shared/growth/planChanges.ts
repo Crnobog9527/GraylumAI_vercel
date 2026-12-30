@@ -34,6 +34,8 @@ const batch = {
 const undo = { businessId: id, undoOf: id };
 const direct = { businessId: id, workId: id, revision: version, reminderOn: day.nullable() };
 const confirmation = { requestId: id, previewHash: hash, trialIds: z.array(id).max(100).refine(unique) };
+export const planKey = z.strictObject({ businessId: id, stageId: id });
+export const planLookup = z.strictObject({ businessId: id, requestId: id });
 export const planIntent = z.union([z.strictObject(batch), z.strictObject(undo), z.strictObject(direct)]);
 export const planConfirmation = z.union([
   z.strictObject({ ...batch, ...confirmation }), z.strictObject({ ...undo, ...confirmation }),

@@ -18,6 +18,7 @@ vi.mock('@/trpc/client', () => ({
   trpc: {
     useUtils: () => ({ library: { list: { fetch: vi.fn() } } }),
     library: {
+      grantsOn: { useQuery: () => ({data:false}) },
       list: { useQuery: () => state.list },
       directory: { useQuery: () => state.directory },
       segments: { useQuery: (input: unknown) => { state.segmentInputs.push(input); return state.segments; } },

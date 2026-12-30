@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { trpc } from '@/trpc/client';
 import { useVerifiedRead } from '../directory-reads';
-import { useGoalReads } from '../account-reads';
+import { MentorStart, MentorDraft } from '../coach';
+import { useDelayedRefresh, useGoalReads } from '../account-reads';
 import { workspaceHistory } from '../workspace-history';
 import { Draft } from './draft';
 import { PositionCanvas } from './canvas';
@@ -17,7 +18,10 @@ const fresh = { refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry:
 type StartProps = { businessId?: string; recovery?: never } | { recovery: { canSwitch: boolean; origin: string }; businessId?: never };
 
 function Create({ businessId, actor, created, recovery }: StartProps & { actor: string; created: (id: string, existing: boolean) => Promise<void> }) {
-  const access = trpc.firstLoop.access.useQuery(undefined, { ...fresh, gcTime: 0, enabled: !businessId });
+  // A recovery can create a different account. Only that path needs its own fresh grant.
+  const { grant } = useGoalReads();
+  const recoveryAccess = trpc.firstLoop.access.useQuery(undefined, { ...fresh, gcTime: 0, enabled: !!recovery });
+  const access = recovery ? recoveryAccess : grant;
   const warm = useVerifiedRead('catalog') && !!businessId;
   const catalog = trpc.opc.catalog.useQuery(undefined, { ...fresh, refetchOnMount: !warm && 'always' });
   const start = trpc.opc.start.useMutation({ retry: false });
@@ -77,14 +81,29 @@ function Create({ businessId, actor, created, recovery }: StartProps & { actor: 
   </div>]} />;
 }
 
-export function EmptyPositionStart() {
-  const brands = trpc.opc.businesses.useQuery(undefined, fresh);
-  const profile = trpc.user.getUserProfile.useQuery(undefined, fresh);
-  return <Start reads={{ brands, profile }} />;
-}
-
 export function PositionStart(props: StartProps) {
   return <Start {...props} reads={useGoalReads()} />;
+}
+
+// Only ask for the isolated pilot locally. The server checks membership, registration and binding again.
+function Pilot({ actor, target, created, children }: {
+  actor: string; target?: { draftId: string; businessId: string }; created: (id: string, existing: boolean) => Promise<void>;
+  children: React.ReactNode;
+}) {
+  const confirmation = trpc.opc.confirmStep.useMutation({ retry: false });
+  const access = trpc.firstLoop.coachAccess.useQuery(target, { ...fresh, gcTime: 0, refetchOnWindowFocus: false });
+  const delayed = useDelayedRefresh(access);
+  if (access.isError && !delayed)
+    return <button type="button" onClick={() => void access.refetch()}>重新核对访谈权限</button>;
+  if (!access.isFetchedAfterMount || access.isPending) return <p>正在核对定位入口…</p>;
+  const gate = access.data;
+  if (!gate) return children;
+  if (gate.actor !== actor) return <p>当前账号已变化，请刷新。</p>;
+  if (!target && !gate.bound) return <MentorStart actor={actor} created={({ draftId }) => created(draftId, false)} />;
+  if (!gate.bound || gate.bound.draftId !== target?.draftId || gate.bound.businessId !== target.businessId)
+    return <p>这份访谈已不可用。</p>;
+  const { businessId, draftId, projectId, sessionId, roundId } = gate.bound;
+  return <MentorDraft confirm={confirmation.mutateAsync} identity={{ actor, businessId, draftId, projectId, sessionId, roundId }} />;
 }
 
 function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof useGoalReads>, 'brands' | 'profile'> }) {
@@ -105,10 +124,13 @@ function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof
     const savedId = valid ? id : '';
     setResume(prev => prev?.key === key && prev.id === savedId ? prev : { key, id: savedId });
   }, [key, list.data, list.isError, list.isFetchedAfterMount]);
-  if (profile.isError || (profile.isFetchedAfterMount && !actor)) return <p role="alert">暂时无法核对账号。
+  const delayProfile = useDelayedRefresh(profile);
+  const delayList = useDelayedRefresh(list);
+  if ((profile.isError && !delayProfile) || (profile.isFetchedAfterMount && !actor)) return <p role="alert">暂时无法核对账号。
     <button onClick={() => void profile.refetch()}>重试</button></p>;
   if (!profile.isFetchedAfterMount || !actor) return <p>正在核对账号…</p>;
-  if (list.isError) return <p role="alert">暂时无法读取定位记录。<button onClick={() => void list.refetch()}>重试</button></p>;
+  if (list.isError && !delayList) return <p role="alert">暂时无法读取定位记录。
+    <button onClick={() => void list.refetch()}>重试</button></p>;
   if (!list.isFetchedAfterMount || (key && resume?.key !== key)) return <p role="status">正在查找定位记录…</p>;
   const businesses = list.data?.filter(b => !b.isArchived && (businessId ? b.businessId === businessId : !b.currentSourceVersionId)) ?? [];
   const choices = businesses.flatMap(brand => brand.drafts.map((draft, i) => ({
@@ -130,6 +152,14 @@ function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof
     } else selectDraft(scope, id);
   };
   if (recovery && !chosen) return <Create actor={actor} recovery={recovery} created={created} />;
+  const fallback = chosen ? <Draft existing={chosen.draftId === existingId} actor={actor} key={editKey(actor, chosen)} memoryKey={editKey(actor, chosen)}
+      {...chosen} setDirty={setDirty} goToGoals={!!recovery} /> :
+      businessId && !businesses.length ? <p>这个账号的定位记录已不可用。</p> :
+        <Create actor={actor} businessId={businessId} created={created} />;
+  const content = typeof window !== 'undefined' && window.location.hostname === '127.0.0.1' && (chosen || !businessId)
+    ? <Pilot key={actor + (chosen?.draftId ?? '')} actor={actor} created={created}
+        target={chosen && { draftId: chosen.draftId, businessId: chosen.businessId }}>{fallback}</Pilot>
+    : fallback;
   return <section className={s.canvas} aria-label="定位资料">
     <header>
       <h2>梳理账号定位</h2><small>回答右边的问题，左边会自动填好</small>
@@ -138,9 +168,6 @@ function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof
         {choices.map((draft, index) => <option key={draft.draftId} value={draft.draftId}>{index + 1} · {draft.name}</option>)}
       </select>}
     </header>
-    {chosen ? <Draft existing={chosen.draftId === existingId} actor={actor} key={editKey(actor, chosen)} memoryKey={editKey(actor, chosen)}
-      {...chosen} setDirty={setDirty} goToGoals={!!recovery} /> :
-      businessId && !businesses.length ? <p>这个账号的定位记录已不可用。</p> :
-        <Create actor={actor} businessId={businessId} created={created} />}
+    {content}
   </section>;
 }

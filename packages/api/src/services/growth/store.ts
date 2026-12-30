@@ -5,6 +5,8 @@ import { basisDetail, type BasisDetailKey, cancelledRequest, preparation, platfo
   type WorkBasisCommand, type cancelAttempt, type resolveAttempt, type workBasisKey } from '../../shared/growth/workBasis';
 import { attemptPage, canvasResults, createdWork, fullReceipt, startPreview, workCanvas,
   type CanvasCommand, type WorkStart, type startCanvas, type receiptKey, type attemptKey } from '../../shared/growth/workCanvas';
+import { planCalendar, planReceipt, planReview, type planKey, type planLookup,
+  type PlanIntent, type PlanConfirmation } from '../../shared/growth/planChanges';
 import { readDayList, dayReceipt, type DayCommand } from '../../shared/growth/dayTasks';
 import type { z } from 'zod';
 import { reportStrategy, storedReportData } from '../report/strategy';
@@ -386,4 +388,29 @@ export async function readDayReceipt(db: Db, actor: string, input: { businessId:
   const { data, error } = await db.rpc('growth_day_receipt', { a: actor, b: input.businessId, req: input.requestId });
   if (error) throw refused('growth_day_receipt', error);
   return dayReceipt.nullable().parse(data);
+}
+
+export async function readPlan(db: Db, actor: string, input: z.output<typeof planKey>) {
+  const { data, error } = await db.rpc('growth_plan_calendar', { a: actor, b: input.businessId, sid: input.stageId });
+  if (error || data?.businessId !== input.businessId || data?.stageId !== input.stageId) throw refused('growth_plan_calendar', error);
+  return planCalendar.parse(data);
+}
+
+export async function previewPlan(db: Db, actor: string, input: PlanIntent) {
+  // Only return the public diff. The internal preview also contains the source snapshot.
+  const { data, error } = await db.rpc('growth_plan_review', { a: actor, p: input });
+  if (error || data?.businessId !== input.businessId) throw refused('growth_plan_review', error);
+  return planReview.parse(data);
+}
+
+export async function confirmPlan(db: Db, actor: string, input: PlanConfirmation) {
+  const { data, error } = await db.rpc('growth_plan_confirm', { a: actor, p: input });
+  if (error) throw refused('growth_plan_confirm', error);
+  return planReceipt.parse(data);
+}
+
+export async function readPlanReceipt(db: Db, actor: string, input: z.output<typeof planLookup>) {
+  const { data, error } = await db.rpc('growth_plan_receipt', { a: actor, b: input.businessId, req: input.requestId });
+  if (error) throw refused('growth_plan_receipt', error);
+  return planReceipt.nullable().parse(data);
 }

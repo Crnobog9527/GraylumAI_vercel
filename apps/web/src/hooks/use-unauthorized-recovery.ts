@@ -10,7 +10,7 @@ import {
   recordAutoRedirect,
   type UnauthorizedNoticeReason,
 } from '@/lib/auth-recovery';
-import { isSigningOut } from '@/lib/sign-out';
+import { isSigningOut, releasePositionWarnings } from '@/lib/sign-out';
 
 // Handles API calls rejected as unauthenticated (see decideUnauthorizedAction). Only one recovery
 // runs at a time; after a redirect or a notice it stays locked for the rest of the page load.
@@ -52,6 +52,7 @@ export function useUnauthorizedRecovery(
         return;
       case 'redirect':
         recordAutoRedirect(now);
+        releasePositionWarnings();
         window.location.assign(action.to);
         return;
       case 'notice':
@@ -63,6 +64,7 @@ export function useUnauthorizedRecovery(
   const relogin = useCallback(async () => {
     setRelogging(true);
     await supabase.auth.signOut().catch(() => undefined);
+    releasePositionWarnings();
     window.location.assign(buildLoginPath(window.location.pathname, window.location.search));
   }, [supabase]);
 
