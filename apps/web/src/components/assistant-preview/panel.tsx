@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUp, Feather, Square } from 'lucide-react';
+import { ArrowUp, Feather } from 'lucide-react';
 import { coachPreviewEnabled } from '@/lib/site-config';
 import s from './panel.module.css';
 
@@ -12,7 +12,7 @@ type Exchange = { question: string; reply: string };
 export type Values = Record<string,string>;
 type Suggestion = { source:string; values:Values };
 type Thread = {
-  draft:string; log:Exchange[]; interrupted?:string; values:Values; basis?:string;
+  draft:string; log:Exchange[]; failedQuestion?:string; values:Values; basis?:string;
   pending?:{id:string; question:string; source:string};
   options:Suggestion[]; selected:number; notice?:string;
 };
@@ -30,11 +30,6 @@ export function Conversations({children}: {children: ReactNode}) {
     return changes ? {...old,[key]:{...current,...changes}} : old;
   }),[]);
   return <Context.Provider value={{threads,update}}>{children}</Context.Provider>;
-}
-
-export function useHasUnsent() {
-  const store=useContext(Context);
-  return Object.values(store?.threads ?? {}).some(t=>t.draft || t.interrupted);
 }
 
 type Verdict = 'accept'|'decline';
@@ -64,9 +59,9 @@ export function useThread({actor,brand,work,platform,node,field,source}: Scope) 
 type Conversation = ReturnType<typeof useThread>;
 type Answer = {reply:string; options?:Values[]; proposal?:Values; values?:Values; verdict?:Verdict};
 type Props = {
-  chat: Conversation; role: string; subject: string; intro: string; quick: string[]; material: string;
+  chat: Conversation; role: string; subject: string; intro: string; quick: string[];
   answer: (text:string) => Answer | Promise<Answer>;
-  selector?: ReactNode; children?: ReactNode; placeholder?: string;
+  children?: ReactNode; placeholder?: string;
 };
 export function CoachPanel(props: Props) {
   return <ConversationPanel key={props.chat.key} {...props}/>;
@@ -85,26 +80,20 @@ export function Decision({chat,voice=false}: {chat: Conversation; voice?: boolea
   </div>;
 }
 
-function ConversationPanel({chat,role,subject,intro,quick,material,answer,selector,children,placeholder}:Props) {
+function ConversationPanel({chat,role,subject,intro,quick,answer,children,placeholder}:Props) {
   const {thread,change,source}=chat;
-  const {draft,log,interrupted,pending}=thread;
+  const {draft,log,failedQuestion,pending}=thread;
   const list=useRef<HTMLDivElement>(null);
-  const timer=useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // Leaving a node pauses its simulation. A late Promise cannot finish a cancelled or replaced request.
-  useEffect(()=>()=> {
-    clearTimeout(timer.current);
-    change(t=>t.pending ? {pending:undefined} : null);
-  },[change,source]);
+  // The response belongs to its original thread, even after navigation.
   useEffect(()=>{ if(list.current) list.current.scrollTop=list.current.scrollHeight; },[pending,log,thread.notice]);
 
   function send(text:string,typed=false) {
     const question=text.trim();
     if (pending || !question) return;
-    if (!navigator.onLine) { change({notice:'网络不可用，恢复连接后可重试。'}); return; }
-    if (text.length>1000) { change({notice:'每次最多 1000 字，请缩短后再发。'}); return; }
+    if (!navigator.onLine) { change({failedQuestion:question,notice:'网络不可用。'}); return; }
     const id=crypto.randomUUID();
-    change({...(typed && {draft:''}),pending:{question,id,source},interrupted:question,notice:undefined});
-    timer.current=setTimeout(async()=>{
+    change({...(typed && {draft:''}),pending:{question,id,source},failedQuestion:undefined,notice:undefined});
+    setTimeout(async()=>{
       try {
         if(!navigator.onLine) throw Error('offline');
         const result=await answer(question);
@@ -112,14 +101,14 @@ function ConversationPanel({chat,role,subject,intro,quick,material,answer,select
         change(t=>{
           if(t.pending?.id!==id) return null;
           const choices=result.options ?? (result.proposal && [result.proposal]);
-          return {pending:undefined,interrupted:undefined,notice:undefined,
+          return {pending:undefined,failedQuestion:undefined,notice:undefined,
             log:[...t.log,{question,reply:result.reply}],
             ...(choices && {options:choices.map(values=>({source,values})),selected:0}),
             ...(result.values && {values:result.values,basis:source}),
             ...(result.verdict && decide(t,source,result.verdict))};
         });
       } catch {
-        change(t=>t.pending?.id===id ? {pending:undefined,notice:'回复中断，可恢复本次提问。'} : null);
+        change(t=>t.pending?.id===id ? {pending:undefined,failedQuestion:question,notice:'没能发送。'} : null);
       }
     },550);
   }
@@ -128,25 +117,21 @@ function ConversationPanel({chat,role,subject,intro,quick,material,answer,select
     <div className={s.log} role="log" ref={list}>
       <p>{intro}</p>
       {log.map(({question,reply},i)=><div key={i}><p className={s.mine}>{question}</p><p>{reply}</p></div>)}
-      {pending && <><p className={s.mine}>{pending.question}</p><p role="status">正在准备模拟回复…</p></>}
+      {pending && <><p className={s.mine}>{pending.question}</p><p role="status">正在回复…</p></>}
+      {failedQuestion && draft.trim()!==failedQuestion && <p className={s.mine}>{failedQuestion}</p>}
       {thread.notice && <p role="status">{thread.notice}</p>}
-      {!pending && interrupted && <p>已暂停 · {interrupted}</p>}
-      {!pending && <div className={s.actions}>{interrupted ? <>
-        <button onClick={()=>send(interrupted)}>恢复提问</button>
-        <button onClick={()=>change({interrupted:undefined,notice:undefined})}>放弃提问</button>
-      </> : quick.map(q=><button key={q} onClick={()=>send(q)}>{q}</button>)}</div>}
+      {!pending && <div className={s.actions}>{failedQuestion ?
+        <button onClick={()=>send(failedQuestion,draft.trim()===failedQuestion)}>重试</button>
+        : quick.map(q=><button key={q} onClick={()=>send(q)}>{q}</button>)}</div>}
     </div>
-    {selector}
-    <fieldset disabled={!!pending || !!interrupted}>{children}</fieldset>
-    <details><summary>这次会带上哪些资料</summary>{material}</details>
+    <fieldset disabled={!!pending || !!failedQuestion}>{children}</fieldset>
     <div className={s.composer}>
       <textarea aria-label="给教练发消息" value={draft} placeholder={placeholder ?? '也可以用自己的话说…'}
         onChange={e=>change({draft:e.target.value})} onKeyDown={e=>{
-          if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(!interrupted) send(draft,true);}
+          if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(!failedQuestion) send(draft,true);}
         }}/>
-      <footer><span>模拟回复 · 0 积分</span>
-        {pending ? <button aria-label="取消回复" onClick={()=>{clearTimeout(timer.current);change({pending:undefined});}}><Square size={14}/></button>
-          : <button aria-label="发送" disabled={!draft.trim() || !!interrupted} onClick={()=>send(draft,true)}><ArrowUp size={18}/></button>}
+      <footer>
+        <button aria-label="发送" disabled={!!pending || !draft.trim() || !!failedQuestion} onClick={()=>send(draft,true)}><ArrowUp size={18}/></button>
       </footer>
     </div>
   </aside>;

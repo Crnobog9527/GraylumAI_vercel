@@ -88,8 +88,6 @@
 .page .layout { min-height:0; flex:1; height:auto; margin:12px; gap:12px }
 .page .layout:has(aside[aria-label="AI 教练"]) { grid-template-columns:178px minmax(0,1fr) clamp(340px,28vw,400px) }
 .page .reader { background:white; border:1px solid #e6e5e2; border-radius:16px }
-.chapter { display:flex; align-items:center; gap:8px; font-size:13px; margin:8px 14px }
-.chapter select { flex:1; min-width:0; border:1px solid #deddd9; padding:5px; border-radius:8px }
 .changes { max-height:20vh; overflow:auto; font-size:13px; margin-bottom:8px }
 .changes del, .changes ins { display:block; white-space:pre-line; padding:4px }
 .changes del { color:#75706b }

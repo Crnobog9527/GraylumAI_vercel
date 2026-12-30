@@ -14,7 +14,7 @@ import { reportBodyText } from '@repo/api/src/shared/reportData';
 import { ReportView } from '@/components/chat-display/report-view/report-view';
 import { trpc } from '@/trpc/client';
 import { createPortal } from 'react-dom';
-import { Conversations, previewOn, useHasUnsent } from '../../assistant-preview/panel';
+import { Conversations, previewOn } from '../../assistant-preview/panel';
 import { ReportCoach } from './report-coach';
 import { AccountReads, useDelayedRefresh } from '../account-reads';
 import { RestorePanel } from '../platform-position';
@@ -71,11 +71,13 @@ export function ReportHistory({ businessId }: { businessId: string }) {
   const actor = grant.data?.actor;
   const verified = !previewOn || (profile?.isFetchedAfterMount && (!profile.isError || retained) && profile.data?.id === actor);
   const authorized = verified && grant.isFetchedAfterMount && (!grant.isError || (previewOn && delayed)) && grant.data?.localSimulation && actor;
-  if (previewOn && open) {
+  if (previewOn) {
     const owner = authorized && actor ? actor : undefined;
-    return createPortal(<Conversations key={JSON.stringify([owner,businessId])}>
-      <ReportPage dismiss={dismiss} actor={owner} businessId={businessId}/>
-    </Conversations>,document.body);
+    return <Conversations key={JSON.stringify([owner,businessId])}>
+      {open ? createPortal(<ReportPage close={dismiss} actor={owner} businessId={businessId}/>,document.body)
+        : grant.isError ? <button ref={entry} className={s.entry} onClick={() => void grant.refetch()}>重试核对报告权限</button>
+        : owner && <button ref={entry} className={s.entry} onClick={()=>show(true)}><BookOpen size={15}/>报告与评审</button>}
+    </Conversations>;
   }
   if (!open && grant.isError) return <button ref={entry} className={s.entry} onClick={() => void grant.refetch()}>重试核对报告权限</button>;
   if (!authorized && !open) return null;
@@ -92,11 +94,7 @@ export function ReportHistory({ businessId }: { businessId: string }) {
   </>;
 }
 
-function ReportPage({dismiss,actor,businessId}:{dismiss:()=>void;actor?:string;businessId:string}) {
-  const unsent=useHasUnsent();
-  const close=useCallback(()=>{
-    if (!unsent || window.confirm('还有未发出或暂停的提问。关闭会丢弃这些内容，确定关闭吗？')) dismiss();
-  },[unsent,dismiss]);
+function ReportPage({close,actor,businessId}:{close:()=>void;actor?:string;businessId:string}) {
   useEffect(()=>{
     function escape(event:KeyboardEvent) {
       if(event.key==='Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode!==229 && !event.repeat) close();
@@ -170,7 +168,6 @@ type ReaderProps = {
 };
 
 function Reader({ version, onRestored, target, storageKey, actor, started, close, onFailure }: ReaderProps) {
-  const [chapter,selectChapter]=useState(0);
   const [reviewId, resume] = useState(() => saved(storageKey) ?? undefined);
   const [restoring, restore] = useState(false);
   const [rules, explain] = useState(false);
@@ -250,7 +247,7 @@ function Reader({ version, onRestored, target, storageKey, actor, started, close
   </section>
     {previewOn && <ReportCoach key={doc.versionId} actor={actor} brand={target.businessId}
       work={target.draftId} platform={doc.platform ?? 'shared'} source={doc.versionId} version={version}
-      body={reportBodyText(doc.body)} index={chapter} select={selectChapter}/>}
+      body={reportBodyText(doc.body)}/>}
   </>;
 }
 

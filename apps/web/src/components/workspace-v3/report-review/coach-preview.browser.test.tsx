@@ -43,7 +43,7 @@ const fixture = `
     window.swap=swap;
     const chat=useThread({actor,brand:'A',work:'cup',platform:'X',node:'draft',field:'title',source:'v1',...scope});
     window.chat=chat;
-    return h(CoachPanel,{chat,role:'编剧',subject:'标题',material:'合成',intro:'模拟',quick:[],answer:async text=>{
+    return h(CoachPanel,{chat,role:'编剧',subject:'标题',intro:'模拟',quick:[],answer:async text=>{
       if(text==='等待') await new Promise(resolve=>window.release=resolve);
       return {reply:'返回'+text,options:[{text:'一'},{text:'二'}]};
     }},h(Decision,{chat}));
@@ -88,17 +88,16 @@ for(const width of [1440,1280]) it('restricts report questions and previews to t
     await ui(page.locator('dialog textarea')).toHaveCount(0);
     await box.fill('只属于第一章');
     await page.evaluate('window.setAccountStatus(500)');
-    await page.getByText('为什么这样建议？').click();
-    await page.getByLabel('取消回复').waitFor();
+    await page.getByText('变现部分再展开',{exact:true}).click();
+    await ui(page.getByRole('log')).toContainText('正在回复');
     await ui(box).toHaveValue('只属于第一章');
-    await page.getByLabel('当前章节').selectOption('1');
-    await ui(box).toHaveValue('');
-    await page.getByText('写得更具体',{exact:true}).click();
+    await ui(page.getByLabel('当前章节')).toHaveCount(0);
+    await ui(page.getByRole('log')).toContainText('体验课');
+    await box.fill('内容方向写得更具体');await box.press('Enter');
     await ui(page.locator('ins')).toContainText('脱模');
     await page.getByText('不用',{exact:true}).click();
     await ui(page.locator('ins')).toHaveCount(0);
-    await page.getByLabel('当前章节').selectOption('0');
-    await ui(box).toHaveValue('只属于第一章');
+    await box.fill('只属于当前报告');
     await page.getByText('第 1 版',{exact:true}).click();
     await ui(box).toHaveValue('');
     await page.getByText('变现部分再展开').click();
@@ -124,7 +123,7 @@ it.each(['free','deny'])('shows no restricted report or coach for %s',async flag
   } finally {await close();}
 });
 
-it('keeps typing while waiting and restores a cancelled simulation without a write',async()=>{
+it('keeps typing while waiting and retries a failed question without a write',async()=>{
   const {page,errors,close}=await openTab(browser,html);
   try {
     await page.goto(ORIGIN+'/?voice');
@@ -132,8 +131,7 @@ it('keeps typing while waiting and restores a cancelled simulation without a wri
     await ui(page.getByLabel('发送',{exact:true})).toBeDisabled();
     await box.fill('更直接一点');await box.press('Enter');
     await box.fill('下一句');
-    await page.getByLabel('取消回复').click();
-    await page.getByText('恢复提问').click();
+    await ui(page.getByLabel('取消回复')).toHaveCount(0);
     await ui(page.locator('ins').first()).toContainText('直接');
     await ui(box).toHaveValue('下一句');
     await page.getByText('句子再短一点',{exact:true}).click();
@@ -144,6 +142,10 @@ it('keeps typing while waiting and restores a cancelled simulation without a wri
     await box.press('Enter');
     await ui(box).toHaveValue('下一句');
     await ui(page.getByRole('log')).toContainText('网络不可用');
+    await page.context().setOffline(false);
+    await page.getByRole('button',{name:'重试',exact:true}).click();
+    await ui(box).toHaveValue('');
+    await ui(page.getByRole('log')).toContainText('下一句');
     expect(errors).toEqual([]);
   } finally {await close();}
 },20000);
@@ -154,8 +156,9 @@ it('previews three answers and allows corrections without a voice account',async
     await page.goto(ORIGIN+'/?empty');
     for(const text of ['像和熟客聊天','短句，一句一件事','赋能、闭环']) await page.getByRole('button',{name:text}).click();
     await ui(page.getByText('文风草稿预览')).toBeVisible();
-    await page.getByText('重答语气和口吻').click();
-    await page.getByRole('button',{name:'爱开玩笑'}).click();
+    await ui(page.getByText(/重答/)).toHaveCount(0);
+    const box=page.getByLabel('给教练发消息');
+    await box.fill('语气改成爱开玩笑');await box.press('Enter');
     await ui(page.locator('dl')).toContainText('爱开玩笑');
     await ui(page.locator('dl')).toContainText('赋能、闭环');
     expect(errors).toEqual([]);
@@ -208,8 +211,8 @@ it('keeps each simulated conversation separate across all scope dimensions',asyn
     await ui(box).toHaveValue('只属于这个节点');
     await box.fill('a'.repeat(1001));
     await box.press('Enter');
-    await ui(page.getByRole('log')).toContainText('最多 1000 字');
-    await ui(box).toHaveValue('a'.repeat(1001));
+    await ui(page.getByRole('log')).toContainText('返回'+'a'.repeat(1001));
+    await ui(box).toHaveValue('');
   } finally {await close();}
 },20000);
 
