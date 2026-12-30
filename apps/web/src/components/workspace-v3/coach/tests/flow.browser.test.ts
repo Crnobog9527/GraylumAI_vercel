@@ -1359,7 +1359,7 @@ for(const width of [390,1280]){
       await ui(pay(p)).toBeEnabled();
       await p.waitForTimeout(250);
       expect(await pay(p).evaluate(el=>el.parentElement!.style.paddingTop)).toBe('');
-      expect(Math.abs((await marker.boundingBox())!.y-top)).toBeLessThan(90);
+      expect(Math.abs((await marker.boundingBox())!.y-top)).toBeLessThan(1);
     }finally{await close();}
   },12000);
 }
