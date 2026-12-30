@@ -86,6 +86,25 @@ it('deducts 18 December from the stage week without changing the original unoccu
   expect(card.changes.map(c=>[c.slotId,c.op])).toEqual([['7','edit'],['8','edit'],['9','skip'],['10','skip']]);
 });
 
+it.each([
+  ['preparing','已接手'], ['failed','已接手'], ['cancelled','已接手'],
+  ['scheduled','已排期或提交中'], ['pending','已排期或提交中'], ['cancelling','已排期或提交中'],
+  ['unknown','结果待核'], ['published','已发布'],
+] as const)('keeps the correct reason and dates for preparing alongside %s', (status, expected) => {
+  const base = six(2);
+  const row = base.slots[1];
+  const { options } = monthOptions(base);
+  row.platforms = ['youtube','x'];
+  row.publications = [
+    {platform:'youtube',simulated:false,status:'preparing'},
+    {platform:'x',simulated:false,status},
+  ];
+  for (const publications of [row.publications, [...row.publications].reverse()]) {
+    row.publications = publications;
+    expect(monthOptions(base)).toEqual({late:0, options, omitted:[row.title + ' · ' + expected]});
+  }
+});
+
 it.each([1,2,4])('applies the %i-per-week card exactly across all six-topic fixed subsets', limit => {
   for (let mask=0; mask<64; mask++) {
     const base = six(mask);

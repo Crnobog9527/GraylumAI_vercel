@@ -9,7 +9,7 @@ function fixedReason(row: Row) {
   const states = row.publications?.map(p => p.status) ?? [];
   if (states.includes('unknown')) return '结果待核';
   if (states.includes('published')) return '已发布';
-  if (states.some(v => v !== 'failed' && v !== 'cancelled')) return '已排期或提交中';
+  if (states.some(v => v !== 'preparing' && v !== 'failed' && v !== 'cancelled')) return '已排期或提交中';
   if (row.state === 'taken' || row.workId) return '已接手';
   return row.reason ? reason[row.reason] : '不可调整';
 }

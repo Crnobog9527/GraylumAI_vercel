@@ -31,6 +31,7 @@ const client = `
     const fixed=params.has('fixed')?1:-1;
     const titles=['开头先拍切面','客人故事','定价透明','过程揭秘','再谈定价','第二个故事'];
     slots=titles.map((title,i)=>({...initial,title,direction:titles[i%3],slotId:crypto.randomUUID(),
+      ...(i===fixed?{platforms:['youtube'],publications:[{platform:'youtube',simulated:false,status:'preparing'}]}:{}),
       state:i===fixed?'taken':'open',workId:i===fixed?crypto.randomUUID():null,plannedOn:'2026-12-'+(16+2*i)}));
   }
   const applyChange=c=>{
@@ -39,7 +40,7 @@ const client = `
   };
   trpc.useUtils=()=>({growth:{summary:{invalidate:async()=>status.calls.push('refresh')}},client:{growth:{
     planCalendar:{query:async()=>({...basis,lastChange,slots:(status.read=slots).map(s=>({...s,
-      reason:s.workId?'protected':s.state==='skipped'?'skipped':null,effective:s.reminderEnabled})),
+      reason:s.workId?'reminder_only':s.state==='skipped'?'skipped':null,effective:s.reminderEnabled})),
       goals:['instagram','youtube'].map(platform=>({platform,weeks:[1,1,1,1],ready:true,version:1})),
       days:Array.from({length:28},(_,i)=>{
         const date=new Date(Date.parse(facts.stage.startsOn)+86400000*i);
@@ -191,13 +192,19 @@ it.each([1440,1280])('matches the fixed-work preview, retry and calendar at %i',
     await page.goto(base+'?fixed');
     await page.getByText('看整个月', {exact:true}).click();
     await dialog.getByText('按剩下的时间重排').click();
+    await ui(dialog.getByRole('listitem').filter({hasText:'已接手，只能改提醒'})).toContainText('客人故事');
+    const keptSummary = dialog.getByText('保持原样的 1 条');
+    await keptSummary.click();
+    const kept = await keptSummary.locator('..').getByRole('paragraph').innerText();
     const original = await page.evaluate<Array<{slotId:string; title:string; direction:string}>>('planDemo.read');
     await ui(dialog).toContainText('12月16日、12月22日、12月24日');
     await click('预览每周 2 条');
     await ui(dialog).toContainText('整月重排 · 每周 2 条');
     await ui(dialog.getByText('已跳过，不再提醒',{exact:true})).toHaveCount(2);
-    await dialog.getByText('这次不补排 1 条 · 查看原因').click();
-    await ui(dialog).toContainText('客人故事 · 已接手');
+    const previewSummary = dialog.getByText('这次不补排 1 条 · 查看原因');
+    await previewSummary.click();
+    const preview = await previewSummary.locator('..').getByRole('paragraph').innerText();
+    expect({kept,preview}).toEqual({kept:'客人故事 · 已接手',preview:'客人故事 · 已接手'});
     const reviewed = await page.evaluate('planDemo.reviewed');
     expect(reviewed).toEqual([
       ...[2,3].map(i=>({op:'edit',slotId:original[i].slotId,revision:1,slot:{
