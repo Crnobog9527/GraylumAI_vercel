@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { it, expect } from 'vitest';
-import { coachScope, type ResolvedCoachScope } from './coachScope';
+import { coachScope, type ResolvedCoachScope } from './index';
 
 const id = (n:number) => '00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const common = { businessId:id(1), segmentId:id(2) };

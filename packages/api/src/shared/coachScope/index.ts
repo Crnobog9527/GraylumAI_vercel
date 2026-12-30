@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 // Standalone contract examples only. No route consumes these values. A view is a claim, never access authority.
 import { z } from 'zod';
-import { GROWTH_PLATFORMS } from './growth/platforms';
+import { GROWTH_PLATFORMS } from '../growth/platforms';
 
 const id = z.string().uuid();
 const revision = z.int().positive();
