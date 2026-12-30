@@ -1,9 +1,11 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { grantsOn } from './grants';
 import { libraryService } from './service';
 import { cleanupLibrary, cleanupOrphanPage } from './cleanup';
 import type { LibraryStorage } from './storage';
+vi.mock('./grants', () => ({ grantsOn: vi.fn(async () => true) }));
 vi.mock('../../middleware/securityChecks',()=>({checkRateLimitAsync:vi.fn()}));
 const a='11111111-1111-4111-8111-111111111111';
 const id='22222222-2222-4222-8222-222222222222';
@@ -167,7 +169,7 @@ it('lists without cleaning up: the cron and the write paths do that (ARCH-FIX A1
   expect(storage.remove).not.toHaveBeenCalled();
 });
 
-it('withholds thumbnails on missing ownership or deletion during conversion', async () => {
+it('withholds thumbnails on missing files or deletion during conversion', async () => {
   const service = libraryService(client,a,storage);
   deleted = true;
   await expect(service.thumbnail(id)).rejects.toThrow('LIBRARY_NOT_FOUND');
@@ -180,4 +182,30 @@ it('withholds thumbnails on missing ownership or deletion during conversion', as
     return {bytes,size:bytes.length,contentType:'image/png'};
   });
   await expect(service.thumbnail(id)).rejects.toThrow('LIBRARY_NOT_FOUND');
+});
+
+it('rejects thumbnails before document and storage access when the picker is disabled', async () => {
+  vi.mocked(grantsOn).mockResolvedValueOnce(false);
+  await expect(libraryService(client,a,storage).thumbnail(id)).rejects.toThrow('GROWTH_OFF');
+  expect(grantsOn).toHaveBeenCalledWith(client,a);
+  expect(rpc).not.toHaveBeenCalled();
+  expect(storage.inspect).not.toHaveBeenCalled();
+});
+
+it('serializes thumbnail reads across requests and releases the slot on failure', async () => {
+  const sharp = (await import('sharp')).default;
+  const bytes = await sharp({create:{width:4,height:8,channels:3,background:'white'}}).png().toBuffer();
+  let active = 0, peak = 0, count = 0;
+  vi.mocked(storage.inspect).mockImplementation(async () => {
+    peak = Math.max(peak, ++active);
+    await new Promise(resolve => setTimeout(resolve, 2));
+    active--;
+    if (++count === 1) throw new Error('offline');
+    return {bytes,size:bytes.length,contentType:'image/png'};
+  });
+  const results = await Promise.allSettled(Array.from({length: 21}, () => libraryService(client,a,storage).thumbnail(id)));
+  expect(peak).toBe(1);
+  expect(count).toBe(20);
+  expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(19);
+  expect(results[20]).toMatchObject({status:'rejected',reason:{code:'TOO_MANY_REQUESTS'}});
 });

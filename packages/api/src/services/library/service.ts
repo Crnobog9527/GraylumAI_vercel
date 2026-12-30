@@ -8,9 +8,23 @@ import { sweepLibrary } from './cleanup';
 import { pdfUpload } from './pdfUpload';
 import { wordUpload } from './wordUpload';
 import { libraryRecognition } from './recognition';
+import { grantsOn } from './grants';
 import { libraryRpc } from './rpc';
 import { scheduleErasureManifestSync } from '../accountErasure/offdbManifest';
 import { libraryStorage, type LibraryStorage } from './storage';
+
+// One full-resolution decode at a time per process, including concurrent tRPC batches.
+// Bound waiting work to one canvas of images. Never retain image bytes in the tail.
+let thumbnailTail = Promise.resolve();
+let pendingThumbnails = 0;
+async function withThumbnailSlot<T>(run: () => Promise<T>) {
+  if (pendingThumbnails >= 20) throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: 'LIBRARY_STORAGE_UNAVAILABLE' });
+  pendingThumbnails++;
+  const result = thumbnailTail.then(run);
+  thumbnailTail = result.then(() => undefined, () => undefined);
+  try { return await result; }
+  finally { pendingThumbnails--; }
+}
 
 type LibraryItem = {
   id: string; kind: 'document' | 'image' | 'audio' | 'video'; format: string | null;
@@ -84,23 +98,26 @@ export function libraryService(client: SupabaseClient, actorId: string, storage:
     },
     remove,
     async thumbnail(documentId: string) {
-      const doc = await read(documentId);
-      if (doc.kind !== 'image' || !['png', 'jpeg', 'webp'].includes(doc.format)) {
-        throw new TRPCError({ code: 'BAD_REQUEST', message: 'LIBRARY_TYPE' });
-      }
-      let jpeg: Buffer;
-      try {
-        const file = await storage.inspect(doc.path, 'thumbnail');
-        verifyHeader(doc.format, file.bytes.subarray(0, 12));
-        const sharp = (await import('sharp')).default;
-        jpeg = await sharp(file.bytes, { limitInputPixels: 40_000_000 })
-          .rotate().resize(256, 192, { fit: 'inside', withoutEnlargement: true })
-          .flatten({ background: '#f5f4f1' }).jpeg({ quality: 78 }).toBuffer();
-      } catch {
-        throw new TRPCError({ code: 'SERVICE_UNAVAILABLE', message: 'LIBRARY_STORAGE_UNAVAILABLE' });
-      }
-      await read(documentId);
-      return { jpeg: jpeg.toString('base64') };
+      if (!await grantsOn(client, actorId)) throw new TRPCError({ code: 'FORBIDDEN', message: 'GROWTH_OFF' });
+      return withThumbnailSlot(async () => {
+        const doc = await read(documentId);
+        if (doc.kind !== 'image' || !['png', 'jpeg', 'webp'].includes(doc.format)) {
+          throw new TRPCError({ code: 'BAD_REQUEST', message: 'LIBRARY_TYPE' });
+        }
+        let jpeg: Buffer;
+        try {
+          const file = await storage.inspect(doc.path, 'thumbnail');
+          verifyHeader(doc.format, file.bytes.subarray(0, 12));
+          const sharp = (await import('sharp')).default;
+          jpeg = await sharp(file.bytes, { limitInputPixels: 40_000_000 })
+            .rotate().resize(256, 192, { fit: 'inside', withoutEnlargement: true })
+            .flatten({ background: '#f5f4f1' }).jpeg({ quality: 78 }).toBuffer();
+        } catch {
+          throw new TRPCError({ code: 'SERVICE_UNAVAILABLE', message: 'LIBRARY_STORAGE_UNAVAILABLE' });
+        }
+        await read(documentId);
+        return { jpeg: jpeg.toString('base64') };
+      });
     },
     async signedUrl(documentId: string, preview: boolean) {
       const doc = await read(documentId);
