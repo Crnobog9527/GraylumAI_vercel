@@ -70,12 +70,15 @@ export function useWorkspaceLeaveGuard(dirty: boolean, pending: boolean, library
       // Account tabs already use write(). Global links can also leave the editor on the same path.
       if (!a || a.target === '_blank' || a.origin !== location.origin || a.hasAttribute('data-workspace-link')) return;
       if (!pending && a.pathname === '/app/library' && canReturn) {
+        if (!dirty) {
+          remember();
+          return;
+        }
         event.preventDefault();
         event.stopPropagation();
-        if (dirty && !window.confirm('在当前标签页暂存修改并前往资料库？返回后仍需保存稿件。')) return;
+        if (!window.confirm('在当前标签页暂存修改并前往资料库？返回后仍需保存稿件。')) return;
         if (!remember()) {
-          if (dirty) window.alert('无法暂存修改，请先保存稿件再前往资料库。');
-          else location.assign(a.href);
+          window.alert('无法暂存修改，请先保存稿件再前往资料库。');
           return;
         }
         // Force a fresh permission and canvas read on return, even with a cached Next route.

@@ -178,6 +178,10 @@ const fixture = `
       }
       return data;
     });
+    if (location.search.includes('profileTest')) {
+      const read = trpc.growth.canvas.useQuery;
+      trpc.growth.canvas.useQuery = key => ({...read(key),isError:!!window.refused});
+    }
     trpc.growth.schedulePreview = mutation(async input => ({
       previewHash:'hash',rows:input.changes.map(c => ({...c,platform:'x',active:true,selected:true,oldSchedule:null,oldOverrides:{},oldSource:{}}))
     }));
@@ -879,7 +883,7 @@ it('checks account before opening and keeps edits across a failed profile refres
   } finally { await close(); }
 }, 20000);
 
-it.each([401,403,'switch'])('drops the prior draft on focus refresh: %s', async outcome => {
+it.each([401,403,'switch','refused'])('drops the prior draft on focus refresh: %s', async outcome => {
   const { page, errors, close } = await openTab(browser, html, { summary });
   try {
     await page.goto(base + 'works&slot=old&profileTest=1');
@@ -888,9 +892,13 @@ it.each([401,403,'switch'])('drops the prior draft on focus refresh: %s', async 
     const body = page.getByRole('textbox',{name:'正文',exact:true});
     await body.fill('前一人的草稿');
     await page.evaluate(value => {
-      (window as unknown as {failProfile:(v:string|number)=>void}).failProfile(value);
+      if (value === 'refused') Reflect.set(window,'refused',true);
+      (window as unknown as {failProfile:(v:string|number)=>void}).failProfile(value === 'refused' ? 'switch' : value);
     },outcome);
-    if (outcome === 'switch') await ui(body).not.toHaveValue('前一人的草稿');
+    if (outcome === 'refused') {
+      await ui(page.getByRole('button',{name:'重新读取画布'})).toBeVisible();
+      await ui(body).toHaveCount(0);
+    } else if (outcome === 'switch') await ui(body).not.toHaveValue('前一人的草稿');
     else {
       await ui(retry).toBeVisible();
       await ui(body).toHaveCount(0);

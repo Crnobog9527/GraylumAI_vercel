@@ -43,6 +43,30 @@ beforeAll(async () => {
 }, 60000);
 afterAll(async () => { await browser?.close(); });
 
+it('restores the clean platform and node layout without blocking ordinary navigation', async () => {
+  const { page, close, errors } = await openTab(browser, html);
+  try {
+    const dialogs: string[] = [];
+    page.on('dialog', async d => { dialogs.push(d.message()); await d.dismiss(); });
+    await page.goto(href);
+    const target = page.getByRole('button',{name:/Instagram · v1/});
+    await target.click();
+    await page.getByText('只展开当前').click();
+    await page.evaluate(() => document.addEventListener('click', e => {
+      sessionStorage.normalLink = String(!e.defaultPrevented);
+    }, {once:true}));
+    await page.locator('#trip').click();
+    await page.waitForURL('**/app/library?**');
+    expect(await page.evaluate(() => sessionStorage.normalLink)).toBe('true');
+    await page.locator('#trip').click();
+    await page.waitForURL(href);
+    await ui(target).toHaveAttribute('aria-pressed','true');
+    await ui(page.getByText('只展开当前')).toHaveAttribute('aria-pressed','true');
+    expect(dialogs).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 18000);
+
 for (const scenario of ['return','actor','version','locked','removed','revoked']) it('keeps edits on a library trip: ' + scenario, async () => {
   const { page, close, errors } = await openTab(browser, html);
   try {

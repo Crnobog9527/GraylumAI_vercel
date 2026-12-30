@@ -27,7 +27,7 @@ const tabs = ['预览', '平台与版本', '同步', '回执'] as const;
 const locks = { historical: '已有发布记录，原稿只读', pending: '等待模拟结果', unknown: '结果待查',
   cancelling: '取消待确认', published: '模拟成功，原稿已锁定' };
 type Props = {
-  actor?: string; filter?: string;
+  actor?: string;
   focus?: { panel: 'draft' | 'receipt'; platform: string; publicationId?: string };
   day: string; io: CanvasIO; initial: CanvasData; readOnly: boolean; back: () => void; open: (id: string) => void;
 };
@@ -45,9 +45,9 @@ function CalendarEditor(props: Props) {
   return <Editor {...props} schedule={schedule}/>;
 }
 
-function Editor({ actor, filter, day, initial, focus, io, readOnly, back, open, schedule }: Props & { schedule?: ReturnType<typeof useDraftQuery> }) {
+function Editor({ actor, day, initial, focus, io, readOnly, back, open, schedule }: Props & { schedule?: ReturnType<typeof useDraftQuery> }) {
   const [data, setData] = useState(initial);
-  const key = tripKey(actor, initial, filter);
+  const key = tripKey(actor, initial);
   const [trip] = useState(() => readTrip(key, initial));
   const [picked, pick] = useState<string | undefined>(trip?.id);
   const scope = picked ?? (initial.view.targets.find(t => t.platform === focus?.platform)
@@ -115,7 +115,7 @@ function Editor({ actor, filter, day, initial, focus, io, readOnly, back, open, 
     current.current = true;
     return () => { current.current = false; };
   }, []);
-  const leave = useWorkspaceLeaveGuard(dirty, busy || basisBusy || !!retry, !dirty || basisDirty ? undefined :
+  const leave = useWorkspaceLeaveGuard(dirty, busy || basisBusy || !!retry, basisDirty ? undefined :
     () => rememberTrip(key, { id, active, all, collapsed, drafts, field: field.current }));
 
   useEffect(() => {
