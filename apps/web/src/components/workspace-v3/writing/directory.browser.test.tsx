@@ -61,6 +61,11 @@ beforeAll(async () => {
     if (location.search.includes('readonly')) trpc.user.getEntitlements.useQuery = () => answer({level:'free'});
   `;
   html = await buildWorkspacePage(client);
+  if (process.env.WORKSPACE_V3_SHOTS) {
+    const init = JSON.stringify({ testAccess: { enabled: true }, testSummary: summary });
+    await (await import('node:fs/promises')).writeFile(process.env.WORKSPACE_V3_SHOTS + '/works.html',
+      html.replace('<body>', '<body><script>Object.assign(window,' + init + ')</script>'));
+  }
   preview = await buildWorkspacePage(client, undefined, false, true);
   browser = await chromium.launch();
 },60000);

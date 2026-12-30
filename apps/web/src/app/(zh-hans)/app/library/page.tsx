@@ -15,6 +15,7 @@ import { useVersionMarks, VersionMark } from '@/components/fusion-review/Version
 import { platformName } from '@/components/publish-monitor/labels';
 import { useScanRecognition } from '@/hooks/use-scan-recognition';
 import { libraryTabFromParam, libraryTabParam, type LibraryTab } from './library-tab';
+import { LibraryDirectory } from './library-directory';
 import styles from './library.module.css';
 import { WorkspaceReturn } from './workspace-return';
 import { previousWorkspace } from '@/components/workspace-v3/library-route';
@@ -33,14 +34,14 @@ const ContentEditor = dynamic(() => import('@/components/opc/content-editor').th
 const PublishEntry = dynamic(() => import('../publish-monitor/publish/publish-entry').then(m => m.PublishEntry), { loading: panelLoading });
 const VersionCompare = dynamic(() => import('@/components/opc/version-compare').then(m => m.VersionCompare), { loading: panelLoading });
 
-const INTRO:Record<LibraryTab,string>={documents:'上传和管理你自己写的文章和参考资料。',
+const INTRO:Record<LibraryTab,string>={directory:'',documents:'上传和管理你自己写的文章和参考资料。',
  voice:'让 AI 教练学会你的说话习惯，写出来的稿子像你本人。',
  topics:'按平台和账号查看已采用选题、稿件和当前定位。',evidence:'AI 教练在对话里查过的公开数据和来源。'};
 
 type ContentVersion={id:string;title?:string|null;kind:'brief'|'script'|'storyboard'|'editing';version:number;status:'draft'|'final';body:string|null;contentAvailable:boolean;sourceContentId:string|null;executionId:string|null;requestId:string;createdAt:string};
-type Item={contentType?:string;workItemId:string;title:string;brief:string|null;day:string;createdAt?:string;lastActivityAt?:string;revision:number;sessionId:string;sourceAvailable:boolean;content:ContentVersion[];publication?:{revision:number;plannedDate:string|null;status:'unpublished'|'published';publishedDate:string|null;publishedVersion:number|null}};
+type Item={deleted?:boolean;archived?:boolean;contentType?:string;workItemId:string;title:string;brief:string|null;day:string;createdAt?:string;lastActivityAt?:string;revision:number;sessionId:string;sourceAvailable:boolean;content:ContentVersion[];publication?:{revision:number;plannedDate:string|null;status:'unpublished'|'published';publishedDate:string|null;publishedVersion:number|null}};
 type Account={projectId:string;platform:string;account:string;displayName?:string;strategyDraftId?:string|null;pendingStrategyDraftId?:string|null;sourceVersionId?:string|null;sourceVersion?:number|null;profile?:Record<string,{label?:string;value?:string;status?:string}>|null;stage:'unknown'|'starting'|'growing'|'mature';revision:number;items:Item[]};
-type Business={businessId:string;name:string;revision:number;sourceAvailable:boolean;accounts:Account[]};
+export type Business={businessId:string;name:string;revision:number;sourceAvailable:boolean;accounts:Account[]};
 type ViewState={search:string;selectedProject:string;scrollTop:number;statusFilter?:'all'|'new'|'draft'|'final'|'published';sortOrder?:'updated'|'created'|'scheduled';page?:number};
 const typeLabel:Record<string,string>={unknown:'类型待确认',article:'文章',image_text:'图文',video:'视频'};
 const stageLabel={unknown:'阶段待确认',starting:'起步期',growing:'发展期',mature:'成熟期'} as const;
@@ -139,7 +140,7 @@ export default function LibraryPage(){
   if(next!=='topics'){setTab(next);if(next==='documents')setDocumentsOpened(true);}},[]);
  function chooseTab(next:LibraryTab){
   setTab(next);if(next==='documents')setDocumentsOpened(true);const url=new URL(location.href);
-  const param=libraryTabParam(next);if(param)url.searchParams.set('tab',param);else url.searchParams.delete('tab');
+  const param=next==='topics'&&workspaceTarget?'topics':libraryTabParam(next);if(param)url.searchParams.set('tab',param);else url.searchParams.delete('tab');
   history.replaceState(history.state,'',url);
  }
  const [search,setSearch]=useState(''),[selectedProject,setSelectedProject]=useState(''),[statusFilter,setStatusFilter]=useState<'all'|'new'|'draft'|'final'|'published'>('all'),[sortOrder,setSortOrder]=useState<'updated'|'created'|'scheduled'>('updated'),[page,setPage]=useState(1),[error,setError]=useState(''),[returnHref,setReturnHref]=useState('/app/positioning'),[focusedItemId,setFocusedItemId]=useState(''),[hydrated,setHydrated]=useState(false);
@@ -149,8 +150,10 @@ export default function LibraryPage(){
  useEffect(()=>{const params=new URL(location.href).searchParams;const from=params.get('returnTo');
   const previous = !params.size || from===WORKSPACE_PATH ? previousWorkspace() : null;
   if (from && params.getAll('returnTo').length===1 && (from===WORKSPACE_PATH || from.startsWith(WORKSPACE_PATH+'?'))) {
+   if(!params.has('tab')&&!params.has('item'))setTab('directory');
    setWorkspaceTarget({target:from,previous});
   } else if (!params.size && previous) {
+   setTab('directory');
    setWorkspaceTarget({target:WORKSPACE_PATH,previous});
   }
   const target=from??sessionStorage.getItem('opc-work-return')??'';
@@ -228,13 +231,18 @@ export default function LibraryPage(){
   {workspaceTarget ? <WorkspaceReturn {...workspaceTarget} /> :
   <header className={styles.header}><h1>资料库</h1>{startNew?<Link href="/app/positioning">还没有进行中的工作，开始定位 →</Link>
    :<Link aria-label="返回当前工作" href={back}>返回当前工作 →</Link>}</header>}
-  <nav className={styles.tabs} role="tablist" aria-label="资料库分类">
+  {tab==='directory' ? <>
+   <QueryNotice error={library.error} loading={library.isPending} label="资料库" retry={()=>library.refetch()}/>
+   {libraryReady&&<LibraryDirectory businesses={businesses??[]} choose={chooseTab} target={workspaceTarget?.target}
+     report={account=>setStrategyAccount({...account,currentVersion:account.sourceVersion??undefined})}/>}
+  </> : <nav className={styles.tabs} role="tablist" aria-label="资料库分类">
+   <button type="button" role="tab" aria-selected={false} onClick={()=>chooseTab('directory')}>全部资料</button>
    <button type="button" role="tab" aria-selected={tab==='topics'} onClick={()=>chooseTab('topics')}>选题与稿件</button>
    <button type="button" role="tab" aria-selected={tab==='documents'} onClick={()=>chooseTab('documents')}>我的文档</button>
    <button type="button" role="tab" aria-selected={tab==='voice'} onClick={()=>chooseTab('voice')}>我的文风</button>
    <button type="button" role="tab" aria-selected={tab==='evidence'} onClick={()=>chooseTab('evidence')}>搜索记录</button>
-  </nav>
-  <p className={styles.intro}>{INTRO[tab]}</p>
+  </nav>}
+  {tab!=='directory'&&<p className={styles.intro}>{INTRO[tab]}</p>}
   {tab==='evidence'&&<div className={styles.evidencePane}><LibraryEvidence/></div>}
   {tab==='voice'&&<MyVoice onOpenDocuments={()=>chooseTab('documents')}/>}
   {documentsOpened&&<div className={styles.documentsPane} hidden={tab!=='documents'}>
