@@ -49,6 +49,7 @@ beforeAll(async () => {
           import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
           import {httpLink} from '@trpc/client'; import {trpc} from ${file('trpc/client.ts')};
           import ${file('app/globals.css')};
+          import {DocumentGrants} from ${file('components/library/document-grants.tsx')};
           import {MyVoice} from ${file('components/voice/my-voice.tsx')};
           import {ConnectionsPanel} from ${file('components/publish-monitor/ConnectionsPanel.tsx')};
           import TicketsPanel from ${file('components/profile/TicketsPanel.tsx')};
@@ -66,7 +67,7 @@ beforeAll(async () => {
           const which=new URLSearchParams(location.search).get('show');
           createRoot(document.getElementById('root')).render(h(trpc.Provider,{client,queryClient},
             h(QueryClientProvider,{client:queryClient},h('div',{style:{padding:'12px'}},
-              which==='voice'?h(MyVoice,{onOpenDocuments(){}}):which==='accounts'?h(Accounts):h(TicketsPanel,{user:{}})))));`;
+              which==='grants'?h(DocumentGrants):which==='voice'?h(MyVoice,{onOpenDocuments(){}}):which==='accounts'?h(Accounts):h(TicketsPanel,{user:{}})))));`;
       } }],
     build: { write: false, minify: false, cssCodeSplit: false, lib: { entry, name: 'ConfirmDialogTest', formats: ['iife'] } },
   });
@@ -90,7 +91,7 @@ type Server = {
   ticketReads: number;
 };
 
-async function open(show: 'voice' | 'accounts' | 'tickets') {
+async function open(show: 'grants' | 'voice' | 'accounts' | 'tickets') {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   const errors: string[] = [];
   const server: Server = { writes: [], failing: new Set(), gate: null, voiceDeleted: false, ticketClosed: false, ticketReads: 0 };
@@ -244,6 +245,51 @@ it('a ticket list that fails to load says so in a plain sentence, and 重新加�
   } finally { await page.close(); }
 }, 45000);
 
+it('更新自写文章后可手动按原范围重新授权，图片仍禁止重复确认', async () => {
+  const {page,start,errors} = await open('grants');
+  try {
+    await page.addInitScript(() => {
+      if (!crypto.randomUUID) Object.defineProperty(crypto,'randomUUID',{value:()=>String(Math.random())});
+    });
+    const writes:object[] = [];
+    const item = {businessId:'b1',mode:'shared',version:2,revision:1,targets:{},drafts:0,voices:1};
+    await page.route('**/api/trpc/library.*',route=>{
+      const procedure = new URL(route.request().url()).pathname.split('.').at(-1);
+      if (procedure==='grantEdit') {
+        writes.push(route.request().postDataJSON());
+        if (writes.length===1) {
+          item.version++;
+          return route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({
+            error:{message:'GROWTH_VERSION_CONFLICT',code:-32009,data:{code:'CONFLICT'}}})});
+        }
+      }
+      const data = procedure==='grantPage' ? {brands:[{id:'b1',name:'陶艺',accounts:[]}],items:[
+        {...item,id:'d1',kind:'document',filename:'文章'}, {...item,id:'d2',kind:'image',filename:'图片'}]} : true;
+      return route.fulfill({contentType:'application/json',body:JSON.stringify({result:{data}})});
+    });
+    await start();
+    await page.getByText(/管理自写文章/).click();
+    await page.getByText('图片 · 陶艺').click();
+    await ui(page.getByRole('button',{name:'确认授权',exact:true})).toBeDisabled();
+    await page.getByText('文章 · 陶艺').click();
+    const renew = page.getByRole('button',{name:'按原范围重新确认授权'});
+    page.once('dialog',dialog=>dialog.dismiss());
+    await renew.click();
+    expect(writes).toEqual([]);
+    page.once('dialog',dialog=>dialog.accept());
+    await renew.click();
+    await ui.poll(()=>writes.length).toBe(1);
+    expect(writes[0]).toMatchObject({id:'d1',businessId:'b1',version:2,revision:1,mode:'shared',targets:{}});
+    await ui(page.getByText(/当前内容版本：3/)).toBeVisible();
+    expect(writes).toHaveLength(1);
+    page.once('dialog',dialog=>dialog.accept());
+    await renew.click();
+    await ui.poll(()=>writes.length).toBe(2);
+    expect(writes[1]).toMatchObject({id:'d1',businessId:'b1',version:3,revision:1,mode:'shared',targets:{}});
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+},45000);
+
 it('我的文风只提交当前品牌勾选的文章，断线查回原请求，撤权不回退', async () => {
   const {page,errors,start} = await open('voice');
   try {
@@ -296,6 +342,7 @@ it('我的文风只提交当前品牌勾选的文章，断线查回原请求，�
     phase='revoked';
     await page.getByRole('button',{name:'重新读取授权'}).click();
     await ui(page.getByText(/文章授权已撤回/)).toBeVisible();
+    await ui(page.getByText(/目前没有可用的文风，写稿时不会使用文风/)).toBeVisible();
     await ui(page.getByRole('heading',{name:'当前文风'})).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally { await page.close(); }

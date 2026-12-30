@@ -120,15 +120,15 @@ function Selection({ scopeKey, state, accountNames, preview, submit, compare }: 
       <div className={styles.cardHead}>
         <h2>我的文风</h2>
         <label className={styles.switch}><input type="checkbox" checked={state.enabled} disabled={locked || !!candidate}
-          onChange={event => void send({ kind: 'enable', enabled: event.target.checked })} />写稿时使用我的文风</label>
+          onChange={event => void send({ kind: 'enable', enabled: event.target.checked })} />{current ? '写稿时使用我的文风' : '确认文风后用于写稿'}</label>
       </div>
       <p className={styles.hint}>本机模拟生成 · 仅统计所选文章并摘取原句，不扣积分。确认后才会更换当前文风，旧稿不变。</p>
       {current && <p>当前文风 · {brandName(current.businessId) ?? '原有文风'}</p>}
       {candidate && <p>预览文风 · {brandName(candidate.businessId) ?? '原有文风'}</p>}
       {reason && <p className={styles.note} role="status">{reason}</p>}
-      {!current && <p className={styles.note}>还没有可用的文风。</p>}
+      {!current && <p className={styles.note}>目前没有可用的文风，写稿时不会使用文风。</p>}
       {!state.enabled && current && <p role="status" className={styles.note}>已停用，当前文风和文章仍保留。</p>}
-      {state.needsUpdate && <p className={styles.note}>来源有变化，当前文风需要更新。你仍可以继续使用当前版。</p>}
+      {current && state.needsUpdate && <p className={styles.note}>来源有变化，当前文风需要更新。你仍可以继续使用当前版。</p>}
       {feedback('enable')}
     </section>
     {state.latest?.status === 'generating' && <section className={styles.panel}><p role="status">正在生成文风草稿…</p></section>}
