@@ -236,3 +236,131 @@ test('a refunded model with confirmed supplier expense keeps its actual cost and
   assert.equal(item.nominalUsd,'0');
   assert.equal(item.actualUsd,'0.01');
 });
+
+// Run the CLI projection against synthetic rows in memory. Adapt PostgreSQL syntax only,
+// leaving the joins, route selection, window partitions and task aggregation under test.
+async function exportCalls(turns) {
+  const { execFileSync } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const { DatabaseSync } = await import('node:sqlite');
+  const script = fileURLToPath(new URL('../prompt-cache-audit.mjs', import.meta.url));
+  const sql = execFileSync(process.execPath, [script, '--task-sql'], { encoding: 'utf8' })
+    .replaceAll('::text', '').replaceAll(" at time zone 'UTC'", '')
+    .replaceAll('bool_or(', 'max(').replaceAll('jsonb_array_elements(', 'json_each(')
+    .replaceAll("model_name #>> '{}'", () => "json_extract(model_name, '$')")
+    .replaceAll('jsonb_array_length(', 'json_array_length(')
+    .replaceAll(' ~ ', ' regexp ');
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.function('to_char', (date, format) => date?.slice(0, 7) ?? null);
+    db.function('regexp', (pattern, text) => Number(text != null && new RegExp(pattern).test(text)));
+    db.function('jsonb_typeof', value => {
+      if (value === null) return null;
+      const v = JSON.parse(value);
+      return Array.isArray(v) ? 'array' : v === null ? 'null' : typeof v;
+    });
+    db.exec(`attach ':memory:' as public;
+      create table public.turns(actor_id,id,policy,close_kind,charged_credits,absorbed_credits,opened_at);
+      create table public.turn_calls(actor_id,turn_id,seq,status,call_kind,model_id,usage,provider_id,
+        cost_pending,actual_usd,nominal_usd,dispatched_at);`);
+    const turn = db.prepare("insert into public.turns values ('private-user',?,?,'done',1,0,'2026-12-31')");
+    const call = db.prepare("insert into public.turn_calls values (?,?,?,?,?,?,?,?,0,?,?,'2026-12-31')");
+    for (const [i, [policy, calls]] of turns.entries()) {
+      turn.run(String(i), JSON.stringify({ taskId: 'private-task', taskKind: 'title', ...policy }));
+      for (const [j, c] of calls.entries()) {
+        call.run(c.actor ?? 'private-user', String(i), j + 1, c.status ?? 'ok', c.kind ?? 'model',
+          c.id === undefined ? primary : c.id, JSON.stringify(c.usage ?? {}),
+          c.provider ?? `private-ref-${i}-${j}`, c.cost, c.cost);
+      }
+    }
+    const rows = db.prepare(sql).all();
+    for (const row of rows) row.simulated = Boolean(row.simulated);
+    assert.doesNotMatch(JSON.stringify(rows), /private-/);
+    return rows;
+  } finally { db.close(); }
+}
+
+const primary = '00000000-0000-4000-8000-000000000001';
+const other = '00000000-0000-4000-8000-000000000002';
+const price = endpointTag => ({ version: 'nominal-v1', endpointTag });
+const one = tag => ({ modelId: primary, model: 'sample/chat', pricing: price(tag) });
+const mixed = { ...one('east'), models: { [primary]: 'sample/chat', [other]: 'sample/editor' },
+  pricings: { [primary]: price('east'), [other]: price('west') } };
+
+test('task SQL separates frozen routes, mixed models and roles before summing receipts', async () => {
+  const { taskAudit } = await import('../prompt-cache-audit.mjs');
+  const usage = { inputTokens: 100, cachedTokens: 20, cacheCreationTokens: 5 };
+  const rows = await exportCalls([
+    [mixed, [{ cost: '0.1', usage }, { id: other, cost: '0.2', usage },
+      { kind: 'decision', cost: '0.03', usage: { model: 'sample/decision' } },
+      { kind: 'tool', id: null, cost: '0.04', usage: { vendors: ['parallel'], subcalls: 1,
+        results: [{ route: 'parallel:search:fast', items: 1, body: 'private-body' }] } }]],
+    [one('west'), [{ cost: '0.5', usage: { inputTokens: 99 } }, { actor: 'foreign', cost: '99' }]],
+    [one('east'), [{ cost: '0.1', status: 'unusable', usage }]],
+  ]);
+  assert.deepEqual(rows.map(r => [r.kind, r.model, r.route]), [
+    ['model', 'sample/chat', 'frozen:east'], ['model', 'sample/editor', 'frozen:west'],
+    ['decision', 'sample/decision', null], ['tool', null, 'tool:parallel:search:fast'],
+    ['model', 'sample/chat', 'frozen:west'], ['model', 'sample/chat', 'frozen:east'],
+  ]);
+  const [task] = taskAudit([...rows, rows[0]]).tasks;
+  assert.equal(task.actualUsd, '0.97');
+  assert.equal(task.duplicates, 1);
+  assert.equal(task.attempts, 6);
+  assert.equal(task.callsByRoute.length, 5);
+  assert.equal(task.callsByRoute[0].actualUsd, '0.2');
+  assert.equal(task.callsByRoute[0].cache.readShare, 0.2);
+  assert.equal(task.callsByRoute[4].cache.readShare, null);
+});
+
+test('task SQL leaves missing, malformed and ambiguous evidence unknown without losing calls', async () => {
+  const { taskAudit } = await import('../prompt-cache-audit.mjs');
+  const row = { cost: '0.1', usage: { provider: 'unverified' } };
+  const rows = await exportCalls([
+    [{ model: 'sample/chat' }, [row]], [one('east'), [{ ...row, id: other }]],
+    [{ ...mixed, pricings: { [primary]: price('east') } }, [{ ...row, id: other }]],
+    [{ ...mixed, pricing: price('conflict') }, [row]],
+    [one(''), [row]], [one(456), [row]], [one({ name: 'private-value' }), [row]],
+    [one('abc?private-param'), [row]], [one('east'), [{ ...row, kind: 'decision' }]],
+    [one('east'), [{ kind: 'tool', id: null, cost: null, usage: { subcalls: 2, vendors: ['parallel'],
+      results: [{ route: 'parallel:search:fast' }, { route: 'parallel:search:advanced' }] } }]],
+    [one('east'), [{ kind: 'tool', id: null, cost: '0.1', usage: { results: {} } }]],
+    [one('east'), []],
+  ]);
+  assert.ok(rows.every(r => r.route === null));
+  assert.equal(rows[1].model, null);
+  const [task] = taskAudit(rows).tasks;
+  assert.equal(task.actualUsd, null);
+  assert.equal(task.knownUsd, '1');
+  assert.equal(task.missing, 2);
+});
+
+test('task SQL preserves simulated turn isolation and never treats a route as execution proof', async () => {
+  const { taskAudit } = await import('../prompt-cache-audit.mjs');
+  const row = { cost: '1', usage: { inputTokens: 10, cachedTokens: 5, cacheCreationTokens: 0 } };
+  const rows = await exportCalls([[one('east'), [{ ...row, provider: 'gen-sim-private-id' }, row]],
+    [one('east'), [row]]]);
+  assert.equal(rows[0].route, 'frozen:east');
+  const { tasks } = taskAudit(rows);
+  assert.deepEqual(tasks.map(t => [t.source, t.attempts, t.cache.readShare]), [['simulation', 2, null], ['real', 1, 0.5]]);
+});
+
+test('task SQL uses only the matching map entry and counts each tool receipt once', async () => {
+  const { taskAudit } = await import('../prompt-cache-audit.mjs');
+  const tool = (vendors, ...routes) => ({ kind: 'tool', id: null, cost: '0.01',
+    usage: { vendors, subcalls: routes.length, results: routes.map(route => ({ route })) } });
+  const path = '/youtube/web_v2/get_video_info_v2';
+  const rows = await exportCalls([[{ models: mixed.models, pricings: mixed.pricings }, [
+    { id: other, cost: '0.02' }, { cost: '0.03' },
+    tool(['tikhub'], path, path), tool(['firecrawl'], 'firecrawl:scrape:markdown'),
+    tool(['tikhub', 'parallel'], path, path), tool(['parallel'], path),
+    tool(['tikhub'], path, null), tool(['tikhub'], path + '?private-query'),
+  ]]]);
+  assert.deepEqual(rows.map(r => r.route), [
+    'frozen:west', 'frozen:east', 'tool:' + path, 'tool:firecrawl:scrape:markdown', null, null, null, null,
+  ]);
+  const [task] = taskAudit(rows).tasks;
+  assert.equal(task.attempts, 8);
+  assert.equal(task.knownUsd, '0.11');
+  assert.equal(task.callsByRoute.at(-1).attempts, 4);
+});

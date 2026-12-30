@@ -124,23 +124,60 @@ export function render(summary) {
 // --task-sql prints read-only, snapshot-local aliases. Do not combine ranks from independent exports.
 // Old turns lack task attribution. Never infer it from timing, model names, messages or a successful close.
 export function taskSql() {
-  return `select dense_rank() over(order by t.actor_id)::text actor, t.id::text turn,
-    case when nullif(t.policy->>'taskId','') is not null then
-      dense_rank() over(order by t.actor_id,t.policy->>'taskId')::text end task,
-    t.policy->>'taskKind' category,t.policy->>'taskOutcome' outcome,t.close_kind,
-    case when c.call_kind='decision' then c.usage->>'model' else coalesce(t.policy->'models'->>c.model_id::text,t.policy->>'model') end model,
-    c.usage->>'provider' route,t.policy->>'cacheState' temperature,
-    t.charged_credits charged,t.absorbed_credits absorbed,c.seq,c.status,c.call_kind kind,
-    c.cost_pending pending,c.actual_usd::text actual,c.nominal_usd::text nominal,
-    to_char(t.opened_at at time zone 'UTC','YYYY-MM') as opened_month,
-    to_char(c.dispatched_at at time zone 'UTC','YYYY-MM') as month,
-    case when c.provider_id is not null then dense_rank() over(order by c.provider_id)::text end provider,
-    bool_or(c.provider_id like 'gen-sim-%' or c.provider_id like 'gen-load-%')
-      over(partition by t.actor_id,t.id) simulated,
-    c.usage->>'inputTokens' input,c.usage->>'cachedTokens' read,c.usage->>'cacheCreationTokens' as write,
-    c.usage->>'outputTokens' output,c.usage->>'reasoningTokens' reasoning
+  // The price freezes the requested endpoint, not proof of which provider executed the request.
+  // Mentor turns can have both maps and a primary price. Never lend it to a missing map entry.
+  return `with evidence as (
+  select t.actor_id,t.id,t.policy,t.close_kind,t.charged_credits,t.absorbed_credits,t.opened_at,
+    c.seq,c.status,c.call_kind,c.cost_pending,c.actual_usd,c.nominal_usd,c.dispatched_at,c.provider_id,c.usage,
+    c.model_id::text as mid,
+    t.policy->'models'->(c.model_id::text) as mapped_model,
+    t.policy->'pricings'->(c.model_id::text) as mapped_price,
+    t.policy->'models' is not null or t.policy->'pricings' is not null as has_maps
   from public.turns t left join public.turn_calls c on c.actor_id=t.actor_id and c.turn_id=t.id
-  order by t.actor_id,t.id,c.seq;`;
+), attributed as (
+  select *,
+    case when call_kind='decision' then usage->'model'
+      when call_kind='model' and has_maps then mapped_model
+      when call_kind='model' and mid=policy->>'modelId' then policy->'model' end as model_name,
+    case
+      when call_kind <> 'model' then null
+      when has_maps and mid=policy->>'modelId' and (
+        policy->'model' is distinct from mapped_model or
+        policy->'pricing'->'endpointTag' is distinct from mapped_price->'endpointTag') then null
+      when has_maps then mapped_price
+      when mid=policy->>'modelId' then policy->'pricing'
+    end as price
+  from evidence
+)
+select dense_rank() over(order by actor_id)::text actor, id::text turn,
+    case when nullif(policy->>'taskId','') is not null then
+      dense_rank() over(order by actor_id,policy->>'taskId')::text end task,
+    policy->>'taskKind' category,policy->>'taskOutcome' outcome,close_kind,
+    case when jsonb_typeof(model_name)='string' then model_name #>> '{}' end model,
+    case
+      when call_kind='model' and jsonb_typeof(model_name)='string' and (model_name #>> '{}') <> ''
+        and jsonb_typeof(price->'endpointTag')='string'
+        and (price->>'endpointTag') ~ '^[a-z0-9][a-z0-9._/-]{0,127}$'
+        then 'frozen:' || (price->>'endpointTag')
+      -- One receipt can cover several tool subcalls. Keep its cost once, and label only a unanimous route.
+      when call_kind='tool' and jsonb_typeof(usage->'results')='array' and jsonb_typeof(usage->'vendors')='array' then
+        (select case when cast(count(*) as text)=usage->>'subcalls' and jsonb_array_length(usage->'vendors')=1
+          and count(value->>'route')=count(*) and min(value->>'route')=max(value->>'route')
+          and ((usage->'vendors'->>0='parallel' and min(value->>'route') in ('parallel:search:fast','parallel:search:advanced'))
+            or (usage->'vendors'->>0='firecrawl' and min(value->>'route')='firecrawl:scrape:markdown')
+            or (usage->'vendors'->>0='tikhub' and min(value->>'route') ~ '^/[a-z0-9_]+/[a-zA-Z0-9_/-]{1,100}$'))
+          then 'tool:' || min(value->>'route') end from jsonb_array_elements(usage->'results'))
+    end route,policy->>'cacheState' temperature,
+    charged_credits charged,absorbed_credits absorbed,seq,status,call_kind kind,
+    cost_pending pending,actual_usd::text actual,nominal_usd::text nominal,
+    to_char(opened_at at time zone 'UTC','YYYY-MM') as opened_month,
+    to_char(dispatched_at at time zone 'UTC','YYYY-MM') as month,
+    case when provider_id is not null then dense_rank() over(order by provider_id)::text end provider,
+    bool_or(provider_id like 'gen-sim-%' or provider_id like 'gen-load-%')
+      over(partition by actor_id,id) simulated,
+    usage->>'inputTokens' input,usage->>'cachedTokens' read,usage->>'cacheCreationTokens' as write,
+    usage->>'outputTokens' output,usage->>'reasoningTokens' reasoning
+  from attributed order by actor_id,id,seq;`;
 }
 
 // Unidentified tools and decisions can finish settlement with status unknown and no supplier amount.
