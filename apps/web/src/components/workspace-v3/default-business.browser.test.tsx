@@ -40,7 +40,7 @@ beforeAll(async () => {
 }, 60000);
 afterAll(async () => { await browser?.close(); });
 
-async function open({ width = 1280, actor = user, saved = a, ids = [a, b], search = '', denied = '', stale = 0, blocked = false } = {}) {
+async function open({ width = 1280, actor = user, saved = a, ids = [a, b], search = '', denied = '', stale = 0, failures = 0, late = false, blocked = false } = {}) {
   const tab = await openTab(browser, html, { width });
   const { page } = tab;
   await page.addInitScript(({ actor, saved, key, blocked }) => {
@@ -49,6 +49,7 @@ async function open({ width = 1280, actor = user, saved = a, ids = [a, b], searc
     if (saved) localStorage.setItem(key, saved);
     if (blocked) Object.defineProperty(window, 'localStorage', { get() { throw new Error('denied'); } });
     new MutationObserver(() => {
+      if (document.getElementById('root')?.textContent?.includes('暂时读不到当前账号的计划')) document.body.dataset.planError = '1';
       if (document.querySelector('[data-workspace-v3]')) document.body.dataset.shown = '1';
     }).observe(document, { childList: true, subtree: true });
   }, { actor, saved, key, blocked });
@@ -77,12 +78,14 @@ async function open({ width = 1280, actor = user, saved = a, ids = [a, b], searc
     const businessId = (input[index] ?? input)?.businessId;
     if (index >= 0) {
       plans.push(businessId);
-      if (businessId === a && stale === -1) await old.promise;
+      if (businessId === a && (stale === -1 || (late && plans.length === 1))) await old.promise;
     }
     if (paths.includes('workspaceV3.summary')) await first.promise;
     const data = paths.map(path => {
       const status = path === 'user.getEntitlements' && denied === 'member' ? 403
+        : path === 'growth.summary' && plans.length <= failures ? 500
         : path === 'growth.summary' && businessId === a && stale > 0 ? stale : 0;
+      if (status === 500) return { error: { message: 'temporary', code: -32603, data: { httpStatus: status, code: 'INTERNAL_SERVER_ERROR' } } };
       if (status) return { error: { message: 'refused', code: -32003, data: { httpStatus: status, code: 'FORBIDDEN' } } };
       return { result: { data: path !== 'growth.summary' ? answers[path] : {
         businessId, today, stage: { id: 's', number: 1, planRevision: 1, startsOn: today },
@@ -94,7 +97,7 @@ async function open({ width = 1280, actor = user, saved = a, ids = [a, b], searc
   });
   await page.goto(ORIGIN + '/app/workspace' + search);
   await expect.poll(() => calls).toContain('workspaceV3.summary');
-  return { ...tab, calls, plans, release: first.resolve, goal: page.getByText(/这一段的目标/),
+  return { ...tab, calls, plans, releasePlan: old.resolve, release: first.resolve, goal: page.getByText(/这一段的目标/),
     close: async () => { first.resolve(); old.resolve(); await tab.close(); } };
 }
 
@@ -113,7 +116,47 @@ for (const width of [1280, 390]) it('starts only the saved plan before admission
   } finally { await t.close(); }
 }, 15000);
 
-for (const stale of [-1, 0, 403, 404]) it('uses the fresh default despite the old read: ' + stale, async () => {
+for (const late of [false, true]) it('recovers once from an early 500, late response: ' + late, async () => {
+  const t = await open({ failures: 1, late });
+  try {
+    await expect.poll(() => t.plans).toEqual([a]);
+    t.release();
+    if (late) {
+      await expect.poll(() => t.calls).toContain('opc.library');
+      t.releasePlan();
+    }
+    await ui(t.goal).toBeVisible();
+    expect(t.plans).toEqual([a, a]);
+    expect(await t.page.locator('body').getAttribute('data-plan-error')).toBeNull();
+  } finally { await t.close(); }
+}, 15000);
+
+it('stops after one automatic retry and still lets the user retry', async () => {
+  const t = await open({ failures: 2 });
+  try {
+    await expect.poll(() => t.plans).toEqual([a]);
+    t.release();
+    await expect.poll(() => t.plans).toEqual([a, a]);
+    const error = t.page.getByRole('alert').filter({ hasText: '暂时读不到当前账号的计划' });
+    await ui(error).toBeVisible();
+    await error.getByRole('button', { name: '重试' }).click();
+    await ui(t.goal).toBeVisible();
+    expect(t.plans).toEqual([a, a, a]);
+  } finally { await t.close(); }
+}, 15000);
+
+for (const options of [{ stale: 403 }, { stale: 404 }, { saved: '', failures: 1 }, { search: '?business=' + a, failures: 1 }]) {
+  it('keeps the ordinary failure path for ' + JSON.stringify(options), async () => {
+    const t = await open(options);
+    try {
+      t.release();
+      await ui(t.page.getByText(/暂时读不到当前账号的计划/)).toBeVisible();
+      expect(t.plans).toEqual([a]);
+    } finally { await t.close(); }
+  }, 15000);
+}
+
+for (const stale of [-1, 0, 403, 404, 500]) it('uses the fresh default despite the old read: ' + stale, async () => {
   const t = await open({ ids: stale > 0 ? [b] : [b, a], stale });
   try {
     await expect.poll(() => t.plans).toEqual([a]);
@@ -165,12 +208,13 @@ it('forgets a deleted last business without waiting for its plan', async () => {
   } finally { await t.close(); }
 }, 15000);
 
-for (const denied of ['access', 'member']) it('keeps a completed plan hidden on refusal: ' + denied, async () => {
-  const t = await open({ denied });
+for (const denied of ['access', 'member']) for (const failures of [0, 1]) it('keeps a plan hidden on refusal: ' + denied + ', failures: ' + failures, async () => {
+  const t = await open({ denied, failures });
   try {
     await expect.poll(() => t.plans).toEqual([a]);
     t.release();
     await ui(t.page.getByText(denied === 'access' ? 'NOT_FOUND' : '当前账号没有访问权限。')).toBeVisible();
     expect(await t.page.locator('body').getAttribute('data-shown')).toBeNull();
+    expect(t.plans).toEqual([a]);
   } finally { await t.close(); }
 }, 15000);

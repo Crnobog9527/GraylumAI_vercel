@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { createContext, useMemo, type ReactNode } from 'react';
+import { createContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { isTransientReadError } from '@/trpc/read-retry';
 import { trpc } from '@/trpc/client';
 import { useDelayedRefresh, useGoalReads, useNavigationRefresh } from './account-reads';
 import { DirectoryReads, useWorkLibrary, WorkLibrary } from './directory-reads';
@@ -37,10 +38,23 @@ export function PlanReads({ businessId, view, admitted, speculative, children }:
   const { membership, profile, brands, grant } = useGoalReads();
   const plan = usePlan(businessId, editing, speculative);
   const { query, library } = plan;
+  // PlanReads is keyed by business. A miss mounts a fresh, ordinary read. On a hit,
+  // wait for both admission and the speculative result, in either order.
+  const [opening, setOpening] = useState(speculative ? 'prefetch' : 'done');
+  const settled = opening === 'prefetch' && admitted && !speculative && query.isFetchedAfterMount;
+  const retry = settled && query.isError && isTransientReadError(query.error);
+  const { refetch } = query;
+  useEffect(() => {
+    if (!settled) return;
+    if (!retry) return setOpening('done');
+    setOpening('retrying');
+    void refetch({ cancelRefetch: false }).then(() => setOpening('done'));
+  }, [settled, retry, refetch]);
+
   const visit = view ? view.tab + ':' + view.platform : '';
   useNavigationRefresh(visit, [membership, profile, brands, grant, query, library]);
   const facts = query.isFetchedAfterMount && query.data?.businessId === businessId ? plan.facts : undefined;
-  const content = !query.isFetchedAfterMount && !query.isError
+  const content = retry || opening === 'retrying' || (!query.isFetchedAfterMount && !query.isError)
     ? <WorkspaceLoading label="正在读取目标和计划…" /> : children;
   return <Plan.Provider value={plan}>
     <WorkLibrary.Provider value={library}>
