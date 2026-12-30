@@ -38,6 +38,28 @@ const fixture = `
     };
     const media = new URLSearchParams(location.search).get('media');
     const library = media ? {
+      preview:{mutate:async ({documentId}) => {
+        if(documentId==='釉' && !window.retried) {
+          window.retried=true;
+          throw Error('expired');
+        }
+        return {url:document.createElement('canvas').toDataURL()};
+      }},
+      download:{mutate:async () => {
+        const canvas=document.createElement('canvas');
+        const ctx=canvas.getContext('2d');
+        const stream=canvas.captureStream(20);
+        const recorder=new MediaRecorder(stream,{mimeType:'video/webm'});
+        const clip=new Promise(resolve=>recorder.ondataavailable=e=>resolve(URL.createObjectURL(e.data)));
+        recorder.start();
+        ctx.fillRect(0,0,100,100);
+        await new Promise(resolve=>setTimeout(resolve,150));
+        ctx.clearRect(0,0,100,100);
+        await new Promise(resolve=>setTimeout(resolve,150));
+        recorder.stop();
+        stream.getTracks().forEach(track=>track.stop());
+        return {url:await clip};
+      }},
       grantPage:{query:async () => ({
         items:['泥','釉'].map(id=>({id,filename:id,version:1,revision:0,accessRevision:0,businessId:null})),
         brands:[{id:businessId,name:'花园',accounts:[{id:'ac',name:'小花',platform:'x'}]}],more:false,
@@ -564,6 +586,15 @@ it.each(['image_text','video'])('orders %s and saves explicit claims once after 
     const video = form === 'video';
     const button = (name:string) => page.getByRole('button',{name,exact:true});
     await button(video?'选成片':'选图片').click();
+    if (video) {
+      await button('播放 泥').click();
+      await page.waitForFunction(() => (document.querySelector('video')?.currentTime ?? 0) > 0);
+    } else {
+      await button('预览失败，重试 釉').click();
+      await page.waitForFunction(() => ['泥','釉'].every(name =>
+        Array.from(document.images).some(img => img.alt === name && img.naturalWidth > 0)));
+    }
+    expect(await page.evaluate('window.sent')).toBeUndefined();
     await button('选择 泥 · 未归属').click();
     await button((video?'替换为':'选择')+' 釉 · 未归属').click();
     if (!video) await button('上移').click();

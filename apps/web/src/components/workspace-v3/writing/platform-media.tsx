@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { CanvasCommand, CanvasData } from '@repo/api/src/shared/growth';
 import type { GrantPage } from '@repo/api/src/shared/libraryGrants';
 import { PLATFORMS } from '../platforms';
@@ -22,6 +22,44 @@ export function prepareMedia(input: Extract<CanvasCommand, {op:'save'}>) {
     return copy;
   })};
   return { command, claims, confirmed:true as const };
+}
+
+export function MediaPreview({ io, id, video, name }: {
+  io: NonNullable<CanvasIO['media']>; id: string; video: boolean; name: string;
+}) {
+  const placeholder = useRef<HTMLSpanElement>(null);
+  const [attempt, start] = useState(0);
+  const [url, setUrl] = useState<string>();
+  const [failed, fail] = useState(false);
+  const read = useEffectEvent(() => io.preview(id, video));
+  useEffect(() => {
+    if (!attempt) {
+      if (video || !placeholder.current) return;
+      const observer = new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting)) start(1);
+      }, { rootMargin: '180px' });
+      observer.observe(placeholder.current);
+      return () => observer.disconnect();
+    }
+    let active = true;
+    read().then(result => {
+      if (active) setUrl(result.url);
+    }).catch(() => {
+      if (active) fail(true);
+    });
+    return () => { active = false; };
+  }, [attempt, id, video]);
+
+  if (!attempt && !video) return <span ref={placeholder} className={s.thumbnail} />;
+  if (!attempt || failed) return <button type="button" onClick={() => {
+    setUrl(undefined);
+    fail(false);
+    start(n => n + 1);
+  }}>{failed ? '预览失败，重试' : '播放'} {name}</button>;
+  if (!url) return <small className={video ? undefined : s.thumbnail}>读取预览中…</small>;
+  if (video) return <video className={s.player} aria-label={name} controls playsInline autoPlay
+    src={url} onError={() => fail(true)} />;
+  return <img className={s.thumbnail} src={url} alt={name} referrerPolicy="no-referrer" onError={() => fail(true)} />;
 }
 
 export function MediaPicker({ data, target, io, assets, update }: {
@@ -67,10 +105,13 @@ export function MediaPicker({ data, target, io, assets, update }: {
           accountId:target.accountId, platform:target.platform, label:name,
           ...(unclaimed && {grant:{name,destination,id:item.id,version:item.version,revision:item.revision}}),
         };
-        return <button key={item.id} disabled={busy || assets.length >= 20 || assets.some(a => a.id === item.id)}
-          onClick={() => update(video ? [asset] : [...assets,asset])}>
-          {video && assets.length ? '替换为' : '选择'} {name} · {unclaimed ? '未归属' : '已授权'}
-        </button>;
+        return <div className={s.list} key={item.id + ':' + item.version}>
+          <MediaPreview io={io} id={item.id} video={video} name={name} />
+          <button disabled={busy || assets.length >= 20 || assets.some(a => a.id === item.id)}
+            onClick={() => update(video ? [asset] : [...assets,asset])}>
+            {video && assets.length ? '替换为' : '选择'} {name} · {unclaimed ? '未归属' : '已授权'}
+          </button>
+        </div>;
       })}</div>
     </>}
   </div>;
