@@ -21,6 +21,7 @@ import { fastSearchOnly, researchRuntimeTools } from '../research/researchRuntim
 import { frozenResearchConfig, RESEARCH_RESULT_RESERVE_BYTES, type FrozenResearchTurn } from '../research/researchTurn';
 import type { RuntimeTool } from '../agent/runner';
 import type { ConfigurationRows } from '../settings/settingsRows';
+import { BENCHMARK_BATCH as BATCH } from '../resume';
 import { TurnStop } from '../call';
 import { acquireSlot, type CounterStore } from '../limiter';
 import { turnResearchStore, type PreparedResearch } from './benchmarkStore';
@@ -42,7 +43,7 @@ const FREE: readonly string[] = ['propose_keywords', 'propose_more_candidates'];
 /** A finished round is not searched again (its lookups were paid for): the model is pointed at its card instead. */
 const ROUND_FINISHED = toolEnvelope({ status: 'ok', reason: 'ROUND_ALREADY_COMPLETED',
   nextStep: '这一轮已经搜完，候选卡已经给过用户。请用户在卡上确认；要更多候选用 propose_more_candidates，要换方向就提新的关键词。' });
-const BATCH = 5, LOOKUP_MS = 30_000;
+const LOOKUP_MS = 30_000;
 /** Rows of the one paid tool call: the largest configurable allowance (RUN_MAX_CALLS - 3 = 29) in batches. */
 export const BENCHMARK_ROWS = 6;
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -97,7 +98,7 @@ export function turnBenchmarkTools(input: BenchmarkToolsInput) {
   const multiplier = highestMultiplier(policies);
   const [rowUpper] = paidToolBounds(policies, BENCHMARK_ROWS, BATCH * BENCHMARK_ROWS, multiplier);
   let row: ToolRow | undefined, rows = 0, active = { name: '', args: '' }, vendor: ResearchVendor = 'tikhub';
-  let release: (() => Promise<void>) | undefined, reported = 0;
+  let release: (() => Promise<void>) | undefined, reported = turnStore.operations().length;
   // Each receipt keeps the operations settled since the last one.
   const settle = async () => {
     if (!row) return;

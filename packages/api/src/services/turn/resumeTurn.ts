@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { admitCoach, coachScope } from '../coachAccess';
+import { pausedCoach, resumeScope } from './coachPause';
+import { admitCoach } from '../coachAccess';
 import { z } from 'zod';
 import { runChatTurn, type ChatDeps } from './chat';
 import { turnDatabase, TurnDatabaseError } from './db';
@@ -21,13 +22,6 @@ const saved = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('mentor'), moduleId: z.string(), stepId: z.string(), text: z.string(), organizeAfter: z.boolean(),
     answer: mentorAnswer.optional(), researchRefreshId: z.string().optional() }),
 ]);
-
-export const resumeScope = coachScope.extend({ moduleId: z.string().uuid(), stepId: z.string().min(1).max(128) });
-const pausedCoach = z.object({
-  kind: z.literal('mentor'), moduleId: z.string().uuid(), stepId: z.string(), text: z.string(),
-  notes: z.boolean().optional(), preview: z.string().optional(), organizeAfter: z.literal(true),
-  answer: mentorAnswer.optional(), coach: coachScope, requestId: z.string().uuid(),
-}).strict();
 
 // resumeRead verifies actor, active session and credit pause. turn_open repeats that under lock.
 // Bind the frozen input to the page AND today's registration, step and version. Never take replacement text.

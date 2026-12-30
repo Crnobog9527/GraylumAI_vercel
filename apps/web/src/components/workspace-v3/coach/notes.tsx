@@ -62,6 +62,7 @@ export function Notes({ session, confirmBlocked, verify }: { session: Session; c
           </div>)}
         {!done && update && <div className={s.update}>
           <p>待核对的新建议</p><p>{update.value}</p>
+          <PauseWarning session={session} />
           <div className={s.links}>
             <button type="button" disabled={locked} onClick={() => resolve(id, update, 'ignore')}>保留原文</button>
             <button type="button" disabled={locked} onClick={() => resolve(id, update, 'accept')}>采用新建议</button>
@@ -80,12 +81,17 @@ export function Notes({ session, confirmBlocked, verify }: { session: Session; c
         </label>
       </> : <p role="status">已确认这一步，笔记已保存。</p>}
     </div>}
-    {session.paused && !session.changed && !done && <p className={s.hint}>保存修改或确认步骤后，原回复无法继续，需等暂停满 24 小时才能再发。</p>}
     {ready && !edit && (session.paused || (!live && !session.blocked)) && <div id="coach-confirm" className={s.update}>
+      <PauseWarning session={session} />
       {confirmBlocked ? <p>请先核对对标来源，回到当前步骤后确认。</p> : session.canConfirm ? <button type="button" disabled={disabled} className={s.primary}
       onClick={() => confirm(verify)}>核对无误，确认这一步</button>
         : <p>七项已齐。确认服务尚未接入，暂不能确认。</p>}</div>}
   </section>;
+}
+
+export function PauseWarning({ session }: { session: Session }) {
+  return session.paused && !session.changed && !session.done
+    ? <p className={s.hint}>保存、采用更正或确认后，原回复无法继续。已保存的回复按原规则扣积分，没交付的不扣。</p> : null;
 }
 
 function Editor({ session, edit, title, latest }: { session: Session; edit: Edit; title: string; latest: number }) {
@@ -99,7 +105,8 @@ function Editor({ session, edit, title, latest }: { session: Session; edit: Edit
     <label><input type="checkbox" checked={edit.defer} disabled={session.busy === '正在保存笔记…'}
       onChange={e => update({ defer: e.target.checked })} />
       暂缓这一项，请在上面说明原因</label>
-    <small>{edit.text.length} / 400 字 · 保存不会发送消息或扣积分</small>
+    <small>{edit.text.length} / 400 字 · {session.paused ? '保存不会发起新对话' : '保存不会发送消息或扣积分'}</small>
+    <PauseWarning session={session} />
     <div className={s.links}>
       {stale ? <button type="button" disabled={disabled} onClick={() => update({ version: latest })}>对照后保留我的输入</button>
         : <button type="button" className={s.primary} disabled={disabled || !edit.text.trim() || edit.text.length > 400}

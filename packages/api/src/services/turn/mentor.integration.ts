@@ -1748,17 +1748,240 @@ async function coachFixture() {
     const b = (await read())!.bound!;
     return { ...who, projectId:b.projectId, roundId:b.roundId, version:b.version };
   };
-  const request = (body:object, provider: ReturnType<typeof transport>['fn']) => withCatalogRequest(async () => {
+  const request = (body:object, provider: ReturnType<typeof transport>['fn'], research = tiktokVendors()) => withCatalogRequest(async () => {
     const response=await handleTurnRequest(new Request('http://127.0.0.1:5012/api/turn',{method:'POST',body:JSON.stringify(body)}),{
       authenticate:async()=>f.actor,rateLimited:async()=>false,userClient:()=>f.user,
       databaseHost:{declared:new URL(url).host,actual:new URL(url).host},
       screen:async()=>({blocked:false}),handReview:()=>{},
-      chat:{admin:f.admin,clients:turnClients(f.admin),slots,transport:provider,research:tiktokVendors(),newWork:{message:admit,calls:admit}} as never,
+      chat:{admin:f.admin,clients:turnClients(f.admin),slots,transport:provider,research,newWork:{message:admit,calls:admit}} as never,
     });
     return {status:response.status,result:await response.text()};
   });
   return {f,read,scope,access,setPilot,request};
 }
+
+it.each(['normal','overdue','edit'])('RUNTIME: workspace coach pilot changed benchmark pause after five queries (%s)', async scenario => {
+  try {
+    const { f, scope, request } = await coachFixture();
+    const service = opcService(f.user, f.admin, undefined, f.actor);
+    const current = await service.read(f.draftId), info = current.information['step-0'], bound = await scope();
+    const values = Object.fromEntries(info.schema.map((field:{id:string}) =>
+      [field.id, {status:'confirmed',nature:'fact',value:'Synthetic bakery'}]));
+    const confirmed = await service.confirmStep({ draftId:f.draftId, sessionId:f.session, moduleId:f.moduleId, stepId:'step-0',
+      projectId:bound.projectId, roundId:bound.roundId, requestId:randomUUID(), expectedVersion:bound.version,
+      expectedReviewVersion:current.snapshot.steps['step-0'].reviewVersion, baseline:info.values??{}, updates:{}, values, upstream:{} });
+    expect(confirmed.ok).toBe(true);
+    await researchOn();
+    const links = ['aa_one', 'bb_two', 'cc_three'];
+    // The first reply plus the first five-query hold fit, but a second batch cannot start.
+    const sent: string[] = [];
+    await db.query('update profiles set credits=31 where id=$1', [f.actor]);
+    const research = tiktokVendors(async call => { sent.push(call.account + ':' + call.kind); });
+    const t = transport(async (body, n) => {
+      if (body.model === ORGANIZER) return organized('gen-org-' + n, JSON.stringify({ inputKind: 'answer', patches: [], notes: [] }));
+      if (n === 1) return toolCall('gen-reply-1', 'benchmark_fetch', { accounts: links.map(account => ({ platform: 'tiktok', account })),
+        source: { kind: 'user_message', messageId: null } });
+      return prose('gen-reply-' + n, 'Checked.');
+    });
+    const coach = await scope(), stepId = 'step-1', sessionId = f.session, moduleId = f.moduleId;
+    const text = 'Check ' + links.map(a => 'https://www.tiktok.com/@' + a).join(' ');
+    const first = await request({ kind: 'mentor', organizeAfter: true, sessionId, moduleId, stepId, text,
+      requestId: randomUUID(), coach }, t.fn, research);
+    expect(first.result, first.result).toContain('TURN_PAUSED_FOR_CREDITS');
+    expect(sent).toHaveLength(5);
+    const { id: resumeOf } = (await db.query("select id::int id from turns where actor_id=$1 and state='paused'", [f.actor])).rows[0];
+    // Recovery has not claimed this pause yet. The preparation window may already exclude its raw batches.
+    if (scenario === 'edit') {
+      const { opcRouter } = await import('../../routers/opc');
+      const info = (await service.read(f.draftId)).information[stepId];
+      const values = Object.fromEntries(info.schema.map((field:{id:string}) =>
+        [field.id,{status:'confirmed',nature:'fact',value:'New positioning'}]));
+      const caller = opcRouter.createCaller({headers:new Headers(),user:{id:f.actor},isEmailVerified:true,hasSupabaseAdminPrivileges:true,
+        supabase:f.user,supabasePublic:f.user,supabaseAdmin:f.admin} as never);
+      await withCatalogRequest(()=>caller.information({draftId:f.draftId,stepId,expectedVersion:coach.version,requestId:randomUUID(),values}));
+      const ended = await db.query(`select t.delivered,t.charged_credits,s.active_turn_id from turns t
+        join runtime_sessions s on t.session_id=s.id where t.id=$1`,[resumeOf]);
+      expect(ended.rows).toEqual([{delivered:false, charged_credits:0, active_turn_id:null}]);
+      expect(await credits(f.actor)).toBe(31);
+      expect(sent).toHaveLength(5);
+      expect(t.bodies.map(b => b.model)).toEqual([MENTOR]);
+      return;
+    }
+    if (scenario === 'overdue') await db.query("update turns set opened_at=now()-interval '25 hours',updated_at=now()-interval '24 hours 1 second' where id=$1", [resumeOf]);
+    await db.query('update profiles set credits=credits+1000 where id=$1', [f.actor]);
+    const resume = () => request({ kind: 'resume', sessionId, requestId: randomUUID(), resumeOf,
+      coach: { ...coach, moduleId, stepId } }, t.fn, research);
+    const race = await Promise.all([resume(), resume()]);
+    expect(race.filter(r => r.result.includes('"type":"result"')), JSON.stringify(race)).toHaveLength(1);
+    expect(sent).toHaveLength(6);
+    expect(new Set(sent).size).toBe(6);
+    expect(t.bodies.map(b => b.model)).toEqual([MENTOR, MENTOR, ORGANIZER]);
+    expect((await db.query('select account from research_benchmarks where session_id=$1 order by account', [sessionId])).rows.map(r => r.account)).toEqual(links);
+    const rows = (await db.query(`select (c.usage->>'subcalls')::int n,t.charged_credits,t.policy->'limits' limits,t.policy->'carriedCredits' carried from turn_calls c
+      join turns t on t.id=c.turn_id where t.actor_id=$1 and c.call_kind='tool' order by t.id`, [f.actor])).rows;
+    expect(rows.map(r => r.n)).toEqual([5, 1]);
+    expect(rows[0].charged_credits).toBe(0);
+    expect(rows[1].limits.toolRows).toBe(rows[0].limits.toolRows - 1);
+    expect(rows[1].limits.model).toBeLessThanOrEqual(rows[0].limits.model - 1);
+    expect(rows[1].carried).toBeGreaterThan(0);
+    const costs = await db.query(`select ceil((t.policy->>'q')::numeric * sum(c.nominal_usd*c.multiplier))::int cost
+      from turns t join turn_calls c on t.id=c.turn_id where t.actor_id=$1 and c.status='ok'
+      group by t.id,t.policy order by t.id`, [f.actor]);
+    expect(costs.rows).toHaveLength(2);
+    expect(rows[1].carried).toBe(costs.rows[0].cost);
+    expect(rows[1].charged_credits).toBe(costs.rows[0].cost + costs.rows[1].cost);
+    expect(await credits(f.actor)).toBe(1031 - rows[1].charged_credits);
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it('RUNTIME: workspace coach pilot closes a confirmed missing pause envelope without charging', async () => {
+  try {
+    const { f, scope, request } = await coachFixture();
+    const original = f.admin.rpc.bind(f.admin);
+    const spy = vi.spyOn(f.admin, 'rpc').mockImplementation(((name: string, args: Record<string, unknown>) =>
+      name === 'turn_pause_save' ? Promise.resolve({ data: null, error: { message: 'write failed' } })
+        : original(name, args)) as typeof original);
+    const t = transport((_, n) => prose('gen-reply-' + n, '已生成'));
+    await db.query('update profiles set credits=1 where id=$1', [f.actor]);
+    const asked = { kind: 'mentor', organizeAfter: true, sessionId: f.session, moduleId: f.moduleId,
+      stepId: 'step-0', text: '测试记录写入失败', requestId: randomUUID(), coach: await scope() };
+    const first = await request(asked, t.fn);
+    expect(first.result, first.result).toContain('TURN_RESUME_INPUT_LOST');
+    expect(spy.mock.calls.filter(([name]) => name === 'turn_pause_save')).toHaveLength(2);
+    const result = await db.query(`select t.state, charged_credits, failure_code, active_turn_id
+      from turns t join runtime_sessions s on s.id=t.session_id where t.actor_id=$1`, [f.actor]);
+    expect(result.rows).toEqual([{ state: 'closed', charged_credits: 0, failure_code: 'resume_input_lost', active_turn_id: null }]);
+    expect(await credits(f.actor)).toBe(1);
+  } finally { vi.restoreAllMocks(); vi.unstubAllEnvs(); }
+});
+
+it('RUNTIME: workspace coach pilot changed version delivers only once and never overwrites the edit', async () => {
+  try {
+    const {f, scope, request, read, setPilot} = await coachFixture();
+    const coach = await scope(), stepId = 'step-0', sessionId = f.session;
+    await db.query('update profiles set credits=1 where id=$1',[f.actor]);
+    const provider = transport(() => prose('gen-paused','这是暂停前已生成的回答。'));
+    const asked = {kind:'mentor', organizeAfter:true, sessionId, moduleId:f.moduleId, stepId, text:'保留回答', requestId:randomUUID(), coach};
+    expect((await request(asked,provider.fn)).result).toContain('TURN_PAUSED_FOR_CREDITS');
+    const {id:turnId} = (await db.query("select id::int id from turns where actor_id=$1 and state='paused'",[f.actor])).rows[0];
+    const binding = {...coach,moduleId:f.moduleId,stepId};
+    const finish = (extra={}) => request({kind:'finishChangedCoach', turnId, sessionId, coach:binding,...extra},provider.fn);
+    const service = opcService(f.user,f.admin,undefined,f.actor);
+    const original = Object.fromEntries(['goal','track','audience','platforms','benchmarks','resources','assets'].map(id =>
+      [id, { value:'',status:'unknown',nature:'unknown' }]));
+    const edit = (expectedVersion:number) => service.information({draftId:f.draftId,requestId:randomUUID(),stepId,expectedVersion,
+      values:{...original,goal:{value:'保留新的目标',status:'confirmed',nature:'fact'}}});
+    await edit(coach.version+1).catch(()=>null);
+    expect((await scope()).version).toBe(coach.version);
+    expect((await finish()).status).toBe(403);
+    await edit(coach.version);
+    expect((await read())!.bound!.version).toBeGreaterThan(coach.version);
+    for(const extra of [{turnId:turnId+1},{sessionId:randomUUID()},{coach:{...binding,version:binding.version+1}},
+      {coach:{...binding,stepId:'step-1'}},{coach:{...binding,businessId:randomUUID()}}])
+      expect((await finish(extra)).status).toBe(403);
+    await setPilot(false);
+    expect((await finish()).status).toBe(403);
+    await setPilot(true);
+    const resume = request({kind:'resume',resumeOf:turnId,coach:binding,sessionId,requestId:randomUUID()},provider.fn);
+    const [first,second,stale] = await Promise.all([finish(),finish(),resume]);
+    expect([first.status,second.status]).toContain(200);
+    expect(stale.status).toBe(403);
+    expect((await finish()).status).toBe(403);
+    expect(provider.bodies.map(b=>b.model)).toEqual([MENTOR]);
+    const delivered = await db.query(`select m.content,t.charged_credits,s.active_turn_id from turns t
+      join runtime_sessions s on s.id=t.session_id join session_messages m on m.turn_id=t.id
+      where t.id=$1 and m.role='assistant'`,[turnId]);
+    expect(delivered.rows).toEqual([{content:expect.stringContaining('暂停前已生成的回答'),charged_credits:1,active_turn_id:null}]);
+    expect(await credits(f.actor)).toBe(0);
+    expect((await service.read(f.draftId)).information[stepId].values.goal.value).toBe('保留新的目标');
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it.each(['confirm','accept','carry','expire','race'])('RUNTIME: workspace coach pilot changed pause and %s', async mode => {
+  try {
+    const { f, scope, request } = await coachFixture();
+    const { afterCoachEdit } = await import('./coachPause');
+    const { coachResume } = await import('./resumeTurn');
+    const { admitCoachReport } = await import('../coachAccess');
+    const { moduleId, draftId, session:sessionId, actor:actorId } = f;
+    const service = opcService(f.user,f.admin,undefined,actorId);
+    const upstream:Record<string,number> = {};
+    async function confirm(stepId:string) {
+      const current = await service.read(draftId), info = current.information[stepId], bound = await scope();
+      const values = Object.fromEntries(info.schema.map((field:{id:string}) =>
+        [field.id, {status:'confirmed',nature:'fact',value:'Synthetic bakery'}]));
+      const confirmed = await service.confirmStep({ draftId, sessionId, moduleId, stepId,
+        projectId:bound.projectId, roundId:bound.roundId, requestId:randomUUID(), expectedVersion:bound.version,
+        expectedReviewVersion:current.snapshot.steps[stepId].reviewVersion, baseline:info.values??{}, updates:{}, values, upstream:{...upstream} });
+      expect(confirmed.ok).toBe(true);
+      upstream[stepId] = (await service.read(draftId)).snapshot.steps[stepId].version;
+    }
+    if(mode==='confirm'||mode==='accept'){
+      await confirm('step-0');
+      await confirm('step-1');
+      await researchOn();
+    }
+    const stepId = mode==='confirm'||mode==='accept'?'step-2':'step-0', coach = await scope();
+    const { opcRouter } = await import('../../routers/opc');
+    const caller=opcRouter.createCaller({headers:new Headers(),user:{id:actorId},isEmailVerified:true,hasSupabaseAdminPrivileges:true,
+      supabase:f.user,supabasePublic:f.user,supabaseAdmin:f.admin} as never);
+    if(mode==='accept'){
+      const text = '每周仅有一小时';
+      const patches = [{stepId:'step-0',fieldId:'resources',value:text,nature:'fact',status:'provisional',basis:'user_statement'}];
+      const prep = transport((body,n) => body.model===ORGANIZER
+        ? organized('gen-org-'+n,JSON.stringify({inputKind:'answer',patches,notes:[]}))
+        : prose('gen-reply-'+n,'请确认时间。'));
+      const change = await request({kind:'mentor',organizeAfter:true,sessionId,moduleId,stepId,text,requestId:randomUUID(),coach},prep.fn);
+      expect(change.result).toContain('"type":"result"');
+    }
+    await db.query('update profiles set credits=1 where id=$1',[actorId]);
+    const provider = transport(() => prose('gen-paused','已为您保留的旧回复。'));
+    const asked = {kind:'mentor', organizeAfter:true, sessionId, moduleId, stepId, text:'继续定位',requestId:randomUUID(),coach};
+    const result = await request(asked,provider.fn);
+    expect(result.result,result.result).toContain('TURN_PAUSED_FOR_CREDITS');
+    const {id:resumeOf} = (await db.query("select id::int id from turns where actor_id=$1 and state='paused'",[actorId])).rows[0];
+    const deps={admin:f.admin,clients:turnClients(f.admin),slots,transport:provider.fn,newWork:{message:admit,calls:admit}};
+    const resume = {sessionId,requestId:randomUUID(),resumeOf,coach:{...coach,moduleId,stepId}};
+    const granted = await withCatalogRequest(()=>coachResume(deps as never,f.user,actorId,resume));
+    expect(granted).not.toBeNull();
+    const expire = () => db.query("select turn_recover($1,$2,'expire')",[actorId,resumeOf]);
+    if(mode==='race'||mode==='expire')
+      await db.query("update turns set updated_at=now()-interval '24 hours 1 second' where id=$1",[resumeOf]);
+    if(mode==='accept'){
+      const current = await service.read(draftId), update = current.information['step-0'].meta.resources.suggestion;
+      await withCatalogRequest(()=>caller.captureResolve({draftId,requestId:randomUUID(),stepId:'step-0',fieldId:'resources',
+        executionId:update.executionId,hash:update.hash,action:'accept',expectedVersion:current.snapshot.steps['step-0'].version}));
+      const edited = await service.read(draftId);
+      expect(edited.information['step-0'].values.resources.value).toBe('每周仅有一小时');
+      expect(edited.snapshot.steps['step-1'].valid).toBe(false);
+      expect((await db.query('select active_turn_id from runtime_sessions where id=$1',[sessionId])).rows[0].active_turn_id).toBeNull();
+    }else if(mode!=='expire')await confirm(stepId);
+    if(mode==='carry'){
+      await db.query('update profiles set credits=credits+1000 where id=$1',[actorId]);
+      await withCatalogRequest(()=>runMentorTurn(deps,granted!,()=>{}));
+    }
+    const finish=()=>withCatalogRequest(()=>afterCoachEdit(f.admin,f.user,actorId,draftId));
+    if(mode==='expire')await expire();
+    else await Promise.all([finish(),finish(),...(mode==='race'?[expire()]:[])]);
+    await finish();
+    expect((await request({kind:'resume',...resume},provider.fn)).status).toBe(403);
+    expect(provider.bodies.map(b=>b.model)).toEqual([MENTOR]);
+    const rows = (await db.query(`select t.id,t.charged_credits,t.close_kind,t.delivered,s.active_turn_id,
+      (select count(*)::int from session_messages m where m.turn_id=t.id and m.role='assistant' and m.visible) replies
+      from turns t join runtime_sessions s on s.id=t.session_id where t.actor_id=$1 and t.id>=$2 order by t.id`,[actorId,resumeOf])).rows;
+    const expired=mode==='expire'||(mode==='race'&&rows[0].close_kind==='expired');
+    expect(rows).toHaveLength(mode==='carry'?2:1);
+    expect(rows.at(-1)).toMatchObject({active_turn_id:null,delivered:!expired,close_kind:expired?'expired':'completed'});
+    expect(rows.reduce((sum,r)=>sum+r.replies,0)).toBe(expired?0:1);
+    expect(rows.reduce((sum,r)=>sum+r.charged_credits,0)).toBe(expired?0:1);
+    expect(await credits(actorId)).toBe(mode==='carry'?1000:expired?1:0);
+    if(mode==='confirm'){
+      const final=await scope();
+      expect(await withCatalogRequest(()=>admitCoachReport(f.admin,f.user,actorId,{sessionId,moduleId,coach:final,
+        projectId:final.projectId,roundId:final.roundId}))).toBe(true);
+    }
+  } finally {vi.unstubAllEnvs();}
+});
 
 it('RUNTIME: workspace coach pilot resumes its credit pause exactly once after top-up', async () => {
   try {

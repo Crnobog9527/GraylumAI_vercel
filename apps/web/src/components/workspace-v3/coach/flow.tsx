@@ -13,7 +13,7 @@ import { fieldMeta } from '@/components/opc/capture-state';
 import { shortfallChoiceInput } from '@/components/research/shortfall-card';
 import { PositionCanvas } from '../position-start/canvas';
 import { Composer, Dialogue, SendStatus } from './interview';
-import { Notes } from './notes';
+import { Notes, PauseWarning } from './notes';
 import { CoachReport, GoalHandoff } from './report';
 import { useInterview, type Session } from './use-interview';
 import { review, type CoachIO, type Identity, type Draft } from './model';
@@ -62,7 +62,7 @@ function Phase({ id, io, stepIds, step, minimum, select, published }: Props & { 
   const ready = done && !unsaved && !next && stepIds.every(id => draft.stepConfirmation[id]?.stepConfirmed && draft.snapshot.steps[id]?.valid);
   const past = stepIds.slice(0, ready ? 3 : index).map(key => <Summary key={key} step={key} draft={draft} />);
   if (ready) return <PositionCanvas interview="active" current={4} nodes={[...past, active =>
-    session.paused ? <p role="status">上次回复因积分不足暂停，步骤已确认，无法接着回复。暂停满 24 小时后积分会退回，届时可生成报告。
+    session.paused ? <p role="status">步骤已确认，正在核对上次暂停的回复。请只查结果，核对后可生成报告。
       <button onClick={session.sync} disabled={!!busy}>只查结果</button></p> :
       <CoachReport key="report" id={id} draft={draft} step={step} active={active} published={published} />]} />;
   const current = index + 1;
@@ -91,6 +91,7 @@ function Corrections({ session }: { session: Session }) {
       <b>已确认的「{field.title}」有更正待核对</b>
       <p>原文 · {original}</p><p>新建议 · {update.value}</p>
       <p>采用后将回到这一步，后续笔记保留，需逐步重新确认。</p>
+      <PauseWarning session={session} />
       <button disabled={disabled} onClick={() => session.resolve(field.id, update, 'ignore', key)}>保留原文</button>
       <button disabled={disabled} onClick={() => session.resolve(field.id, update, 'accept', key)}>采用更正，重新核对</button>
     </section>);

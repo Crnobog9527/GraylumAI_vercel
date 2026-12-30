@@ -35,7 +35,7 @@ export async function conversation(sessionId: string, roundId: string, stepId: s
 }
 
 export type Log = Awaited<ReturnType<typeof conversation>>;
-export type Pending = { confirmationId?: string; search?: boolean; requestId: string; text: string; turnId?: number; version: number;
+export type Pending = { preview?: string; confirmationId?: string; search?: boolean; requestId: string; text: string; turnId?: number; version: number;
   answer?: { sourceSeq: number; optionIndex?: number } };
 export function recovery(log: Log, pending?: Pending) {
   if (log.active) return log.active.state === 'paused' ? 'paused' : 'running';
@@ -43,6 +43,7 @@ export function recovery(log: Log, pending?: Pending) {
   if (pending.confirmationId && log.choiceSent(pending.confirmationId)) return 'saved';
   if (log.messages.some(m => m.requests.includes(pending.requestId))) return 'saved';
   if (pending.turnId && log.last) {
+    if (log.last.failureCode === 'resumed') return 'unknown';
     if (log.last.turnId === pending.turnId && log.last.closeKind !== 'completed'
       && (log.last.failureCode || log.last.closeKind === 'interrupted' || log.last.closeKind === 'failed')) return 'failed';
     if (log.last.turnId > pending.turnId) return 'failed';

@@ -72,6 +72,9 @@ export function Dialogue({ session }: { session: Session }) {
         <p>{m.seq === card?.sourceSeq && !done && !ready && m.message.endsWith(card.value.question)
           ? m.message.slice(0, -card.value.question.length) : m.message}</p>
       </div>)}
+      {!live && session.sendFailure?.preview && <div className={s.exchange}>
+        <p>{session.sendFailure.preview}</p><small>上次回复预览，未保存到对话。</small>
+      </div>}
       {live && <div className={s.exchange}>
         {live.text && <p className={s.mine}>{live.text}</p>}
         {live.reply && <p>{live.reply}</p>}
@@ -94,7 +97,7 @@ export function SendStatus({ session, retryDisabled = false }: { session: Sessio
     <p>积分不足，{paused.coachPause?.notes ? '教练已回复，整理笔记时暂停。' : '本轮回复中途暂停。'}
       {!paused.coachPause ? '暂时读不到暂停记录，请点「只查结果」。'
         : changed ? '笔记或步骤已变化，不能继续原回复。' : '继续时已完成的部分不会重复扣费。'}
-      暂停满 24 小时未继续，本轮积分会退回。</p>
+      {changed ? '请只查结果，核对结束后可继续。' : '暂停满 24 小时仍未继续，系统回收后本轮实扣 0 积分。'}</p>
     {(busy || problem) && <p>{busy || problem}</p>}
     <div className={s.links}>
       {paused.coachPause && !changed && <>
@@ -145,6 +148,7 @@ export function Composer({ session, phase = 1, needsEvidence }: { session: Sessi
       : !started ? <button type="button" className={s.primary} disabled={frozen} onClick={open}>{phase === 1 ? '开始对话'
         : phase === 2 ? '开始诊断与对标' : '讨论定位与执行方案'} · 消耗积分</button>
       : <>
+        {session.gateReason && !data!.log.messages.length && !session.sendFailure && !live && <p role="status">{session.gateReason}</p>}
         {session.openFailed === '1' && !data!.log.messages.length && !session.sendFailure && !live && <p>开场未完成。请直接输入第一句话。</p>}
         {ready && needsEvidence && <a href="#coach-sources">还要核对对标来源，去查看</a>}
         {ready && !needsEvidence && <div role="status" className={s.update}>{phase === 1 ? '七项' : '本步资料'}已齐，请核对笔记。

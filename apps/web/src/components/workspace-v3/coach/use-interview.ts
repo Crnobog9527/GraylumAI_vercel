@@ -33,7 +33,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
   const [openFailed, allowFirstMessage] = useState('');
   const [published, setPublished] = useState(false);
   const [data, setData] = useState<Loaded>();
-  const [problem, warn] = useState<string | { atCard: boolean; text: string; lastSeq?: number }>('');
+  const [problem, warn] = useState<string | { atCard: boolean; text: string; preview?: string; lastSeq?: number }>('');
   const clearCardFailure = useCallback(() => warn(value => typeof value !== 'string' && value.atCard ? '' : value), []);
   const [busy, status] = useState('');
   const [live, show] = useState<Live>();
@@ -76,7 +76,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     if (!gate?.bound || gate.actor !== actor || gate.bound.sessionId !== sessionId) throw new Error('denied');
     const stepId = selected ?? gate.stepId;
     if (selected && !gate.stepIds?.includes(selected)) throw new Error('denied');
-    const log = await conversation(sessionId, roundId, stepId, io.request);
+    let log = await conversation(sessionId, roundId, stepId, io.request);
     const draft = await io.read(draftId);
     if (draft.draftId !== draftId || draft.sessionId !== sessionId || draft.projectId !== projectId || draft.roundId !== roundId
       || draft.conversationDeleted || draft.snapshot.state !== 'draft') throw new Error('denied');
@@ -84,6 +84,18 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     if (stepId !== gate.stepId && !draft.snapshot.steps[stepId]?.valid
       && (!gate.stepIds || gate.stepIds.indexOf(gate.stepId) < 0 || gate.stepIds.indexOf(stepId) < gate.stepIds.indexOf(gate.stepId)))
       throw new Error('changed');
+    // The write may have committed while its response or the follow-up close was lost.
+    // Never resume or send here. The server verifies the frozen scope and the current version again.
+    const active = log.active;
+    const pause = active?.coachPause;
+    const oldStep = pause && draft.snapshot.steps[pause.stepId];
+    if (active?.state === 'paused' && pause && oldStep &&
+      (pause.stepId !== gate.stepId || oldStep.valid || oldStep.version > pause.version)) {
+      const coach = { businessId, draftId, projectId, roundId, moduleId: draft.moduleId, stepId: pause.stepId, version: pause.version };
+      await io.request('/api/turn', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'finishChangedCoach', sessionId, turnId: active.turnId, coach }) }).catch(() => undefined);
+      log = await conversation(sessionId, roundId, stepId, io.request);
+    }
     if (log.card && (gate.stepId !== stepId || !gate.bound.openQuestions.includes(log.card.value.question) || review(draft, stepId).ready))
       log.card = null;
     return { draft, stepId, log, current: gate.stepId };
@@ -100,8 +112,9 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
         sessionStorage.removeItem(key + ':edit');
         change(undefined);
       }
-      setData(next);
       const p = pending.current;
+      if (p?.turnId && next.log.active && next.log.active.turnId < p.turnId) next.log.active = null;
+      setData(next);
       const { last, messages } = next.log;
       const lastSeq = messages.at(-1)?.seq;
       const state = recovery(next.log, p);
@@ -115,12 +128,17 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
       if (state === 'paused' && next.log.active?.kind === 'mentor' && next.log.active.pauseReason === 'waiting_credits') {
         const pause = next.log.active.coachPause;
         const reply = pause?.stepId === next.stepId ? pause.preview : '';
-        show({ atCard: !!(p?.confirmationId || p?.search), text: p?.text ?? '', reply, phase: '' });
+        if (p && reply && (!pause?.requestId || pause.requestId === p.requestId)) {
+          p.preview = reply;
+          sessionStorage.setItem(key + ':pending', JSON.stringify(p));
+        }
+        show(old => ({ atCard: !!(p?.confirmationId || p?.search), text: p?.text ?? '', phase: '',
+          reply: pause ? reply : old?.reply || p?.preview || '' }));
         warn(failure && failure !== 'TURN_PAUSED_FOR_CREDITS' ? sendReason(failure, false) : '');
         return { ...next, recoveredNote };
       }
       if (busy) {
-        if (p) show(previous => previous ?? { atCard: !!p.confirmationId || p.search, text: p.text, reply: '', phase: checking });
+        if (p) show(previous => previous ?? { atCard: !!p.confirmationId || p.search, text: p.text, reply: p.preview ?? '', phase: checking });
         warn(state === 'paused' ? '本轮已暂停。未完成前不能再次发送。'
           : state === 'running' ? '教练还在回复，正在同步…'
           : canRetry && p?.confirmationId ? '还没确认选择是否发出。可以手动重试，不会重复扣费。'
@@ -137,17 +155,21 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
             const unsent = words.current ? p.text + '\n' + words.current : p.text;
             write(unsent);
           }
-          const code = failure ?? (last && last.turnId === p.turnId ? last.failureCode : null) ?? '';
+          const stored = last && (last.turnId === p.turnId || (p.preview !== undefined && last.turnId > (p.turnId ?? 0)))
+            ? last.failureCode : null;
+          const code = (p.preview !== undefined && stored) || failure || stored || '';
           const atCard = !!(p.confirmationId || p.search);
           const reason = sendReason(code, !!p.turnId);
+          // Another tab knows the original request id but never receives the hidden user input.
+          const opening = !p.text && p.requestId === openingRequestId(draftId, roundId, next.stepId, 'coach');
           const text = atCard ? (p.search ? '续搜没成功。' : '选择没发成。') + reason
-            : p.text ? reason : openingReason(code, reason);
-          if (!p.text) {
-            const hint = text === reason ? 'gate' : '1';
+            : opening ? openingReason(code, reason) : reason;
+          if (opening) {
+            const hint = text === reason ? 'gate:' + code : '1';
             sessionStorage.setItem(key + ':openingFailed', hint);
             allowFirstMessage(hint);
           }
-          warn({ atCard, text, lastSeq });
+          warn({ atCard, text, lastSeq, preview: p.preview });
         } else warn('');
         pending.current = undefined;
         sessionStorage.removeItem(key + ':pending');
@@ -181,7 +203,7 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
         block(true);
       }
     }
-  }, [read, key, write, retryAllowed, retryKey]);
+  }, [read, key, write, retryAllowed, retryKey, draftId, roundId]);
 
   const sync = useCallback(async () => {
     if (lock.current) return;
@@ -285,8 +307,15 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     try {
       const coach = { businessId, draftId, projectId, roundId, stepId, moduleId: draft.moduleId, version: draft.snapshot.steps[stepId]!.version };
       // Only resume this specific pause. The root request remains in storage until its reply is saved.
-      const result = await streamTurn({ kind: 'resume', sessionId, coach, resumeOf: paused.turnId, requestId: crypto.randomUUID() },
-        io.request, () => {}, (reply, notes) => show(old => old && { ...old, reply: reply || old.reply, phase: notes ? '正在更新笔记…' : waiting }));
+      const requestId = crypto.randomUUID();
+      const item: Pending = pending.current ?? { requestId: pause.requestId ?? requestId, text: '', version: pause.version };
+      const track = (turnId: number) => {
+        pending.current = { ...item, turnId, preview: pause.preview };
+        sessionStorage.setItem(key + ':pending', JSON.stringify(pending.current));
+      };
+      track(paused.turnId);
+      const result = await streamTurn({ kind: 'resume', sessionId, coach, resumeOf: paused.turnId, requestId },
+        io.request, track, (reply, notes) => show(old => old && { ...old, reply: reply || old.reply, phase: notes ? '正在更新笔记…' : waiting }));
       const code = result.state === 'refused' ? result.code :
         result.state === 'finished' && result.last.type === 'error' ? result.last.code : undefined;
       await restore(code);
@@ -385,10 +414,12 @@ export function useInterview(id: Identity, io: CoachIO, selected?: string) {
     if (next.draftId !== draftId || next.sessionId !== sessionId || next.roundId !== roundId || next.projectId !== projectId
       || next.moduleId !== draft.moduleId || next.accountRevision || next.conversationDeleted || next.snapshot.state !== 'draft'
       || !next.stepConfirmation[stepId]?.stepConfirmed || !state?.valid || state.body !== body) throw new Error('changed');
-    setData(current => current && { ...current, draft: next });
+    if (paused) await restore();
+    else setData(current => current && { ...current, draft: next });
     sessionStorage.removeItem(slot);
   });
-  return { data, published, openFailed, busy, text, write, edit, modify,
+  const gateReason = openFailed.startsWith('gate:') ? sendReason(openFailed.slice(5), false) : '';
+  return { data, published, openFailed, gateReason, busy, text, write, edit, modify,
     atCard, problem: typeof problem === 'string' ? problem : '',
     sendFailure: typeof problem === 'string' ? undefined : problem,
     clearCardFailure,

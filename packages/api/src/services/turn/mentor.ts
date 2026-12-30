@@ -21,7 +21,8 @@ import { researchContextFrom, withResearchContext } from './research/researchHos
 import { skillFileToolBytes } from './skills/skillFile';
 import type { PricingDeps } from './admission/pricingAdmission';
 import { modelCall, TurnStop } from './call';
-import { currentCoach, coachScope } from '../coachAccess';
+import { finishPreview, pausedCoach, storeMentorPause } from './coachPause';
+import { currentCoach } from '../coachAccess';
 import { CLOSES, GATE_CODES, noteUnsavedAnswer, type ChatDeps } from './chat';
 import { turnDatabase, TurnDatabaseError, type CloseKind, type TurnClients } from './db';
 import { continuationHistory, projectHistory, trimKeepingUserWords, turnSession } from './history';
@@ -83,7 +84,6 @@ const sourceChecked = z.object({ allowed: z.boolean(), businessContext: z.unknow
 const SOURCE_DRAFTS = new Set<string>(), SOURCE_DRAFTS_KEPT = 5000;
 export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: (event: TurnEvent) => void): Promise<void> {
   const { admin } = deps, db = turnDatabase(deps.clients);
-  // Leave enough time for the host to save the reply before the platform stops the function.
   const budget = createRuntimeBudget();
   let kind;
   try { kind = mentorTurnInput(input); } catch { return emit({ type: 'error', code: 'TURN_REQUEST_INVALID' }); }
@@ -109,7 +109,6 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
   // The product limit is 8000 characters (as the old mentor request); the model's input budget is in bytes, checked apart.
   if (input.text.length > 8000 || Buffer.byteLength(input.text) > mentor.inputLimit)
     return emit({ type: 'error', code: 'TURN_INPUT_TOO_LARGE' });
-  // A Refresh needs a turn that can run the tools; refused before any charge.
   if (input.researchRefreshId && (opening || summary)) return emit({ type: 'error', code: 'TURN_REQUEST_INVALID' });
   if (input.researchRefreshId && !benchmarkReady(research, ['benchmark_fetch'])) return emit({ type: 'error', code: 'RESEARCH_TOOLS_UNAVAILABLE' });
   // A pasted profile link asks for a check: refused before any charge when the check cannot run (as the old admission).
@@ -142,7 +141,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     flowRaw = data as Record<string, unknown>;
     checked = flowRaw.source ? sourceChecked.parse(flowRaw.source) : undefined;
     flow = research && checked?.allowed !== false ? preparedResearch.parse(flowRaw) : undefined;
-    // Another user's, a deleted answer's or an already used grant reads as null or used.
+    if (flow && replay) flow.unapplied.push(...preparedResearch.shape.unapplied.parse(replay.benchmarkBatches()));
     return !(input.researchRefreshId && checked?.allowed !== false && (!flow?.refresh || flow.refresh.used));
   };
   try {
@@ -202,6 +201,12 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     // 3. The draft state, the Skill text of this step (cached by content hash) and the host state of this turn.
     const state = mentorState(opened.kindContext, input.stepId);
     const ctx = state.context;
+    // A different tab may save between admission and the atomic carry. Close the successor with the same frozen reply.
+    if (input.coach && resume && ctx.mode === 'mentor' && ctx.draftId === input.coach.draftId && ctx.roundId === input.coach.roundId
+      && ctx.projectId === input.coach.projectId && !currentCoach(ctx, input.stepId, input.coach)) {
+      await swallow('coach_carry_close_failed', finishPreview(db, input.actorId, opened.turnId, pausedCoach.parse(resume.input)), null);
+      return emit({ type: 'error', code: 'TURN_MENTOR_DENIED', turnId: opened.turnId });
+    }
     if (input.coach && (!currentCoach(ctx, input.stepId, input.coach)
       || (opening && askedInStep(opened.history, input.stepId, ctx.roundId, () => true)))) throw new Error('TURN_MENTOR_DENIED');
     if (checked?.businessContext) (ctx.work as Record<string, unknown>).businessContext = checked.businessContext;
@@ -458,13 +463,10 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
   } catch (error) {
     const code = imageStopCode(images, stopped ? stopped.code : error instanceof TurnStop ? error.code : error instanceof TurnDatabaseError
       ? error.code : error instanceof Error && /^TURN_[A-Z_]+$/.test(error.message) ? error.message : 'TURN_FAILED');
-    if (code === 'TURN_PAUSED_FOR_CREDITS') await swallow('turn_pause_save_failed', db.pauseSave({ actorId: input.actorId,
-      turnId: opened.turnId, input: { kind: 'mentor', moduleId: input.moduleId, stepId: input.stepId, text: input.text, organizeAfter: input.organizeAfter,
-        ...(input.coach ? { coach: coachScope.strip().parse(input.coach), preview: shownText, notes,
-          requestId: input.resume?.originalId ?? input.requestId } : {}),
-        ...(input.answer ? { answer: input.answer } : {}), ...(input.researchRefreshId ? { researchRefreshId: input.researchRefreshId } : {}) } }),
-    false, { category: 'ai' });
-    if (code !== 'TURN_PAUSED_FOR_CREDITS') {
+    if (code === 'TURN_PAUSED_FOR_CREDITS') {
+      if (await storeMentorPause(db, input, opened.turnId, shownText, notes))
+        return emit({ type: 'error', code: 'TURN_RESUME_INPUT_LOST', turnId: opened.turnId });
+    } else {
       // The reply's call broke off after the user was shown part of it: that part is saved and the turn closes as delivered
       // (shownReply.ts). A save that fails falls through to the close below.
       if (code === 'TURN_CALL_UNKNOWN' && saveShown) {
@@ -486,9 +488,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
       const plan = CLOSES[code] ?? { kind: 'failed' as const, refundAll: true };
       if (replyStreamed) noteUnsavedAnswer('mentor', opened.turnId, code);
       // A close that fails here is left to recovery (the turn stays open, its freeze kept); logged, never thrown at the client.
-      // What the turn's research found is saved even when the reply failed, also when the turn is refunded in full or closes
-      // interrupted (neither charges the user): the supplier is already paid (Graylum bears it, Owner 2026-10-12 and 2026-11-11),
-      // and a retry then does not search, or pay the supplier, again.
+      // Keep the supplier results even after failure or refund, so a retry never pays for them again.
       const made = benchmark?.journal();
       await swallow('turn_close_failed', close(plan.kind, { refundAll: plan.refundAll, failureCode: code.toLowerCase(),
         ...(made ? { kindResult: { research: made } } : {}) }), undefined,

@@ -106,7 +106,8 @@ export function CoachReport({ id, draft, step, active, published }: Props) {
       return { data: result.isSuccess && result.data ? turnReportStatus(result.data) : null };
     }} />;
     if (status.candidate && status.body) return <Document key={status.executionId} finish={published} active={active}
-      executionId={status.executionId} fee={reportFeeText(status.fee)} />;
+      executionId={status.executionId}
+      fee={status.fee?.state === 'refunded' ? (current.chargedCredits === 0 ? '报告实扣 0 积分。' : '') : reportFeeText(status.fee)} />;
     if (!offer) return <p>报告暂时无法使用。{retry}</p>;
   }
   const previous = status && reportView(status);
@@ -114,7 +115,7 @@ export function CoachReport({ id, draft, step, active, published }: Props) {
   return <section className={s.panel}>
     {pending && <p role="status">尚未查到本次报告结果，不会自动重发。可以只查结果，或核对报价后用原编号重试。{retry}</p>}
     {previous && <p>{previous.kind === 'report' ? previous.notices.join(' ') : '上次报告未完成。'} {current?.chargedCredits === 0
-      ? '上次报告的积分已全额退回。' : status?.fee?.state === 'charged' && reportFeeText(status.fee)}</p>}
+      ? '上次报告实扣 0 积分。' : status?.fee?.state === 'charged' && reportFeeText(status.fee)}</p>}
     {notice && <p role="alert">{notice}</p>}
     {available.isError || check.isError ? <button onClick={() => { void available.refetch(); void check.refetch(); }}>重新核对报价与来源</button>
       : !available.data || !facts ? <p>正在核对对标记录和报价…</p>

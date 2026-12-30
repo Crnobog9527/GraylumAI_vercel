@@ -9,6 +9,8 @@ for (const [code, expected] of [
   ['TURN_CREDIT_ACCOUNT_REVIEW', '提交工单'],
   ['TURN_INPUT_TOO_LARGE', '整段对话'],
   ['TURN_CALL_UNKNOWN', '回复中断'],
+  ['TURN_RESUME_INPUT_LOST', '暂停记录未能保存'],
+  ['RESUME_INPUT_LOST', '暂停记录未能保存'],
   ['TURN_ANSWER_SOURCE_DENIED', '提问卡'],
   ['RESEARCH_TOOLS_LINK_UNAVAILABLE', '暂时无法查询账号，请稍后再试'],
 ] as const) {

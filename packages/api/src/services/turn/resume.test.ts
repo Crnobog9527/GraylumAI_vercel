@@ -1,13 +1,24 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { turnLimits } from './policy';
-import { resumeLimits, TurnReplay } from './resume';
+import { saveCoachPause, resumeLimits, TurnReplay } from './resume';
 
 const model = (text: string) => JSON.stringify({ choices: [{ message: { content: text } }] });
 const row = (seq: number, callKind: 'model' | 'tool', body: string | null, toolName: string | null = null) =>
   ({ seq, callKind, toolName, status: 'ok' as const, body });
 
 describe('what a resume replays', () => {
+  it('keeps the outstanding benchmark after a full batch, inside the frozen limits', () => {
+    const asks = JSON.stringify({ choices: [{ message: { tool_calls: [{ function: { name: 'benchmark_fetch' } }] } }] });
+    const batch = row(2, 'tool', JSON.stringify(Array(5).fill({})), 'benchmark_fetch');
+    const calls = [row(1, 'model', asks), batch, batch];
+    expect(new TurnReplay(calls).replayedModels).toBe(1);
+    expect(new TurnReplay(calls).benchmarkBatches().map(batch => batch.length)).toEqual([5, 5]);
+    expect(new TurnReplay([...calls, row(4, 'tool', '[{}]', 'benchmark_fetch')]).replayedModels).toBe(0);
+    expect(new TurnReplay([...calls, row(4, 'model', model('done'))]).replayedModels).toBe(0);
+    const left = { model: 2, paidTools: 4, freeTools: 1, decisions: 0 };
+    expect(resumeLimits({ ...left, paidTools: 1, toolRows: 6 }, left, 1, 1)).toMatchObject({ model: 2, paidTools: 1, freeTools: 0 });
+  });
   it('answers each call from its receipt, in order, then leaves the next call real', () => {
     const replay = new TurnReplay([row(1, 'model', model('a')), row(2, 'tool', '[{"vendor":"v"}]', 'web_search'), row(3, 'model', model('b'))]);
     expect(replay.model()).toBe(model('a'));
@@ -58,5 +69,19 @@ describe('the limits of a resumed turn', () => {
   it('holds room for the organizer, and a negative count left is none', () => {
     expect(resumeLimits({ model: 3, paidTools: 0, freeTools: 1, decisions: 0 }, { model: 2, paidTools: -2, freeTools: 1, decisions: 0 }, 1))
       .toEqual({ model: 2, paidTools: 0, freeTools: 0, decisions: 0 });
+  });
+});
+
+describe('pause recovery envelope', () => {
+  it.each(['missing', 'saved', 'unavailable'] as const)('verifies a lost save response on the primary: %s', async mode => {
+    const close = vi.fn().mockResolvedValue({}), pauseSave = vi.fn().mockRejectedValue(new Error('timeout'));
+    const resumeRead = mode === 'unavailable' ? vi.fn().mockRejectedValue(new Error('read failed'))
+      : vi.fn().mockResolvedValue({ kind: 'mentor', input: mode === 'saved' ? { kind: 'mentor' } : null });
+    const data = { actorId: 'a', turnId: 2, sessionId: 's', input: { kind: 'mentor' } };
+    expect(await saveCoachPause({ pauseSave, resumeRead, close }, data)).toBe(mode === 'missing');
+    expect(resumeRead).toHaveBeenCalledWith({ actorId: 'a', sessionId: 's', turnId: 2 }, true);
+    expect(close).toHaveBeenCalledTimes(mode === 'missing' ? 1 : 0);
+    if (mode === 'missing') expect(close).toHaveBeenCalledWith({ actorId: 'a', turnId: 2,
+      kind: 'expired', messages: [], delivered: false, refundAll: true, failureCode: 'resume_input_lost' });
   });
 });

@@ -80,6 +80,7 @@ const api=(path,input)=>{
     case 'start':state.created=true;save();return identity;
     case 'read':return draft();
     case 'information':
+      if(params.has('savefail'))throw Error('save refused');
       if(input.stepId!==stepId||input.expectedVersion!==draft().snapshot.steps[stepId].version)throw Error('stale');
       state.edited[state.count]=input.values;state.edits[state.count]++;save();return {};
     case 'captureResolve':
@@ -148,8 +149,28 @@ window.fetch=async (url,init)=>{
     if(state.checks>=Number(params.get('checks')||5))state.last.settlement='done';
     save();
   }
+  if(!init?.body&&state.active?.coachPause&&params.has('pausereadfail')&&!state.missed){
+    state.missed=true;save();return json({activeTurn:{...state.active,coachPause:undefined},lastTurn:null,messages:state.messages,calls:[]});
+  }
   if(!init?.body)return json({activeTurn:writing?{state:'running',turnId:state.report.turnId}:state.active||null,lastTurn:state.last||null,messages:state.messages,calls:[]});
   let input=JSON.parse(init.body);
+  if(input.kind==='finishChangedCoach'){
+    const prior=state.held, turnId=input.turnId;
+    if(!prior||state.active?.turnId!==turnId||prior.sessionId!==input.sessionId||input.coach.stepId!==prior.stepId||
+      (state.count===stepIds.indexOf(prior.stepId)&&draft().snapshot.steps[prior.stepId].version===prior.coach.version))
+      return new Response(null,{status:403});
+    if(params.has('missed')&&!state.omitted){state.omitted=true;save();throw Error('not sent')}
+    const message=state.active.coachPause.preview;
+    if(message){
+      const content=JSON.stringify({format:'agent-turn.v1',roundId,stepId:prior.stepId,message,card:null});
+      const pair={turnId,requestId:prior.requestId};
+      state.messages.push({...pair,role:'user',content:prior.text,seq:turnId*2-1},{...pair,role:'assistant',content,seq:turnId*2});
+    }
+    state.last={turnId,settlement:'done',closeKind:message?'completed':'failed',failureCode:message?'turn_reply_cut':'coach_step_changed'};
+    state.held=null;state.active=null;state.finished=(state.finished||0)+1;save();
+    if(params.has('finishlost'))throw Error('lost response');
+    return json({ok:true});
+  }
   state.posts.push(input);
   const turnId=state.posts.length;
   const stream=(...events)=>new Response(events.map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''));
@@ -165,6 +186,12 @@ window.fetch=async (url,init)=>{
     if(params.has('empty')&&!state.funded){save();return stream({type:'error',code:'TURN_INSUFFICIENT_CREDITS'})}
     input={...before,requestId:input.requestId,rootRequestId:before.requestId};
     state.active=null;state.held=null;state.resumed=(state.resumed||0)+1;
+    if(params.has('resumefail')||params.has('resumeunknown')){
+      const code=params.get('resumefail')||'STOP_LOSS_REACHED';
+      state.last=params.has('resumeunknown')?null:{turnId,settlement:'done',closeKind:'failed',failureCode:code.toLowerCase()};
+      save();
+      return stream({type:'opened',turnId},...(state.last?[{type:'error',turnId,code}]:[]));
+    }
   }
   const card=input.text?.startsWith('我确认了这些关键词')||input.text==='我选择继续找对标账号'||input.text?.startsWith('我选择先用现有的');
   const search=input.text==='继续搜索对标账号';
@@ -172,8 +199,8 @@ window.fetch=async (url,init)=>{
     (pause==='message'&&input.text==='模拟普通消息')||pause==='opening')){
     state.pausedOnce=true;state.held=input;
     state.active={kind:'mentor',turnId,state:'paused',pauseReason:'waiting_credits',
-      coachPause:{stepId:input.stepId,version:input.coach.version,notes:true,preview:'已经写好的回复。'}};save();
-    return stream({type:'opened',turnId},{type:'text',delta:'已经写好的回复。'},{type:'step',id:'notes'},
+      coachPause:{stepId:input.stepId,requestId:input.requestId,version:input.coach.version,notes:!params.has('emptyreply'),preview:params.has('emptyreply')?'':'已经写好的回复。'}};save();
+    return stream({type:'opened',turnId},...(params.has('emptyreply')?[]:[{type:'text',delta:'已经写好的回复。'},{type:'step',id:'notes'}]),
       {type:'error',code:'TURN_PAUSED_FOR_CREDITS',turnId});
   }
   const refusal=params.get('refuse');
@@ -1779,6 +1806,62 @@ for(const [code,expected] of [
 
 const resumeButton=(p:Page)=>button(p,/充值后继续/);
 for(const width of [390,1280]){
+  for(const mode of ['resumefail','resumeunknown'])it('credit pause cross tab '+mode+' at '+width,async()=>{
+    const {page:p,close}=await start(width,'?first&ready&pause=opening&shared=held&'+mode);
+    try{
+      await button(p,/开始对话/).click();
+      await ui(resumeButton(p)).toBeEnabled();
+      const q=await newTab(p);
+      await ui(q.getByRole('log')).toContainText('已经写好的回复');
+      await resumeButton(q).click();
+      if(mode==='resumefail'){
+        await ui(q.locator('body')).toContainText('等额度恢复');
+        await ui(q.getByRole('log')).toContainText('已经写好的回复');
+        await q.evaluate(()=>window.dispatchEvent(new Event('focus')));
+        await ui(q.locator('body')).toContainText('等额度恢复');
+      }else{
+        await ui(resumeButton(q)).toHaveCount(0);
+        await ui(button(q,/只查结果/)).toBeEnabled();
+        await q.reload();
+        await button(q,/只查结果/).click();
+        await ui(button(q,/重试同一请求|充值后继续/)).toHaveCount(0);
+        await ui(button(q,/^发送 ·/)).toBeDisabled();
+        await ui(q.getByRole('log')).toContainText('已经写好的回复');
+      }
+      expect((await state(q)).posts).toHaveLength(2);
+    }finally{await close();}
+  });
+  it('credit pause cross-tab card failure keeps the draft, preview and original action at '+width,async()=>{
+    const {page:p,close}=await start(width,settlementPage+'pause=card&shared=refusal&resumefail=TURN_CALL_UNKNOWN');
+    try{
+      await choose(p,'keywords');
+      const draft='  保留草稿\n 第二行 ';
+      await reply(p).fill(draft);
+      await pay(p).click();
+      await ui(resumeButton(p)).toBeEnabled();
+      const q=await newTab(p);
+      await resumeButton(q).click();
+      await ui(q.locator('body')).toContainText('回复中断');
+      await ui(q.getByText(/直接输入第一句话/)).toHaveCount(0);
+      await ui(q.getByRole('log')).toContainText('已经写好的回复');
+      await p.evaluate(()=>window.dispatchEvent(new Event('focus')));
+      await ui(p.locator('[data-coach-actions]')).toContainText('回复中断');
+      await ui(p.getByRole('log')).toContainText('已经写好的回复');
+      await ui(reply(p)).toHaveValue(draft);
+      expect((await state(q)).posts.filter((post:{kind:string})=>post.kind==='resume')).toHaveLength(1);
+    }finally{await close();}
+  });
+  it('credit pause missing metadata is read only and preserves the streamed reply at '+width,async()=>{
+    const {page:p,close}=await start(width,'?first&ready&pause=opening&pausereadfail');
+    try{
+      await button(p,/开始对话/).click();
+      await ui(p.locator('body')).toContainText('暂时读不到暂停记录');
+      await ui(p.getByRole('log')).toContainText('已经写好的回复');
+      await button(p,/只查结果/).click();
+      await ui(resumeButton(p)).toBeEnabled();
+      expect((await state(p)).posts).toHaveLength(1);
+    }finally{await close();}
+  });
   for(const action of ['card','search'])it('credit pause '+action+' resumes once in two tabs at '+width,async()=>{
     const {page:p,close}=await start(width,settlementPage+'pause='+action+'&shared=pause&empty');
     try{
@@ -1842,6 +1925,7 @@ for(const width of [390,1280]){
         await ui(p.getByText(/直接输入第一句话/)).toHaveCount(0);
         await p.reload();
         await ui(reply(p)).toBeVisible();
+        await ui(p.locator('body')).toContainText(reason);
         await ui(p.getByText(/直接输入第一句话/)).toHaveCount(0);
       }finally{await close();}
     });
@@ -1872,6 +1956,53 @@ for(const width of [390,1280]){
       expect((await state(p)).posts).toHaveLength(2);
     }finally{await close();}
   });
+  for(const mode of ['confirm','resolve','missed','savefail','emptyreply','finishlost','notelost'])it('credit pause change '+mode+' at '+width,async()=>{
+    const third=mode==='confirm';
+    const {page:p,close}=await start(width,'?ready&pause=message&shared=edit&'+(third?'third':'second')+'&'+mode);
+    try{
+      await button(p,third?/讨论定位与执行方案/:/开始诊断与对标/).click();
+      if(mode==='resolve')await sendText(p,'每周两小时');
+      await sendText(p,'模拟普通消息');
+      await ui(resumeButton(p)).toBeEnabled();
+      const q=await newTab(p);
+      await ui(resumeButton(q)).toBeEnabled();
+      if(third||mode==='resolve'){
+        const operation=button(p,third?/核对无误/:/采用更正/);
+        await operation.evaluate(el=>el.scrollIntoView({block:'center'}));
+        await ui(operation.locator('..')).toContainText('原回复无法继续');
+        await operation.click();
+        if(third)await ui(button(p,/生成完整报告/)).toBeEnabled();
+        else await ui(p.getByText('每周两小时',{exact:true}).first()).toBeVisible();
+      }else{
+        await button(p,/^修改$/).first().click();
+        await p.getByLabel('诊断',{exact:true}).fill('保留修改');
+        await button(p,/保存笔记/).click();
+        if(mode==='savefail'){
+          await ui(button(p,/取消/).first()).toBeEnabled();
+          await button(p,/取消/).first().click();
+          await resumeButton(p).click();
+          await ui(resumeButton(p)).toHaveCount(0);
+          expect((await state(p)).resumed).toBe(1);
+          return;
+        }
+        await ui(p.getByText('保留修改')).toBeVisible();
+        if(mode==='emptyreply')await ui(reply(p)).toHaveValue('模拟普通消息');
+        if(mode==='missed'){
+          await expect.poll(async()=>(await state(p)).omitted).toBe(true);
+          await p.reload();
+        }
+      }
+      await ui(resumeButton(p)).toHaveCount(0);
+      await q.reload();
+      await ui(resumeButton(q)).toHaveCount(0);
+      if(third)await ui(button(q,/生成完整报告/)).toBeEnabled();
+      const stored=await state(q);
+      expect(stored.finished).toBe(1);
+      expect(stored.active).toBeFalsy();
+      expect(stored.posts).toHaveLength(mode==='resolve'?3:2);
+      expect(stored.messages.filter((m:{content:string})=>m.content.includes('已经写好的回复'))).toHaveLength(mode==='emptyreply'?0:1);
+    }finally{await close();}
+  },18000);
   it('credit pause allows edits and confirmation but not a stale resume at '+width,async()=>{
     const {page:p,close}=await start(width,'?second&ready&pause=message');
     try{
@@ -1880,11 +2011,17 @@ for(const width of [390,1280]){
       await ui(resumeButton(p)).toBeEnabled();
       await button(p,/^修改$/).first().click();
       await p.getByLabel('诊断',{exact:true}).fill('先核对可用时间');
-      await button(p,/保存笔记/).click();
+      const save=button(p,/保存笔记/);
+      await save.scrollIntoViewIfNeeded();
+      await ui(save.locator('../..')).toContainText('原回复无法继续');
+      await ui(p.getByText(/原回复无法继续/).first()).toBeInViewport({ratio:1});
+      await save.click();
       await ui(p.getByText('先核对可用时间')).toBeVisible();
       await ui(resumeButton(p)).toHaveCount(0);
+      await ui(p.getByRole('log')).toContainText('已经写好的回复');
       await button(p,/核对无误/).click();
-      await ui(p.getByText(/笔记或步骤已变化/)).toBeVisible();
+      await ui(p.getByText(/笔记或步骤已变化/)).toHaveCount(0);
+      expect((await state(p)).finished).toBe(1);
       await ui(p.getByRole('log')).not.toContainText('已经写好的回复');
       expect((await state(p)).confirms).toHaveLength(1);
       expect((await state(p)).posts).toHaveLength(2);
@@ -1896,7 +2033,8 @@ for(const width of [390,1280]){
       await button(p,/生成完整报告/).click();
       await button(p,/确认生成/).click();
       await ui(button(p,/重新生成/)).toBeEnabled();
-      await ui(p.getByText(/已全额退回/)).toHaveCount(mode?1:0);
+      await ui(p.getByText(/已全额退回/)).toHaveCount(0);
+      await ui(p.getByText(/上次报告实扣 0 积分/)).toHaveCount(mode?1:0);
     }finally{await close();}
   });
 }

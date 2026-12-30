@@ -9,13 +9,14 @@ import type { TurnClients } from './db';
  * after afterSeq (so the result appears without the user doing anything). One read on the read client (a replica later, 3.3.2
  * item 5); nothing is written and no turn is affected. A failure is a fixed code; the page shows its one-line retry only then.
  */
-const coachPause = z.object({ stepId: z.string(), coach: z.object({ version: z.int().nonnegative() }),
+const coachPause = z.object({ requestId: z.string().uuid().optional(), stepId: z.string(), coach: z.object({ version: z.int().nonnegative() }),
   notes: z.boolean(), preview: z.string(), kind: z.literal('mentor') });
 const viewRequest = z.object({ coach: z.literal('1').optional(), sessionId: z.string().uuid(),
   afterSeq: z.coerce.number().int().min(0).max(1_000_000).default(0) }).strict();
 const turnView = z.object({
   activeTurn: z.object({ turnId: z.number().int().positive(), kind: z.string(), state: z.enum(['opening', 'running', 'stopping', 'paused']),
-    coachPause: z.object({ stepId: z.string(), version: z.number(), preview: z.string(), notes: z.boolean() }).optional(),
+    coachPause: z.object({ requestId: z.string().uuid().optional(), stepId: z.string(), version: z.number(),
+      preview: z.string(), notes: z.boolean() }).optional(),
     pauseReason: z.string().nullable(), openedAt: z.string(), updatedAt: z.string() }).nullable(),
   lastTurn: z.object({ turnId: z.number().int().positive(), kind: z.string(), closeKind: z.string(), failureCode: z.string().nullable(),
     settlement: z.enum(['pending', 'done']).nullable(), chargedCredits: z.number().int().nullable(), closedAt: z.string() }).nullable(),
@@ -72,14 +73,14 @@ export async function handleTurnView(request: Request, deps: TurnViewDeps): Prom
   if (!view.success) return json(503, { error: 'TURN_VIEW_UNAVAILABLE' });
   const active = view.data.activeTurn;
   if (input.data.coach && active?.kind === 'mentor' && active.state === 'paused' && active.pauseReason === 'waiting_credits') {
-    // The hidden pause envelope also contains private input and replay receipts. Only expose the text already streamed.
+    // The hidden pause envelope also contains private input and replay receipts. Only return the visible preview and opaque binding.
     const saved = await deps.clients.read.rpc('turn_resume_read', {
       p_actor_id: actorId, p_session_id: input.data.sessionId, p_turn_id: active.turnId,
     });
     const pause = coachPause.safeParse(saved.data?.input);
     if (!saved.error && pause.success) {
-      const { stepId, coach, preview, notes } = pause.data;
-      active.coachPause = { stepId, version: coach.version, preview, notes };
+      const { requestId, stepId, coach, preview, notes } = pause.data;
+      active.coachPause = { requestId, stepId, version: coach.version, preview, notes };
     }
   }
   return json(200, view.data);
