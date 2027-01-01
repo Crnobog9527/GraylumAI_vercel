@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { firstPlanDates } from '../../shared/firstPlanDates';
+import { firstPlanDates, firstPlanTopics } from '../../shared/firstPlanDates';
 import { goalsAcceptInput, localDate, slotsSaveInput, type GrowthSummary } from '../../shared/growth';
 
 const fields = ['goal', 'niche', 'audience', 'platform', 'benchmark', 'resources', 'assets'] as const;
@@ -95,11 +95,12 @@ export function advanceTrial(previous: Trial, input: TrialInput, paid: boolean, 
           facts.goals[0]?.positioningVersionId !== report.id) return conflict();
       const dates = firstPlanDates(stage.startsOn, localDate(now, timeZone));
       if (!dates.length || changes.length !== dates.length) return conflict();
+      const expected = firstPlanTopics(stage.startsOn, dates, directions, report.sample);
       facts.slots = changes.map((change, i) => {
         if (change.op !== 'add' || change.slot.platforms.length !== 1 || change.slot.platforms[0] !== 'instagram' ||
             change.slot.plannedOn !== dates[i] ||
-            change.slot.title !== (i === 0 ? report.sample : null) ||
-            change.slot.direction !== (i < 6 ? directions[i % directions.length] : null)) return conflict();
+            change.slot.title !== expected[i]!.title ||
+            change.slot.direction !== expected[i]!.direction) return conflict();
         return { id: change.slotId, revision: 1, state: 'open', workItemId: null, ...change.slot };
       });
       stage.planRevision++;

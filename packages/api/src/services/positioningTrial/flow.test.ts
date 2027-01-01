@@ -49,8 +49,10 @@ it('requires paid status and the live version for both confirmations, keeps one 
   expect(() => submit({ ...goal, input: { ...goal.input, goals: [{ ...goal.input.goals[0]!, positioningVersionId: randomUUID() }] } }, true)).toThrow();
   const accepted = submit(goal, true);
   const directions = trialView(accepted, true, now).strategy!.directions;
+  const titles = [accepted.report!.sample, '过程拆解 · 第一次尝试，先做哪一步？', '使用场景 · 两种常见做法，怎么选？',
+    '常见误区 · 最容易在哪一步出错？', '客户常问 · 时间有限，哪些步骤不能省？', '过程拆解 · 同样的做法，为什么结果不同？'];
   const changes = Array.from({length:12}, (_, i) => ({ op: 'add' as const, slotId: randomUUID(),
-    slot: { platforms: ['instagram' as const], title: i ? null : accepted.report!.sample,
+    slot: { platforms: ['instagram' as const], title: titles[i] ?? null,
       direction: i < 6 ? directions[i % 4]! : null, plannedOn: new Date(Date.parse('2026-12-27') + 86400000 * (7*Math.floor(i/3)+2*(i%3))).toISOString().slice(0,10) } }));
   const plan = { kind: 'plan' as const, input: { requestId: randomUUID(), businessId, changes,
     stageId: accepted.facts.stage!.id, expectedPlanRevision: 0 } };
@@ -60,11 +62,14 @@ it('requires paid status and the live version for both confirmations, keeps one 
   expect(state.facts.slots).toHaveLength(0);
   const later = '2027-01-02T09:00:00Z';
   const shortened = changes.slice(0, 9).map((change, i) => ({
-    ...change, slot: { ...change.slot, plannedOn: changes[i + 3]!.slot.plannedOn },
+    ...change, slot: { ...change.slot, ...(i >= 3 ? { title: null, direction: null } : {}), plannedOn: changes[i + 3]!.slot.plannedOn },
   }));
   expect(() => advanceTrial(accepted, { revision: accepted.revision, action: plan }, true, offer, later)).toThrow();
   expect(advanceTrial(accepted, { revision: accepted.revision, action: {
     ...plan, input: { ...plan.input, changes: shortened } } }, true, offer, later).facts.slots).toHaveLength(9);
+  const wrong = structuredClone(plan);
+  wrong.input.changes[1]!.slot.title = '换掉另一题';
+  expect(() => submit(wrong, true)).toThrow('TRIAL_CONFLICT');
   const saved = submit(plan, true);
   expect(advanceTrial(saved, { revision: accepted.revision, action: plan }, true, offer, now)).toBe(saved);
   expect(saved.facts.slots).toHaveLength(12);
