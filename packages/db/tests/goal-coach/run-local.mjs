@@ -180,7 +180,15 @@ async function run(db) {
     await rpc(db,'turn_close',actor,opened.turnId,'failed','[]',false,true,'test',null);
     return opened;
   };
+  const interrupted = await next(id,frozen);
+  await rpc(db,'turn_close',actor,interrupted.turnId,'completed',words,true,false,'turn_reply_cut');
+  const longer = await next(id,frozen);
+  await rpc(db,'turn_close',actor,longer.turnId,'completed',JSON.stringify([
+    {role:'user',content:'平台方向？'},{role:'assistant',content:'先看数据'+'例'.repeat(1600)+'具体结论'},
+  ]),true,false,null);
   const saved = await global();
+  assert.match(saved.kindContext[0].recent[0].answer,/^先看数据例+…例+具体结论$/);
+  assert.deepEqual(saved.kindContext[0].recent.map(pair=>pair.excerpt),[true,true,false,true,false]);
   assert.deepEqual(saved.history, []);
   assert.match(JSON.stringify(saved.kindContext), /unique_scope_question/);
   assert.match(JSON.stringify(saved.kindContext), /scope_answer/);
@@ -201,7 +209,7 @@ async function run(db) {
   ]) {
     await db.query('savepoint removed');
     await db.query(query,[id]);
-    assert.doesNotMatch(JSON.stringify((await global()).kindContext), /unique_scope_question|scope_answer/);
+    assert.equal((await global()).kindContext, null);
     await db.query('rollback to removed');
   }
   const strategy = await next(all,{...policy,goalCoach:{...goal,view:'all'}});

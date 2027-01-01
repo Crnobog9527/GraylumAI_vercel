@@ -32,31 +32,49 @@ const discussions = z.array(z.object({
   recent: z.array(z.object({ at: z.string(), question: z.string(), answer: z.string(), excerpt: z.boolean() })),
 })).max(GROWTH_PLATFORMS.length);
 
-// Spend a fair share on each platform before adding older pairs. Keep both speakers even for very long messages.
+type Exchange = z.infer<typeof discussions>[number]['recent'][number];
+const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+
+// Preserve both the start and conclusion. Count JSON escapes and never split a Unicode code point.
+function fitExchange(pair: Exchange, budget: number) {
+  if (bytes(pair) <= budget) return pair;
+  const question = Array.from(pair.question), answer = Array.from(pair.answer);
+  const clip = (text: string[], n: number) => text.length <= n ? text.join('')
+    : text.slice(0, Math.ceil(n / 2)).join('') + '…' + text.slice(-Math.floor(n / 2)).join('');
+  let low = 8, high = Math.max(question.length, answer.length);
+  let best: Exchange | undefined;
+  while (low <= high) {
+    const n = Math.floor((low + high) / 2);
+    const candidate = { ...pair, question: clip(question, n), answer: clip(answer, n), excerpt: true };
+    if (bytes(candidate) <= budget) { best = candidate; low = n + 1; }
+    else high = n - 1;
+  }
+  return best;
+}
+
+// One exchange per active platform per pass. Short threads release their space to the remaining platforms.
 function platformContext(context: unknown, budget: number) {
-  if (context == null || budget < 256) return {};
   const rows = discussions.parse(context);
-  if (!rows.length) return {};
-  const share = Math.floor((budget - 40) / rows.length);
-  const platformDiscussions = rows.map(({ platform, recent }) => {
-    const result = { platform, recent: [] as typeof recent };
-    for (const pair of recent) {
-      result.recent.push(pair);
-      if (Buffer.byteLength(JSON.stringify(result)) <= share) continue;
-      result.recent.pop();
-      if (!result.recent.length) {
-        for (let n = 512; n >= 8; n /= 2) {
-          result.recent.push({ ...pair, excerpt: true, question: Array.from(pair.question).slice(0,n).join(''),
-            answer: Array.from(pair.answer).slice(0,n).join('') });
-          if (Buffer.byteLength(JSON.stringify(result)) <= share) break;
-          result.recent.pop();
-        }
-      }
-      break;
+  const platformDiscussions = rows.map(({ platform }) => ({ platform, recent: [] as Exchange[] }));
+  const result = { platformDiscussions };
+  let remaining = budget - bytes(result);
+  for (let i = 0; remaining > 0; i++) {
+    const active = rows.filter(row => row.recent.length > i).length;
+    if (!active) break;
+    const allowance = Math.min(640, Math.floor(remaining / active)) - (i ? 1 : 0);
+    let added = false;
+    for (const [index, row] of rows.entries()) {
+      const pair = row.recent[i];
+      if (!pair || platformDiscussions[index]!.recent.length !== i) continue;
+      const fit = fitExchange(pair, allowance);
+      if (!fit) continue;
+      platformDiscussions[index]!.recent.push(fit);
+      remaining -= bytes(fit) + (i ? 1 : 0);
+      added = true;
     }
-    return result;
-  });
-  return { platformDiscussions };
+    if (!added) break;
+  }
+  return platformDiscussions.some(row => row.recent.length) ? result : {};
 }
 
 export function goalMaterial(facts: CoachFacts, context?: unknown, limit = 16 * 1024) {
@@ -78,14 +96,21 @@ export function goalMaterial(facts: CoachFacts, context?: unknown, limit = 16 * 
   for (const key of ['slots', 'tries', 'lessons'] as const) {
     data.omitted[key] += key === 'slots' ? slots.length : facts[key].length;
   }
-  for (const key of ['tries', 'lessons', 'slots'] as const) {
-    const rows = key === 'slots' ? slots : facts[key];
-    const kept: unknown[] = key === 'slots' ? data.plan.slots : data[key];
-    for (const row of rows) {
-      kept.push(row);
+  // When platform excerpts compete with plan detail, give all three lists a turn before adding more.
+  const lists = (['tries', 'lessons', 'slots'] as const).map(key => ({
+    key, rows: key === 'slots' ? slots : facts[key], kept: (key === 'slots' ? data.plan.slots : data[key]) as unknown[],
+  }));
+  const batch = 'platformDiscussions' in data ? 1 : Infinity;
+  while (lists.length) {
+    const list = lists.shift()!;
+    const { key, rows, kept } = list;
+    const end = Math.min(rows.length, kept.length + batch);
+    while (kept.length < end) {
+      kept.push(rows[kept.length]);
       if (size() > limit) { kept.pop(); break; }
       data.omitted[key]--;
     }
+    if (kept.length === end && end < rows.length) lists.push(list);
   }
   if (size() > limit) throw new Error('TURN_INPUT_TOO_LARGE');
   return render();

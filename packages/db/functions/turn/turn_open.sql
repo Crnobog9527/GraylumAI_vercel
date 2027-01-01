@@ -256,8 +256,10 @@ BEGIN
       JOIN artifact_projects cp ON cp.actor_id=p_actor_id AND cp.id=ac.project_id AND cp.erased_at IS NULL AND cp.content_deleted_at IS NULL
       CROSS JOIN LATERAL (
         SELECT jsonb_agg(x.item ORDER BY x.seq DESC) AS items FROM (
-          SELECT q.seq,jsonb_build_object('at',r.created_at,'question',left(q.content,1024),'answer',left(r.content,1024),
-            'excerpt',length(q.content)>1024 OR length(r.content)>1024 OR coalesce(h.failure_code='turn_balance_cut',false)) AS item
+          SELECT q.seq,jsonb_build_object('at',r.created_at,
+            'question',CASE WHEN length(q.content)>1024 THEN left(q.content,512)||'…'||right(q.content,511) ELSE q.content END,
+            'answer',CASE WHEN length(r.content)>1024 THEN left(r.content,512)||'…'||right(r.content,511) ELSE r.content END,
+            'excerpt',length(q.content)>1024 OR length(r.content)>1024 OR coalesce(h.failure_code IN ('turn_balance_cut','turn_reply_cut'),false)) AS item
           FROM session_messages q JOIN session_messages r ON r.session_id=gs.id AND r.turn_id=q.turn_id AND r.seq=q.seq+1
           JOIN turns h ON h.actor_id=p_actor_id AND h.id=q.turn_id AND h.session_id=gs.id
           WHERE q.session_id=gs.id AND q.role='user' AND r.role='assistant'

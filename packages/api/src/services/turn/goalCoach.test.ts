@@ -112,3 +112,50 @@ it('retains both speakers from each platform under pressure, with no foreign fie
   expect(goalMaterial(coachFacts(summary,'youtube'),memory)).not.toContain('platformDiscussions');
   expect(goalMaterial(coachFacts(summary),null)).toEqual(goalMaterial(coachFacts(summary)));
 });
+
+const platforms = ['instagram', 'tiktok', 'x', 'youtube'];
+const exchange = (question: string, answer: string) => ({ at:summary.asOf, question, answer, excerpt:false });
+function inPrompt(memory: unknown, facts = coachFacts(summary)) {
+  const text = goalMaterial(facts, memory);
+  expect(Buffer.byteLength(text)).toBeLessThanOrEqual(16384);
+  const data = JSON.parse(text.split('\n')[1]!);
+  expect(Buffer.byteLength(JSON.stringify({platformDiscussions:data.platformDiscussions}))).toBeLessThanOrEqual(8192);
+  return data;
+}
+
+it('keeps a previous strategic conclusion even after a short acknowledgement on all four platforms', () => {
+  const memory = platforms.map(platform => ({platform, recent:[
+    exchange('好的，谢谢','不客气'),exchange('如何定位？',platform+' 开头'+ '内容'.repeat(360)+'最后结论'),
+  ]}));
+  for (const {platform,recent} of inPrompt(memory).platformDiscussions) {
+    expect(recent[0]).toEqual(exchange('好的，谢谢','不客气'));
+    expect(recent[1]).toMatchObject({question:'如何定位？',answer:expect.stringContaining(platform+' 开头'),excerpt:true});
+    expect(recent[1].answer).toContain('最后结论');
+  }
+});
+
+it('fits several 400-character responses per platform and gives spare room to a longer thread', () => {
+  const memory = platforms.map(platform=>({platform,recent:Array.from({length:12},(_,i)=>exchange('第'+i+'轮','看'.repeat(400)))}));
+  for (const {recent} of inPrompt(memory).platformDiscussions) {
+    expect(recent.length).toBeGreaterThanOrEqual(3);
+    expect(recent.slice(0,3).map((pair:ReturnType<typeof exchange>)=>pair.question)).toEqual(['第0轮','第1轮','第2轮']);
+    expect(recent[0].excerpt).toBe(true);
+  }
+  for (const row of memory.slice(1)) row.recent=[exchange('好','明白')];
+  expect(inPrompt(memory).platformDiscussions[0].recent.length).toBeGreaterThanOrEqual(10);
+});
+
+it('keeps scheduled detail alongside long platform exchanges, trials and lessons', () => {
+  const memory = platforms.map(platform=>({platform,recent:Array(12).fill(exchange('如何做','看'.repeat(400)))}));
+  const facts = coachFacts(summary);
+  facts.plan.slots = Array.from({length:12},()=>({id:actor,plannedOn:summary.today,platforms:['x'],unpublished:['x'],
+    direction:'试'.repeat(100),title:'题'.repeat(100),state:'open',workItemId:null}));
+  facts.lessons = Array.from({length:20},()=>({id:actor,platform:null,statement:'测'.repeat(400),chosenByUser:true,grade:'testing',better:1,same:0,worse:0}));
+  facts.tries = Array.from({length:12},()=>({id:actor,platform:'x',variable:'opening',change:'调'.repeat(300),
+    metric:'views',targetSlotId:null,targetWorkItemId:null,lessonId:null}));
+  const data = inPrompt(memory, facts);
+  expect(data.tries.length).toBeGreaterThan(0);
+  expect(data.plan.slots.length).toBeGreaterThan(0);
+  expect(data.plan.slots.length+data.omitted.slots).toBe(12);
+  expect(data.lessons.length).toBeGreaterThan(0);
+});
