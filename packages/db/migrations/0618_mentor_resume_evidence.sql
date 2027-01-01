@@ -63,6 +63,140 @@ END $function$;
 REVOKE ALL ON FUNCTION public.research_keep_attempts(turns,jsonb) FROM PUBLIC, anon, authenticated, service_role;
 
 
+CREATE OR REPLACE FUNCTION public.mentor_turn_prepare(p_actor_id uuid, p_session_id uuid, p_research boolean, p_refresh uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE a uuid := p_actor_id; s uuid := p_session_id; d opc_drafts; source jsonb;
+BEGIN
+  SELECT * INTO d FROM opc_drafts WHERE actor_id = a AND session_id = s;
+  IF d.draft_id IS NULL THEN RETURN jsonb_build_object('source', jsonb_build_object('allowed', false)); END IF;
+  -- Only a draft with a source pays for the whole chain, as turn_open requires.
+  IF EXISTS (SELECT 1 FROM opc_account_strategy_drafts WHERE ownership<>'delivery' AND draft_id = d.draft_id)
+    OR EXISTS (SELECT 1 FROM opc_draft_businesses db JOIN opc_businesses b ON b.id = db.business_id
+      WHERE db.draft_id = d.draft_id AND b.current_source_version_id IS NOT NULL) THEN
+    source := mentor_source_check(a, s);
+  END IF;
+  IF NOT p_research OR source->'allowed' = 'false'::jsonb THEN RETURN jsonb_build_object('source', source); END IF;
+  RETURN jsonb_build_object('source', source, 'cards', research_user_cards(a, s),
+    -- The user's Refresh of one account: null when it is not theirs, is used, or its answer was deleted.
+    'refresh', CASE WHEN p_refresh IS NULL THEN NULL ELSE research_runtime_read(a, s, NULL, 'refresh', p_refresh) END,
+    'cardDiscoveries', (SELECT coalesce(jsonb_object_agg(c.id, c.discovery_id), '{}'::jsonb) FROM research_selection_cards c
+      WHERE c.actor_id = a AND c.session_id = s AND c.discovery_id IS NOT NULL), 'benchmarks', research_benchmark_rows(a, s),
+    'shortfall', research_user_shortfall(a, s),
+    'fetches', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', f.id, 'attempt', f.attempt, 'platform', f.platform, 'account', f.account,
+        'state', f.state, 'evidence', f.last_success)), '[]'::jsonb) FROM research_account_fetches f WHERE f.actor_id = a AND f.session_id = s AND f.account IS NOT NULL),
+    -- What a deleted answer left of a charged or unknown fetch: no account, only its digest, so the same account is not paid for again.
+    'fetchGuards', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', f.id, 'platform', f.platform, 'accountKey', f.account_key, 'state', f.state)), '[]'::jsonb)
+      FROM research_account_fetches f WHERE f.actor_id = a AND f.session_id = s AND f.account IS NULL),
+    -- Every round of the session: a follow-up card reads a finished round's candidates, and a finished round is never run again.
+    'discoveries', (SELECT coalesce(jsonb_agg(jsonb_build_object('discoveryId', x.id, 'keywords', x.keywords, 'platforms', to_jsonb(x.platforms),
+        'cursor', x.cursor, 'state', x.state, 'keywordConfirmationId', x.keyword_confirmation_id)), '[]'::jsonb)
+      FROM research_discoveries x WHERE x.actor_id = a AND x.session_id = s),
+    -- turn_open refuses this read if a turn of the session closed after it: what is below would be stale, and could pay twice.
+    'preparedAt', (SELECT coalesce(max(t.closed_at), 'epoch'::timestamptz) FROM turns t WHERE t.actor_id = a AND t.session_id = s),
+    -- Look up exact operation ids in memory, only after authorizing a fetch. Keep this index
+    -- separate from active discoveries: history is not evidence for the current round.
+    'priorOperations', (SELECT coalesce(jsonb_object_agg(o.id, jsonb_build_object(
+        'identityHash', o.identity_hash, 'state', o.state, 'result', o.result)), '{}'::jsonb)
+      FROM research_operations o JOIN research_plans p ON p.id = o.plan_id
+      WHERE p.actor_id = a AND p.session_id = s AND o.erased_at IS NULL AND p.erased_at IS NULL AND p.turn_id IS NOT NULL),
+    'operations', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', o.id, 'identityHash', o.identity_hash, 'state', o.state, 'result', o.result)), '[]'::jsonb)
+      FROM research_operations o JOIN research_plans p ON p.id = o.plan_id
+      WHERE p.actor_id = a AND p.session_id = s AND o.erased_at IS NULL AND p.erased_at IS NULL
+        AND p.discovery_id IN (SELECT x.id FROM research_discoveries x WHERE x.actor_id = a AND x.session_id = s AND x.state = 'running')),
+    -- Receipts of a turn that ended before it could apply them (a crash): their lookups are paid, so they are reused, not resent.
+    'unapplied', (SELECT coalesce(jsonb_agg(r.body::jsonb), '[]'::jsonb) FROM turns t JOIN turn_calls c ON c.turn_id = t.id AND c.call_kind = 'tool'
+      JOIN turn_call_raw r ON r.turn_id = c.turn_id AND r.seq = c.seq
+      WHERE t.actor_id = a AND t.session_id = s AND t.kind = 'mentor' AND t.opened_at > clock_timestamp() - interval '1 day'
+        AND NOT EXISTS (SELECT 1 FROM research_plans p WHERE p.actor_id = a AND p.turn_id = t.id)));
+END $function$;
+
+CREATE OR REPLACE FUNCTION public.research_turn_apply(p_actor_id uuid, t turns, p jsonb)
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE a uuid := p_actor_id; s uuid := t.session_id; item jsonb; f research_account_fetches; n bigint := t.id; key text;
+BEGIN
+  IF t.kind IS DISTINCT FROM 'mentor' OR a IS DISTINCT FROM t.actor_id THEN
+    RAISE EXCEPTION 'RESEARCH_SCOPE_DENIED' USING ERRCODE='42501';
+  END IF;
+  IF p ? 'privateOnly' THEN
+    PERFORM public.research_keep_attempts(t,p->'privateOnly');
+    RETURN;
+  END IF;
+  -- Replayed by a repeated close: every write below is keyed by the ids Node chose during the turn.
+  -- The discovery first: a candidate card names it, and a short card needs its completed state.
+  FOR item IN SELECT * FROM jsonb_array_elements(coalesce(p->'discoveries', '[]')) LOOP
+    INSERT INTO research_discoveries(id, actor_id, session_id, turn_actor_id, turn_id, keyword_confirmation_id, platforms, keywords, cursor, state)
+    SELECT (item->>'id')::uuid, a, s, a, n, c.confirmation_id, ARRAY(SELECT jsonb_array_elements_text(item->'platforms')), c.confirmed_items,
+      item->'cursor', item->>'state'
+    FROM research_selection_cards c WHERE c.confirmation_id = (item->>'keywordConfirmationId')::uuid AND c.actor_id = a AND c.session_id = s AND c.kind = 'keywords'
+    ON CONFLICT (id) DO UPDATE SET cursor = excluded.cursor, state = excluded.state, updated_at = clock_timestamp()
+      WHERE research_discoveries.actor_id = a AND research_discoveries.session_id = s;
+    IF NOT FOUND AND NOT EXISTS (SELECT 1 FROM research_discoveries WHERE id = (item->>'id')::uuid AND actor_id = a AND session_id = s) THEN
+      RAISE EXCEPTION 'RESEARCH_NOT_CONFIRMED';
+    END IF;
+  END LOOP;
+  FOR item IN SELECT * FROM jsonb_array_elements(coalesce(p->'cards', '[]')) LOOP
+    PERFORM research_card_create(a, (item->>'id')::uuid, s, NULL, item->'payload');
+    UPDATE research_selection_cards SET turn_actor_id = a, turn_id = n WHERE id = (item->>'id')::uuid AND actor_id = a AND execution_id IS NULL;
+  END LOOP;
+  FOR item IN SELECT * FROM jsonb_array_elements(coalesce(p->'operations', '[]')) LOOP
+    INSERT INTO research_plans(id, actor_id, budget_units, max_operations, operations, reserved_units, session_id, discovery_id, turn_actor_id, turn_id)
+    VALUES ((item->>'id')::uuid, a, greatest(1, (item->>'quoteUnits')::bigint), 1, jsonb_build_array(jsonb_build_object('operationId', item->>'id',
+      'identityHash', item->>'identityHash', 'maxQuoteUnits', (item->>'quoteUnits')::bigint)), (item->>'quoteUnits')::bigint, s,
+      (item->>'discoveryId')::uuid, a, n) ON CONFLICT (id) DO NOTHING;
+    INSERT INTO research_operations(id, plan_id, identity_hash, quote_units, dispatch_token, state, result)
+    VALUES ((item->>'id')::uuid, (item->>'id')::uuid, item->>'identityHash', (item->>'quoteUnits')::bigint, gen_random_uuid(), item->>'state', item->'result')
+    ON CONFLICT (id) DO NOTHING;
+  END LOOP;
+  -- After the operations: a fetch's evidence cites them (research_benchmark_project).
+  FOR item IN SELECT * FROM jsonb_array_elements(coalesce(p->'fetches', '[]')) LOOP
+    f := NULL;
+    key := encode(sha256(convert_to(s::text || ':' || research_account_key(item->>'platform', item->>'account'), 'utf8')), 'hex');
+    INSERT INTO research_account_fetches(id, actor_id, session_id, turn_actor_id, turn_id, platform, account, account_key, state, attempt)
+    VALUES ((item->>'id')::uuid, a, s, a, n, item->>'platform', item->>'account', key, 'in_progress', (item->>'attempt')::uuid)
+    ON CONFLICT (session_id, platform, account_key) DO UPDATE SET state = 'in_progress', attempt = excluded.attempt, execution_id = NULL,
+      turn_actor_id = a, turn_id = n, evidence = NULL, updated_at = clock_timestamp()
+      WHERE research_account_fetches.actor_id = a AND research_account_fetches.attempt <> excluded.attempt
+    RETURNING * INTO f;
+    IF f.id IS NULL THEN CONTINUE; END IF; -- This attempt was applied by an earlier close.
+    IF item ? 'refreshId' THEN
+      UPDATE research_refresh_grants SET used_at = coalesce(used_at, clock_timestamp()), used_turn_id = n
+       WHERE id = (item->>'refreshId')::uuid AND actor_id = a AND session_id = s;
+    END IF;
+    PERFORM research_account_fetch_finish(a, f.id, f.attempt, item->>'state', nullif(item->'evidence', 'null'::jsonb));
+    -- Only a check that succeeded counts as a round (Owner 10-27).
+    IF (item->'pasted') = 'true'::jsonb AND item->>'state' = 'succeeded' THEN
+      UPDATE research_account_fetches SET pasted_turns = array_append(pasted_turns, n) WHERE id = f.id AND NOT (n = ANY(pasted_turns));
+    END IF;
+  END LOOP;
+  FOR item IN SELECT * FROM jsonb_array_elements(coalesce(p->'shortfalls', '[]')) LOOP
+    BEGIN
+      PERFORM research_benchmark_shortfall_offer(a, s, NULL, (item->>'id')::uuid);
+      UPDATE research_benchmark_shortfalls SET turn_actor_id = a, turn_id = n WHERE id = (item->>'id')::uuid AND actor_id = a AND execution_id IS NULL;
+    EXCEPTION WHEN raise_exception THEN NULL; -- Not due once the real counts are in: no card.
+    END;
+  END LOOP;
+  UPDATE opc_drafts SET research_rounds = research_benchmark_rounds(a, s), research_qualified = research_benchmark_qualified(a, s)
+   WHERE actor_id = a AND session_id = s;
+  -- Associate only paid private results reused by this delivered answer, never the whole checkpoint.
+  IF jsonb_array_length(p->'reusedOperations') > 0 THEN
+    UPDATE session_messages m SET research_operation_ids = (
+      SELECT array_agg(DISTINCT o.id)
+      FROM jsonb_array_elements(p->'reusedOperations') ref
+      JOIN research_operations o ON o.id=(ref->>'id')::uuid AND o.identity_hash=ref->>'identityHash'
+      JOIN research_plans plan ON plan.id=o.plan_id AND plan.actor_id=a AND plan.session_id=s
+      WHERE o.state='succeeded' AND plan.turn_id IS NOT NULL AND o.erased_at IS NULL AND plan.erased_at IS NULL
+        AND o.result ?| ARRAY['privateAttempt','recoveryCall']
+    ) WHERE m.session_id=s AND m.turn_id=n AND m.role='assistant' AND m.visible AND m.deleted_at IS NULL;
+  END IF;
+END $function$;
+
 CREATE OR REPLACE FUNCTION public.turn_resume_close(p_actor_id uuid, p_turn_id bigint, p_carried integer)
  RETURNS void
  LANGUAGE plpgsql
@@ -94,7 +228,9 @@ BEGIN
       settlement = CASE WHEN pending THEN 'pending' ELSE 'done' END,
       stopped_by_user = false, delivered = false, failure_code = 'resumed'
     WHERE actor_id = p_actor_id AND id = p_turn_id;
-  IF t.kind='mentor' THEN PERFORM public.research_keep_attempts(t,NULL); END IF;
+  IF t.kind = 'mentor' THEN
+    PERFORM public.research_turn_apply(p_actor_id,t,jsonb_build_object('privateOnly',NULL));
+  END IF;
   DELETE FROM session_messages WHERE session_id = t.session_id AND turn_id = p_turn_id AND NOT visible;
   UPDATE runtime_sessions SET active_turn_id = NULL
     WHERE id = t.session_id AND actor_id = p_actor_id AND active_turn_id = p_turn_id;
@@ -109,7 +245,7 @@ AS $function$
 DECLARE
   t turns; s runtime_sessions; q numeric; n_total numeric; pending_upper numeric; credits integer; charge integer; h integer;
   v_kind text := p_close_kind; tomb jsonb; next_seq integer; msg jsonb; pending boolean; user_pending boolean;
-  delivered_ops uuid[]; marker timestamptz; kind_result jsonb; voice_only boolean;
+  apply_research boolean := false; marker timestamptz; kind_result jsonb; voice_only boolean;
 BEGIN
   IF p_close_kind NOT IN ('completed','stopped','failed','interrupted','expired','erased') THEN
     RAISE EXCEPTION 'TURN_CLOSE_INVALID' USING ERRCODE='22023';
@@ -185,22 +321,13 @@ BEGIN
   -- close, by that kind's own function (e.g. turn_mentor_apply(t, v_kind, p_kind_result)), one branch per kind:
   --   IF t.kind = '<kind>' THEN PERFORM public.turn_<kind>_apply(...); ELSE ... END IF;
   -- A kind without a branch has its result refused rather than dropped.
-  IF t.kind='mentor' AND v_kind<>'erased' AND NOT (tomb->>'accountErasing')::boolean
+  IF t.kind = 'mentor' AND v_kind<>'erased' AND NOT (tomb->>'accountErasing')::boolean
      AND NOT (tomb->>'sessionTombstoned')::boolean THEN
     IF v_kind='completed' AND p_delivered THEN
-      IF p_kind_result?'research' THEN
-        PERFORM public.research_turn_apply(p_actor_id,t,p_kind_result->'research');
-        -- A replay may reference an already private operation, never a second receipt.
-        SELECT array_agg(DISTINCT o.id) INTO delivered_ops
-        -- A replay checkpoint alone is NOT evidence of use in this answer.
-        FROM jsonb_array_elements(coalesce(p_kind_result#>'{research,reusedOperations}','[]')) ref
-        JOIN research_operations o ON o.id=(ref->>'id')::uuid AND o.identity_hash=ref->>'identityHash'
-        JOIN research_plans p ON p.id=o.plan_id AND p.actor_id=p_actor_id AND p.session_id=t.session_id
-        WHERE o.state='succeeded' AND p.turn_id IS NOT NULL AND o.erased_at IS NULL AND p.erased_at IS NULL
-          AND o.result ?| ARRAY['privateAttempt','recoveryCall'];
-      END IF;
+      apply_research := p_kind_result ? 'research';
     ELSE
-      PERFORM public.research_keep_attempts(t,p_kind_result->'research');
+      -- Capture attempts before the hidden pause envelope is consumed.
+      PERFORM public.research_turn_apply(p_actor_id,t,jsonb_build_object('privateOnly',p_kind_result->'research'));
     END IF;
   END IF;
   IF p_kind_result IS NOT NULL THEN
@@ -323,10 +450,14 @@ BEGIN
     SELECT coalesce(max(seq), 0) INTO next_seq FROM session_messages WHERE session_id = t.session_id;
     FOR msg IN SELECT value FROM jsonb_array_elements(p_messages) WHERE NOT voice_only OR value->>'role' = 'user' LOOP
       next_seq := next_seq + 1;
-      INSERT INTO session_messages (session_id, seq, role, turn_id, content, content_hash, research_operation_ids)
-        VALUES (t.session_id, next_seq, msg->>'role', p_turn_id, msg->>'content', encode(sha256(convert_to(msg->>'content', 'UTF8')), 'hex'),
-          CASE WHEN msg->>'role'='assistant' THEN delivered_ops END);
+      INSERT INTO session_messages (session_id, seq, role, turn_id, content, content_hash)
+        VALUES (t.session_id, next_seq, msg->>'role', p_turn_id, msg->>'content', encode(sha256(convert_to(msg->>'content', 'UTF8')), 'hex'));
     END LOOP;
+  END IF;
+
+  -- The assistant message must exist before attaching a validated operation. Still one close transaction.
+  IF apply_research THEN
+    PERFORM public.research_turn_apply(p_actor_id,t,(p_kind_result->'research') - 'privateOnly');
   END IF;
 
   -- updated_at marks this settlement pass (see the closed branch above); a full refund still owed is kept with the turn.
@@ -396,7 +527,16 @@ CREATE OR REPLACE FUNCTION public.turn_coach_session_view(p_actor_id uuid, p_ses
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $function$
 DECLARE result jsonb; current_turn turns; prior bigint; seen bigint[]:='{}'; expected jsonb; confirmed_choice uuid; older_replay boolean:=false;
 BEGIN
-  IF session_view_allowed(p_actor_id,p_session_id) IS NOT TRUE
+  -- The handler checks session_view_allowed and coachAccess before this read. Recheck the
+  -- pilot's narrower positioning scope on the message snapshot. In particular no revision
+  -- can reach this path (it would need the full account source and evidence chain).
+  IF NOT EXISTS (
+    SELECT FROM runtime_sessions rs JOIN opc_drafts d ON d.actor_id=rs.actor_id AND d.session_id=rs.id
+    WHERE rs.actor_id=p_actor_id AND rs.id=p_session_id AND d.mode='mentor'
+      AND rs.scope->>'kind'='positioning_draft' AND rs.scope->>'draftId'=d.draft_id::text
+      AND NOT (rs.scope ?| ARRAY['projectId','workItemId'])
+      AND NOT EXISTS (SELECT FROM opc_account_strategy_drafts b WHERE b.draft_id=d.draft_id AND b.ownership<>'delivery')
+  )
     OR EXISTS (SELECT FROM account_erasure_requests WHERE profile_id=p_actor_id) THEN
     RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501';
   END IF;

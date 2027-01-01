@@ -103,10 +103,9 @@ export function turnBenchmarkTools(input: BenchmarkToolsInput) {
   const scope = { userId: input.actorId, sessionId: input.sessionId, executionId: input.requestId };
   const turnStore = turnResearchStore({ actorId: input.actorId, sessionId: input.sessionId, requestId: input.requestId, text: input.text,
     async readPrior(id) {
-      const { data, error } = await input.admin.rpc('research_runtime_read',
-        { a: input.actorId, s: input.sessionId, e: null, p_kind: 'operation', p_id: id });
-      if (error || data === undefined) throw new Error('RESEARCH_STATE_UNAVAILABLE');
-      return data;
+      const index = input.prepared.priorOperations;
+      if (!index) throw new Error('RESEARCH_STATE_UNAVAILABLE');
+      return index[id] ?? null;
     },
     prepared: input.prepared, ...(input.refreshId ? { refreshId: input.refreshId } : {}) });
   const { store } = turnStore;

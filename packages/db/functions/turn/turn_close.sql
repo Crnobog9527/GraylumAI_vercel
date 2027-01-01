@@ -11,7 +11,7 @@ AS $function$
 DECLARE
   t turns; s runtime_sessions; q numeric; n_total numeric; pending_upper numeric; credits integer; charge integer; h integer;
   v_kind text := p_close_kind; tomb jsonb; next_seq integer; msg jsonb; pending boolean; user_pending boolean;
-  delivered_ops uuid[]; marker timestamptz; kind_result jsonb; voice_only boolean;
+  apply_research boolean := false; marker timestamptz; kind_result jsonb; voice_only boolean;
 BEGIN
   IF p_close_kind NOT IN ('completed','stopped','failed','interrupted','expired','erased') THEN
     RAISE EXCEPTION 'TURN_CLOSE_INVALID' USING ERRCODE='22023';
@@ -87,22 +87,13 @@ BEGIN
   -- close, by that kind's own function (e.g. turn_mentor_apply(t, v_kind, p_kind_result)), one branch per kind:
   --   IF t.kind = '<kind>' THEN PERFORM public.turn_<kind>_apply(...); ELSE ... END IF;
   -- A kind without a branch has its result refused rather than dropped.
-  IF t.kind='mentor' AND v_kind<>'erased' AND NOT (tomb->>'accountErasing')::boolean
+  IF t.kind = 'mentor' AND v_kind<>'erased' AND NOT (tomb->>'accountErasing')::boolean
      AND NOT (tomb->>'sessionTombstoned')::boolean THEN
     IF v_kind='completed' AND p_delivered THEN
-      IF p_kind_result?'research' THEN
-        PERFORM public.research_turn_apply(p_actor_id,t,p_kind_result->'research');
-        -- A replay may reference an already private operation, never a second receipt.
-        SELECT array_agg(DISTINCT o.id) INTO delivered_ops
-        -- A replay checkpoint alone is NOT evidence of use in this answer.
-        FROM jsonb_array_elements(coalesce(p_kind_result#>'{research,reusedOperations}','[]')) ref
-        JOIN research_operations o ON o.id=(ref->>'id')::uuid AND o.identity_hash=ref->>'identityHash'
-        JOIN research_plans p ON p.id=o.plan_id AND p.actor_id=p_actor_id AND p.session_id=t.session_id
-        WHERE o.state='succeeded' AND p.turn_id IS NOT NULL AND o.erased_at IS NULL AND p.erased_at IS NULL
-          AND o.result ?| ARRAY['privateAttempt','recoveryCall'];
-      END IF;
+      apply_research := p_kind_result ? 'research';
     ELSE
-      PERFORM public.research_keep_attempts(t,p_kind_result->'research');
+      -- Capture attempts before the hidden pause envelope is consumed.
+      PERFORM public.research_turn_apply(p_actor_id,t,jsonb_build_object('privateOnly',p_kind_result->'research'));
     END IF;
   END IF;
   IF p_kind_result IS NOT NULL THEN
@@ -225,10 +216,14 @@ BEGIN
     SELECT coalesce(max(seq), 0) INTO next_seq FROM session_messages WHERE session_id = t.session_id;
     FOR msg IN SELECT value FROM jsonb_array_elements(p_messages) WHERE NOT voice_only OR value->>'role' = 'user' LOOP
       next_seq := next_seq + 1;
-      INSERT INTO session_messages (session_id, seq, role, turn_id, content, content_hash, research_operation_ids)
-        VALUES (t.session_id, next_seq, msg->>'role', p_turn_id, msg->>'content', encode(sha256(convert_to(msg->>'content', 'UTF8')), 'hex'),
-          CASE WHEN msg->>'role'='assistant' THEN delivered_ops END);
+      INSERT INTO session_messages (session_id, seq, role, turn_id, content, content_hash)
+        VALUES (t.session_id, next_seq, msg->>'role', p_turn_id, msg->>'content', encode(sha256(convert_to(msg->>'content', 'UTF8')), 'hex'));
     END LOOP;
+  END IF;
+
+  -- The assistant message must exist before attaching a validated operation. Still one close transaction.
+  IF apply_research THEN
+    PERFORM public.research_turn_apply(p_actor_id,t,(p_kind_result->'research') - 'privateOnly');
   END IF;
 
   -- updated_at marks this settlement pass (see the closed branch above); a full refund still owed is kept with the turn.

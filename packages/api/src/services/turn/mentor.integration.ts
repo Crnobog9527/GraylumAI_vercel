@@ -1876,6 +1876,14 @@ it('RUNTIME: interrupted fetch keeps both priced and unusable batches private an
   const retry=await turn(f,{transport:fresh().fn,text,research});
   expect(retry.events.at(-1)).toMatchObject({type:'result'});
   expect(new Set(sent).size).toBe(6);
+  expect(retry.calls.filter(c => c === 'rpc/mentor_turn_prepare')).toHaveLength(1);
+  expect(retry.calls).not.toContain('rpc/research_runtime_read');
+  const linksUsed = await db.query(`select m.role, o.state, p.actor_id, p.session_id from session_messages m
+    cross join lateral unnest(m.research_operation_ids) id_used
+    join research_operations o on o.id=id_used join research_plans p on p.id=o.plan_id
+    where m.session_id=$1`, [f.session]);
+  expect(linksUsed.rows.length).toBeGreaterThan(0);
+  for (const row of linksUsed.rows) expect(row).toEqual({role:'assistant',state:'succeeded',actor_id:f.actor,session_id:f.session});
   expect(sent).toHaveLength(6);
 });
 
@@ -2392,6 +2400,10 @@ it('RUNTIME: workspace coach matches a failed opening after a note edit only for
       return result.data.matchedClose;
     };
     expect(await read()).toMatchObject({turnId:knownTurnId,rootRequestId:requestId,closeKind:'failed',delivered:false,failureCode:'turn_rate_limited'});
+    const other = await rest().rpc('turn_coach_session_view',{p_actor_id:randomUUID(),p_session_id:sessionId,p_after_seq:0,
+      p_root_request_id:requestId,p_coach_scope:{...edited,moduleId,stepId,knownTurnId,openingId:requestId}});
+    expect(other.error?.message).toContain('TURN_SESSION_DENIED');
+    expect(other.data).toBeNull();
     for(const mismatch of [{knownTurnId:undefined},{knownTurnId:knownTurnId+1},{openingId:undefined},{openingId:randomUUID()},
       {confirmationId:randomUUID()},{stepId:'step-1'},{roundId:randomUUID()}]) expect(await read(mismatch)).toBeNull();
     expect(provider.bodies).toHaveLength(0);

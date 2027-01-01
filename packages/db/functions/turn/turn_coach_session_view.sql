@@ -10,7 +10,16 @@ CREATE OR REPLACE FUNCTION public.turn_coach_session_view(p_actor_id uuid, p_ses
 AS $function$
 DECLARE result jsonb; current_turn turns; prior bigint; seen bigint[]:='{}'; expected jsonb; confirmed_choice uuid; older_replay boolean:=false;
 BEGIN
-  IF session_view_allowed(p_actor_id,p_session_id) IS NOT TRUE
+  -- The handler checks session_view_allowed and coachAccess before this read. Recheck the
+  -- pilot's narrower positioning scope on the message snapshot. In particular no revision
+  -- can reach this path (it would need the full account source and evidence chain).
+  IF NOT EXISTS (
+    SELECT FROM runtime_sessions rs JOIN opc_drafts d ON d.actor_id=rs.actor_id AND d.session_id=rs.id
+    WHERE rs.actor_id=p_actor_id AND rs.id=p_session_id AND d.mode='mentor'
+      AND rs.scope->>'kind'='positioning_draft' AND rs.scope->>'draftId'=d.draft_id::text
+      AND NOT (rs.scope ?| ARRAY['projectId','workItemId'])
+      AND NOT EXISTS (SELECT FROM opc_account_strategy_drafts b WHERE b.draft_id=d.draft_id AND b.ownership<>'delivery')
+  )
     OR EXISTS (SELECT FROM account_erasure_requests WHERE profile_id=p_actor_id) THEN
     RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501';
   END IF;

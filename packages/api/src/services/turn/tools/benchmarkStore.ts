@@ -26,6 +26,7 @@ export const preparedResearch = z.object({
   discoveries: z.array(z.object({ discoveryId: uuid, keywords: z.array(z.string()), platforms: z.array(z.string()),
     cursor: z.record(z.string(), z.unknown()), state: z.enum(['running', 'completed']), keywordConfirmationId: uuid })).default([]),
   operations: z.array(operation).default([]),
+  priorOperations: z.record(uuid, operation.omit({ id: true })).optional(),
   // Batches of a turn that ended before applying them: each is a list of operations.
   unapplied: z.array(z.array(operation)).default([]),
   refresh: z.object({ platform: z.string(), account: z.string(), used: z.boolean() }).nullable().default(null),

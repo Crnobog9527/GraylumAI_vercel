@@ -36,6 +36,12 @@ BEGIN
       FROM research_discoveries x WHERE x.actor_id = a AND x.session_id = s),
     -- turn_open refuses this read if a turn of the session closed after it: what is below would be stale, and could pay twice.
     'preparedAt', (SELECT coalesce(max(t.closed_at), 'epoch'::timestamptz) FROM turns t WHERE t.actor_id = a AND t.session_id = s),
+    -- Look up exact operation ids in memory, only after authorizing a fetch. Keep this index
+    -- separate from active discoveries: history is not evidence for the current round.
+    'priorOperations', (SELECT coalesce(jsonb_object_agg(o.id, jsonb_build_object(
+        'identityHash', o.identity_hash, 'state', o.state, 'result', o.result)), '{}'::jsonb)
+      FROM research_operations o JOIN research_plans p ON p.id = o.plan_id
+      WHERE p.actor_id = a AND p.session_id = s AND o.erased_at IS NULL AND p.erased_at IS NULL AND p.turn_id IS NOT NULL),
     'operations', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', o.id, 'identityHash', o.identity_hash, 'state', o.state, 'result', o.result)), '[]'::jsonb)
       FROM research_operations o JOIN research_plans p ON p.id = o.plan_id
       WHERE p.actor_id = a AND p.session_id = s AND o.erased_at IS NULL AND p.erased_at IS NULL
