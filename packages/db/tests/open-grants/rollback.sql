@@ -12,6 +12,8 @@ REVOKE EXECUTE ON FUNCTION
  public.growth_work_summary(uuid,uuid,date,boolean),
  public.growth_work_canvas(uuid,uuid,uuid),
  public.growth_work_preview(uuid,jsonb),
+ public.growth_attempts(uuid,uuid,uuid,uuid),
+ public.growth_target_receipt(uuid,uuid,uuid),
  public.growth_platform_history(uuid,jsonb),
  public.growth_basis_detail(uuid,jsonb),
  public.growth_target_preparation(uuid,uuid,uuid),
@@ -31,10 +33,13 @@ REVOKE EXECUTE ON FUNCTION
  public.growth_share_save(uuid,jsonb),
  public.growth_edit_shared(uuid,jsonb),
  public.growth_sync_versions(uuid,jsonb),
+ public.growth_confirm_target(uuid,jsonb),
  public.growth_derive_work(uuid,jsonb),
  public.growth_shared_basis(uuid,jsonb),
  public.growth_reopen_session(uuid,jsonb),
  public.growth_schedule_save(uuid,jsonb),
+ public.growth_request_cancel(uuid,jsonb),
+ public.growth_resolve_target(uuid,jsonb),
  public.library_grant_write(uuid,jsonb),
  public.voice_selection_apply(uuid,jsonb)
 FROM service_role;
