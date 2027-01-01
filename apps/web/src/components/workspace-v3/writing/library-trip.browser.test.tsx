@@ -14,7 +14,14 @@ beforeAll(async () => {
     import { createRoot } from 'react-dom/client';
     import { PlatformCanvas } from '@/components/workspace-v3/writing/platform-canvas';
     import { libraryHrefForView, workspaceReturn } from '@/components/workspace-v3/library-route';
+    import { libraryTrip, rememberLibraryTrip } from '@/lib/library-trip';
     const brand = {id:'${business}',platforms:[{platform:'x'},{platform:'instagram'}]};
+    const owner='one/'+brand.id;
+    if (location.pathname === '/app/library') {
+      window.filters = [libraryTrip(owner), libraryTrip('two/'+brand.id), libraryTrip('one/other')];
+    } else {
+      rememberLibraryTrip({owner,query:'客人',platform:'instagram'});
+    }
     const link = document.body.appendChild(document.createElement('a'));
     if (location.pathname === '/app/library') {
       link.id = 'trip'; link.href = workspaceReturn(new URLSearchParams(location.search).get('returnTo'),[brand]).href;
@@ -63,6 +70,23 @@ it('restores the clean platform and node layout without blocking ordinary naviga
     await ui(target).toHaveAttribute('aria-pressed','true');
     await ui(page.getByText('只展开当前')).toHaveAttribute('aria-pressed','true');
     expect(dialogs).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 18000);
+
+it('hands directory filters across the dirty reload once, only for the same actor and brand', async () => {
+  const { page, close, errors } = await openTab(browser, html);
+  try {
+    page.on('dialog', d => d.accept());
+    await page.goto(href);
+    await page.getByLabel('正文',{exact:true}).fill('未保存');
+    await page.locator('#trip').click();
+    await page.waitForURL('**/app/library?**');
+    const filters = () => page.evaluate('window.filters');
+    expect(await filters()).toEqual([{ owner:'one/'+business, query:'客人', platform:'instagram' }, undefined, undefined]);
+    expect(page.url()).not.toContain(encodeURIComponent('客人'));
+    await page.reload();
+    expect(await filters()).toEqual([undefined, undefined, undefined]);
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 18000);

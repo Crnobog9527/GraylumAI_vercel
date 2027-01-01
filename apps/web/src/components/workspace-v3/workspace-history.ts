@@ -1,6 +1,7 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useEffectEvent, useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
+import { carryLibraryFilters } from '@/lib/library-trip';
 import type { Origin } from './workspace-pages';
 
 /**
@@ -83,6 +84,7 @@ export function useWorkspaceLeaveGuard(dirty: boolean, pending: boolean, library
         }
         // Force a fresh permission and canvas read on return, even with a cached Next route.
         window.removeEventListener('beforeunload', unload);
+        carryLibraryFilters(a.href);
         window.location.assign(a.href);
         return;
       }
