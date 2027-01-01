@@ -1,5 +1,6 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import {workWriteRefusal,opcRejectedCopy} from '@/lib/opc-error-copy';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -276,7 +277,7 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
   if(raw&&(frozen.action!==action||frozen.name!==name)){setUiError('上次操作的结果待核实，请先恢复同一操作。');return;}
   sessionStorage.setItem(key,JSON.stringify(frozen));setUiError('');
   try{await changeWorkUi.mutateAsync(frozen);sessionStorage.removeItem(key);await library.refetch();setMenuId('');setRenameId('');setConfirmDelete('');}
-  catch(cause){const code=cause instanceof Error?cause.message:'';if(['OPC_VERSION_CONFLICT','OPC_REQUEST_CONFLICT','OPC_DENIED','OPC_LIBRARY_INVALID'].includes(code)){sessionStorage.removeItem(key);await library.refetch();setUiError('操作未保存（'+code+'）。列表已刷新，请核对后重试。');}else setUiError('结果暂不确定。原请求已保留；请重试同一操作，避免重复写入。');}
+  catch(cause){const code=workWriteRefusal(cause);if(code){sessionStorage.removeItem(key);await library.refetch();setUiError(code==='OPC_CONTENT_BINDING'||code==='OPC_DENIED'?opcRejectedCopy(code,'topic'):'操作未保存（'+code+'）。列表已刷新，请核对后重试。');}else setUiError('结果暂不确定。原请求已保留；请重试同一操作，避免重复写入。');}
  }
  async function renameAccount(account:Account){
   if(changeAccountUi.isPending)return;
