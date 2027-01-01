@@ -121,9 +121,208 @@ export function render(summary) {
   return out.join('\n');
 }
 
+// --task-sql prints read-only, snapshot-local aliases. Do not combine ranks from independent exports.
+// Old turns lack task attribution. Never infer it from timing, model names, messages or a successful close.
+export function taskSql() {
+  // The price freezes the requested endpoint, not proof of which provider executed the request.
+  // Mentor turns can have both maps and a primary price. Never lend it to a missing map entry.
+  return `with evidence as (
+  select t.actor_id,t.id,t.policy,t.close_kind,t.charged_credits,t.absorbed_credits,t.opened_at,
+    c.seq,c.status,c.call_kind,c.cost_pending,c.actual_usd,c.nominal_usd,c.dispatched_at,c.provider_id,c.usage,
+    c.model_id::text as mid,
+    t.policy->'models'->(c.model_id::text) as mapped_model,
+    t.policy->'pricings'->(c.model_id::text) as mapped_price,
+    t.policy->'models' is not null or t.policy->'pricings' is not null as has_maps
+  from public.turns t left join public.turn_calls c on c.actor_id=t.actor_id and c.turn_id=t.id
+), attributed as (
+  select *,
+    case when call_kind='decision' then usage->'model'
+      when call_kind='model' and has_maps then mapped_model
+      when call_kind='model' and mid=policy->>'modelId' then policy->'model' end as model_name,
+    case
+      when call_kind <> 'model' then null
+      when has_maps and mid=policy->>'modelId' and (
+        policy->'model' is distinct from mapped_model or
+        policy->'pricing'->'endpointTag' is distinct from mapped_price->'endpointTag') then null
+      when has_maps then mapped_price
+      when mid=policy->>'modelId' then policy->'pricing'
+    end as price
+  from evidence
+)
+select dense_rank() over(order by actor_id)::text actor, id::text turn,
+    case when nullif(policy->>'taskId','') is not null then
+      dense_rank() over(order by actor_id,policy->>'taskId')::text end task,
+    policy->>'taskKind' category,policy->>'taskOutcome' outcome,close_kind,
+    case when jsonb_typeof(model_name)='string' then model_name #>> '{}' end model,
+    case
+      when call_kind='model' and jsonb_typeof(model_name)='string' and (model_name #>> '{}') <> ''
+        and jsonb_typeof(price->'endpointTag')='string'
+        and (price->>'endpointTag') ~ '^[a-z0-9][a-z0-9._/-]{0,127}$'
+        then 'frozen:' || (price->>'endpointTag')
+      -- One receipt can cover several tool subcalls. Keep its cost once, and label only a unanimous route.
+      when call_kind='tool' and jsonb_typeof(usage->'results')='array' and jsonb_typeof(usage->'vendors')='array' then
+        (select case when cast(count(*) as text)=usage->>'subcalls' and jsonb_array_length(usage->'vendors')=1
+          and count(value->>'route')=count(*) and min(value->>'route')=max(value->>'route')
+          and ((usage->'vendors'->>0='parallel' and min(value->>'route') in ('parallel:search:fast','parallel:search:advanced'))
+            or (usage->'vendors'->>0='firecrawl' and min(value->>'route')='firecrawl:scrape:markdown')
+            or (usage->'vendors'->>0='tikhub' and min(value->>'route') ~ '^/[a-z0-9_]+/[a-zA-Z0-9_/-]{1,100}$'))
+          then 'tool:' || min(value->>'route') end from jsonb_array_elements(usage->'results'))
+    end route,policy->>'cacheState' temperature,
+    charged_credits charged,absorbed_credits absorbed,seq,status,call_kind kind,
+    cost_pending pending,actual_usd::text actual,nominal_usd::text nominal,
+    to_char(opened_at at time zone 'UTC','YYYY-MM') as opened_month,
+    to_char(dispatched_at at time zone 'UTC','YYYY-MM') as month,
+    case when provider_id is not null then dense_rank() over(order by provider_id)::text end provider,
+    bool_or(provider_id like 'gen-sim-%' or provider_id like 'gen-load-%')
+      over(partition by actor_id,id) simulated,
+    usage->>'inputTokens' input,usage->>'cachedTokens' read,usage->>'cacheCreationTokens' as write,
+    usage->>'outputTokens' output,usage->>'reasoningTokens' reasoning
+  from attributed order by actor_id,id,seq;`;
+}
+
+// Unidentified tools and decisions can finish settlement with status unknown and no supplier amount.
+const pending = r => [true,'true','t'].includes(r.pending) || ['dispatched','identified'].includes(r.status)
+  || (r.status==='unknown' && ![false,'false','f'].includes(r.pending));
+const free = r => ['not_sent','no_charge_402','rejected'].includes(r.status);
+const simulated = r => [true,'true','t'].includes(r.simulated) || /^gen-(sim|load)-/.test(r.provider);
+const key = (...parts) => JSON.stringify(parts);
+function groups(rows,by) {
+  const out = new Map();
+  for (const row of rows) {
+    const id = by(row);
+    if (!out.has(id)) out.set(id,[]);
+    out.get(id).push(row);
+  }
+  return [...out.values()];
+}
+
+// Match numeric(20,12), including tiny calls that would disappear when rounded to cents.
+function amount(value) {
+  if (!/^\d+(\.\d{1,12})?$/.test(String(value))) return null;
+  const [whole,fraction=''] = String(value).split('.');
+  return BigInt(whole + fraction.padEnd(12,'0'));
+}
+function moneySum(values) {
+  const digits = values.reduce((sum,n)=>sum+n,0n).toString().padStart(13,'0');
+  return (digits.slice(0,-12)+'.'+digits.slice(-12)).replace(/\.?0+$/,'');
+}
+function costs(rows, gaps=[]) {
+  let missing=gaps.reduce((n,g)=>n+g.count,0), outstanding=0;
+  const known=[], nominal=[];
+  for (const r of rows) {
+    if (r.seq == null) { missing++; continue; }
+    if (pending(r)) { outstanding++; continue; }
+    const actual = amount(r.actual) ?? (free(r) ? 0n : null);
+    if (actual === null) missing++;
+    else known.push(actual);
+    nominal.push(amount(r.nominal) ?? (free(r) ? 0n : null));
+  }
+  return { knownUsd:known.length ? moneySum(known) : null, missing, pending:outstanding,
+    actualUsd:missing || outstanding ? null : moneySum(known),
+    nominalUsd:gaps.length || outstanding || nominal.length !== rows.length || nominal.includes(null) ? null : moneySum(nominal) };
+}
+
+function cacheEvidence(rows,synthetic) {
+  let covered=0, inputs=0, reads=0, writes=0;
+  const calls = rows.filter(r=>r.seq != null && r.kind !== 'tool' && !free(r));
+  for (const r of calls) {
+    const [input,read,write] = [r.input,r.read,r.write].map(tokensFromSnapshot);
+    if (synthetic || [input,read,write].includes(null) || !input || read+write>input) continue;
+    covered++; inputs+=input; reads+=read; writes+=write;
+  }
+  return { covered, calls:calls.length, readShare:inputs ? reads/inputs : null, writeShare:inputs ? writes/inputs : null,
+    fullPriceShare:inputs ? (inputs-reads-writes)/inputs : null };
+}
+
+// A gap is not a receipt. Count it once per turn, without inventing a route, price or dispatch month.
+function sequenceGaps(attempts) {
+  const gaps=[];
+  let next=1, previousMonth=attempts[0].opened_month;
+  for (const r of attempts) {
+    if (r.seq==null) continue;
+    if (r.seq>next) gaps.push({count:r.seq-next,from:previousMonth ?? r.month,to:r.month});
+    next=r.seq+1;
+    previousMonth=r.month;
+  }
+  return gaps;
+}
+
+// A missing call between dispatches on either side of midnight can affect both UTC months.
+function monthly(turns) {
+  const byMonth=Map.groupBy(turns.flatMap(t=>t.attempts),r=>r.month);
+  const gaps=turns.flatMap(t=>t.gaps);
+  for (const gap of gaps) if (!byMonth.has(gap.from)) byMonth.set(gap.from,[]);
+  return [...byMonth].map(([month,rows])=>({utc:month??null,...costs(rows,
+    gaps.filter(g=>month===g.from || month===g.to || (month>g.from && month<g.to)))}));
+}
+
+export function taskAudit(rows) {
+  if (!Array.isArray(rows) || rows.some(r=>!r.actor || !r.turn)) throw new Error('缺少轮次归属');
+  const turns=groups(rows,r=>key(r.actor,r.turn)).map(receipts=>{
+    const attempts=groups(receipts,r=>r.seq==null ? null : Number(r.seq)).map(copies=>{
+      // A reconciled record replaces its earlier pending version. Never add a replay as another attempt.
+      const settled=copies.filter(r=>!pending(r));
+      const last=(settled.length ? settled : copies).at(-1);
+      if (settled.some(r=>r.status!==last.status || r.actual!==last.actual || r.provider!==last.provider))
+        return {...last,pending:true};
+      return last;
+    }).map(r=>{
+      if (r.seq==null) return r;
+      const seq=Number(r.seq);
+      if (!Number.isSafeInteger(seq) || seq<1) throw new Error('调用序号无效');
+      return {...r,seq};
+    }).sort((a,b)=>a.seq-b.seq);
+    const row=attempts.at(-1);
+    const category=row.task && ['title','script','diagnosis'].includes(row.category) ? row.category : 'unassigned';
+    return { row,category,attempts,gaps:sequenceGaps(attempts),source:receipts.some(simulated)?'simulation':'real',duplicates:receipts.length-attempts.length };
+  });
+  const tasks=groups(turns,t=>key(t.source,t.row.actor,t.category,t.category==='unassigned'?t.row.turn:t.row.task));
+  const detail=tasks.map((batch,index)=>{
+    const {source,category}=batch[0];
+    const receipts=batch.flatMap(t=>t.attempts);
+    const attempts=receipts.filter(r=>r.seq!=null);
+    const credits=column=>total(batch.map(t=>tokensFromSnapshot(t.row[column])));
+    const providers=attempts.filter(r=>r.provider).map(r=>r.provider);
+    const outcomes=batch.map(t=>t.row.outcome).filter(x=>['adopted','abandoned','invalid','ended'].includes(x));
+    return { number:index+1, source, category, outcome:outcomes.at(-1)??'unknown', turns:batch.length,
+      charged:credits('charged'), absorbed:credits('absorbed'), attempts:attempts.length, notSent:attempts.filter(r=>r.status==='not_sent').length,
+      failed:attempts.filter(r=>r.status==='unusable').length,duplicates:batch.reduce((n,t)=>n+t.duplicates,0),
+      providerRepeats:providers.length-new Set(providers).size,...costs(receipts,batch.flatMap(t=>t.gaps)),cache:cacheEvidence(receipts,source==='simulation'),
+      callsByRoute:groups(attempts,r=>key(r.kind,r.model,r.route,r.temperature)).map(group=>{
+        const [r]=group;
+        return { kind:r.kind,model:r.model??null,route:r.route??null,temperature:r.temperature??'unknown',
+          attempts:group.length,...costs(group),cache:cacheEvidence(group,source==='simulation') };
+      }),
+      months:monthly(batch) };
+  });
+  // Retain failed and abandoned attempts in the numerator. Do not count a closed turn as a successful task.
+  const categories=groups(detail,t=>key(t.source,t.category)).map(batch=>{
+    const done=batch.filter(t=>t.outcome==='adopted').length;
+    const complete=batch.every(t=>t.actualUsd!==null);
+    const amounts=batch.map(t=>t.actualUsd===null ? null : amount(t.actualUsd)).filter(n=>n!==null);
+    const known=batch.map(t=>amount(t.knownUsd)).filter(n=>n!==null);
+    const ordered=amounts.toSorted((a,b)=>a<b?-1:a>b?1:0);
+    const subtotal=known.length ? moneySum(known) : null;
+    return {source:batch[0].source, category:batch[0].category, tasks:batch.length, adopted:done,
+      knownUsd:subtotal, actualUsd:complete ? subtotal : null,
+      perAdoptedUsd:complete && done && batch.every(t=>t.outcome!=='unknown') ? Number(subtotal)/done : null,
+      p95Usd:complete ? moneySum([ordered[Math.ceil(ordered.length*0.95)-1]]) : null };
+  });
+  const months=groups(turns,t=>t.source).flatMap(batch=>monthly(batch).map(m=>({source:batch[0].source,...m})));
+  return { tasks:detail,categories,months };
+}
+
 async function main(argv) {
+  if (argv[0] === '--task-sql') { console.log(taskSql()); return 0; }
+  if (argv[0] === '--tasks' && argv[1]) {
+    const data=JSON.parse(await readFile(argv[1],'utf8'));
+    const rows=data.rows ?? data;
+    const local=argv.includes('--simulated');
+    console.log(JSON.stringify(taskAudit(local ? rows.map(row=>({...row,simulated:true})) : rows),null,2));
+    return 0;
+  }
   if (argv[0] === '--sql') { console.log(auditSql(argv[1])); return 0; }
-  if (!argv[0]) { console.error('用法：node scripts/prompt-cache-audit.mjs --sql [天数] | <快照.json>'); return 2; }
+  if (!argv[0]) { console.error('用法：node scripts/prompt-cache-audit.mjs --sql [天数] | <快照.json> | --task-sql | --tasks <逐笔.json> [--simulated]'); return 2; }
   const summary = summarize(parseSnapshot(await readFile(argv[0], 'utf8')));
   console.log(render(summary));
   return summary.verdicts.every((verdict) => verdict.pass) ? 0 : 1;

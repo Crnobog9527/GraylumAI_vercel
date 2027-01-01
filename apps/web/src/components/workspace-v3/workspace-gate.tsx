@@ -1,6 +1,7 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { WorkspaceData } from './workspace-data';
+import { isUnauthorizedError } from '@/lib/auth-recovery';
 import { notFound } from 'next/navigation';
 import { useEffect, useState, type ComponentProps } from 'react';
 import { WorkspaceFailure, WorkspaceLoading } from './workspace-loading';
@@ -21,10 +22,13 @@ export function WorkspaceGate() {
   const access = trpc.workspaceV3.access.useQuery(undefined, {
     ...READ_RETRY, refetchOnMount: 'always', refetchOnWindowFocus: 'always', refetchInterval: 60_000,
   });
-  if (access.isPending || !access.isFetchedAfterMount) return <WorkspaceRead admitted={false} />;
+  // A 401 starts recovery in Provider. Keep the reads mounted for its refetch, without admitting the account.
+  if (access.isPending || !access.isFetchedAfterMount || isUnauthorizedError(access.error)) {
+    return <WorkspaceRead admitted={false} />;
+  }
   if (access.isError) {
     const status = statusOf(access.error);
-    if (status === 401 || status === 403 || status === 404) notFound();
+    if (status === 403 || status === 404) notFound();
     return <main className="grid justify-items-center gap-3 p-8">
       <p role="alert">暂时无法核对访问权限，请稍后重试。</p>
       <button type="button" className="min-h-11 underline" disabled={access.isFetching}
@@ -58,7 +62,8 @@ function Visit({ admitted, sample, search, requested }: {
   // A speculative plan must not key the account. A miss would remount and repeat every account read.
   // Subscribe to the normal opening batch first, then start the independent read without waiting for any response.
   const [saved, setSaved] = useState<string>();
-  const opening = requested === null && !summary.isFetchedAfterMount;
+  // Keep the speculative plan subscribed until recovery can replace its in-flight read too.
+  const opening = requested === null && (summary.isPending || !summary.isFetchedAfterMount || isUnauthorizedError(summary.error));
   useEffect(() => {
     setSaved(opening ? lastDefaultBusiness() : undefined);
   }, [opening]);
@@ -91,6 +96,7 @@ function Account({ admitted, current, sample, summary, businessId, early, view }
     }
   }, [owner, admitted, checked, current, sample, summary.data?.source, first]);
   if (admitted && membership.isError) {
+    if (isUnauthorizedError(membership.error)) return <WorkspaceLoading />;
     const denied = statusOf(membership.error) === 403 || membership.error?.data?.code === 'FORBIDDEN';
     return <WorkspaceFailure message={denied ? '当前账号没有访问权限。' : '暂时无法核对会员资格。'}
       fetching={membership.isFetching} retry={() => void membership.refetch()} />;
