@@ -164,14 +164,18 @@ function AccountArea({ view, origin, facts, paid, retryNames, notice, preview, c
     && (platform === 'all' || row.platforms.includes(platform)));
   // A target added after starting a work can be absent from the original plan.
   // Only resolve it from this actor's current task. Never insert it into the calendar or the rail.
-  const current = tasks && selected && !direct && !planned && !tasks.stale && (dayView || detailPage) && tasks.data?.tasks.find(t =>
-    t.workId && (publicationId === undefined || publicationId === t.publicationId)
-    && (t.slotId ?? 'work-' + t.workId) === selected && (platform === 'all' || t.platforms.includes(platform)));
+  const matches = (t: DayTask) => t.workId && (publicationId === undefined || publicationId === t.publicationId)
+    && (t.slotId ?? 'work-' + t.workId) === selected && (platform === 'all' || t.platforms.includes(platform));
+  const current = tasks && selected && !direct && !planned && !tasks.stale && (dayView || detailPage)
+    && tasks.data?.tasks.find(matches);
   // The day provider is keyed by actor, brand and access. Keep only the open draft's link
   // across a temporary failure, never the list or a shortcut for a later visit.
   const [draft, setDraft] = useState<{ search: string; task: DayTask }>();
   const editing = dayView === 'draft' && sameBrand && !direct && !planned;
-  const item = current || (editing && tasks?.interrupted && draft?.search === search ? draft.task : undefined);
+  const interrupted = tasks?.interrupted;
+  const retain = editing && interrupted && draft?.search === search && (!interrupted.snapshot
+    || interrupted.snapshot.tasks.some(t => matches(t) && t.workId === draft.task.workId));
+  const item = current || (retain ? draft.task : undefined);
   if (editing && item) {
     if (draft?.search !== search || draft.task !== item) setDraft({ search, task: item });
   } else if (draft) setDraft(undefined);

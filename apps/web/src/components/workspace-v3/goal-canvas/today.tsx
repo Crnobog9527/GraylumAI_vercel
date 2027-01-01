@@ -48,8 +48,8 @@ export function Today(props: Props) {
 type Input = Pick<Props, 'actorId' | 'businessId' | 'readOnly' | 'api'> & { refresh?: number };
 function useTasks({ actorId, businessId, readOnly, api, refresh }: Input) {
   const [{ data, stale, interrupted }, setList] = useState<{
-    data?: DayList; stale: boolean; interrupted: boolean;
-  }>({ stale: false, interrupted: false });
+    data?: DayList; stale: boolean; interrupted?: { snapshot?: DayList };
+  }>({ stale: false });
   const [busy, setBusy] = useState(true);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const [message, setMessage] = useState('');
@@ -83,7 +83,7 @@ function useTasks({ actorId, businessId, readOnly, api, refresh }: Input) {
     };
     let snapshot: DayList | undefined;
     let writing = false;
-    const accept = (data: DayList) => setList({ data, stale: false, interrupted: false });
+    const accept = (data: DayList) => setList({ data, stale: false });
     try {
       const before = edit && data ? data : await load();
       if (!mounted.current) return;
@@ -136,7 +136,10 @@ function useTasks({ actorId, businessId, readOnly, api, refresh }: Input) {
         || error.message === 'REPORT_MEMBERSHIP_REQUIRED'
       );
       if (refused) remember(null);
-      const interrupted = !refused && temporaryFailure(error) && !(error instanceof Error && error.message === 'scope');
+      // Even if a later step fails, the first read may already have withdrawn the open task.
+      const temporary = !refused && temporaryFailure(error) && !(error instanceof Error && error.message === 'scope');
+      const conflict = writing && error instanceof Error && error.message === 'GROWTH_VERSION_CONFLICT';
+      const interrupted = temporary || conflict ? { snapshot } : undefined;
       // Keep a readable snapshot if sync failed. Never reuse it on a denied read or revoked source.
       const keep = writing && snapshot && (request.current || (error instanceof Error &&
         ['GROWTH_VERSION_CONFLICT', 'GROWTH_MEMBERSHIP_REQUIRED', 'REPORT_MEMBERSHIP_REQUIRED'].includes(error.message)));
