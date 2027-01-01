@@ -15,6 +15,7 @@ BEGIN
  IF NOT FOUND OR p_view IS NULL OR p_view NOT IN ('all','youtube','instagram','tiktok','x')
    OR EXISTS (SELECT FROM account_erasure_requests WHERE profile_id=p_actor_id)
  THEN RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501'; END IF;
+ -- Entry checks the full positioning chain. Open/view recheck ownership and live rows within their existing read budget.
  SELECT current_source_version_id INTO source_id FROM opc_businesses
  WHERE actor_id=p_actor_id AND id=p_business_id AND archived_at IS NULL AND erased_at IS NULL;
  IF source_id IS NULL OR growth_position_source(p_actor_id,p_business_id,source_id) IS NOT TRUE

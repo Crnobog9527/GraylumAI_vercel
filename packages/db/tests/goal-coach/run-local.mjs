@@ -60,6 +60,38 @@ async function run(db) {
   const open = (sid, scope, kind = 'chat') => rpc(db, 'turn_open', actor, sid, request, kind, { ...policy, goalCoach: scope });
   const globalTurn = await rpc(db,'turn_open',actor,all,randomUUID(),'chat',{ ...policy,goalCoach:{ ...goal,view:'all' } });
   await rpc(db,'turn_close',actor,globalTurn.turnId,'failed','[]',false,true,'test',null);
+  // A long conversation opens at the newest reply. Only tool receipts for this window may travel with it.
+  await db.query('begin');
+  const pageTurns = [];
+  for (let i=0; i<3; ++i) {
+    const {turnId:tid} = await rpc(db,'turn_open',actor,all,randomUUID(),'chat',{ ...policy,goalCoach:{ ...goal,view:'all' } });
+    await rpc(db,'turn_close',actor,tid,'failed','[]',false,true,'test',null);
+    await db.query(`insert into turn_calls(actor_id,turn_id,seq,call_kind,tool_name,status,request_hash,upper_usd,multiplier,nominal_usd,settled_at)
+      values($1,$2,1,'tool','search','ok',repeat('b',64),1,1,0,now())`,[actor,tid]);
+    pageTurns.push(tid);
+  }
+  const plainTurn = (await rpc(db,'turn_open',actor,plain,randomUUID(),'chat',policy)).turnId;
+  await rpc(db,'turn_close',actor,plainTurn,'failed','[]',false,true,'test',null);
+  for (const sid of [all,plain]) {
+    await db.query(`insert into session_messages(session_id,seq,role,turn_id,content,content_hash,visible)
+      select $1,i,'assistant',case when i<=20 then $2::bigint when i<=70 then $3::bigint else $4::bigint end,
+      i::text,encode(sha256(convert_to(i::text,'UTF8')),'hex'),true from generate_series(1,120) i`,
+      [sid,...(sid===all?pageTurns:[plainTurn,plainTurn,plainTurn])]);
+  }
+  const page = async (sid,cursor,firstSeq,count,call) => {
+    const result = await rpc(db,'turn_session_view',actor,sid,cursor);
+    assert.deepEqual(result.messages.map(m=>m.seq),Array.from({length:count},(_,i)=>firstSeq+i));
+    assert.deepEqual(result.calls.map(c=>c.turnId),call?[call]:[]);
+  };
+  await page(all,0,71,50,pageTurns[2]);
+  await page(all,-71,21,50,pageTurns[1]);
+  await page(all,-21,1,20,pageTurns[0]);
+  await page(all,-1,1,0);
+  await page(all,118,119,2,pageTurns[2]);
+  await page(plain,0,1,50);
+  await page(plain,50,51,50);
+  await db.query('rollback');
+  console.log('PASS latest-first goal windows, receipts, forward deltas and ordinary history');
   await assert.rejects(open(plain, goal), /TURN_SESSION_DENIED/);
   for (const kind of ['minutes','mentor','plan','compare','jury','review','report']) {
     await assert.rejects(open(id, goal, kind), /TURN_SESSION_DENIED|TURN_POLICY_INVALID/);

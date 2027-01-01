@@ -26,6 +26,7 @@ const requestedGoal = z.string().max(256).transform(text => {
   try { return JSON.parse(text) as unknown; } catch { return null; }
 }).pipe(goalView);
 const viewRequest = z.object({ goal: requestedGoal.optional(), match: match.optional(), coach: z.literal('1').optional(), sessionId: z.string().uuid(),
+  beforeSeq: z.coerce.number().int().positive().max(2147483647).optional(),
   afterSeq: z.coerce.number().int().min(0).max(1_000_000).default(0) }).strict();
 const turnView = z.object({
   matchedClose: z.object({ rootRequestId:z.string().uuid(), turnId:z.int().positive(), delivered:z.boolean(),
@@ -75,6 +76,8 @@ export async function handleTurnView(request: Request, deps: TurnViewDeps): Prom
   const params = Object.fromEntries(new URL(request.url).searchParams);
   const input = viewRequest.safeParse(params);
   if (!input.success || (input.data.match && !input.data.coach)) return json(400, { error: 'TURN_REQUEST_INVALID' });
+  if (input.data.beforeSeq && (!input.data.goal || input.data.coach || params.afterSeq !== undefined))
+    return json(400, { error: 'TURN_REQUEST_INVALID' });
   if (!deps.databaseHost.declared || deps.databaseHost.declared !== deps.databaseHost.actual) return json(503, { error: 'TURN_DATABASE_MISMATCH' });
   let actorId: string | null;
   try { actorId = await deps.authenticate(request); } catch { actorId = null; }
@@ -84,7 +87,9 @@ export async function handleTurnView(request: Request, deps: TurnViewDeps): Prom
   if (allowed.error) return refused(allowed.error);
   // A session that is not the actor's answers NULL, and turn_session_view says why; a false is a scope refused.
   if (allowed.data === false) return json(403, { error: 'TURN_SESSION_DENIED' });
-  const args = { p_actor_id: actorId, p_session_id: input.data.sessionId, p_after_seq: input.data.afterSeq };
+  // Goal history uses a signed cursor inside the existing RPC. Ordinary clients only use afterSeq.
+  const cursor = input.data.beforeSeq ? -input.data.beforeSeq : input.data.afterSeq;
+  const args = { p_actor_id: actorId, p_session_id: input.data.sessionId, p_after_seq: cursor };
   const pending = input.data.match;
   const readCoach = async (binding: z.infer<typeof lookup>) => {
     const { rootRequestId, ...scope } = binding;

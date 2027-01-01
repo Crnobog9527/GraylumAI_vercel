@@ -72,3 +72,20 @@ it('reads only the exact goal view while the verified actor retains workspace ac
   settingRow.value = {...setting,enabled:false};
   expect((await open()).status).toBe(403);
 });
+
+it('pages backward only within a goal and keeps the ordinary forward cursor intact', async () => {
+  enable();
+  const rpc = vi.fn(async (name:string) => ({error:null, data:name==='session_view_allowed' ? true
+    : {goal, activeTurn:null, lastTurn:null, messages:[], calls:[]} }));
+  const read = { rpc, from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{value:setting},error:null})})})}) };
+  const open = (suffix:string) => handleTurnView(new Request('https://app.test/api/turn?sessionId='+actor+suffix), {
+    authenticate:async()=>actor, databaseHost:{declared:'db.test',actual:'db.test'}, clients:{read} as never });
+  const scope = '&goal='+encodeURIComponent(JSON.stringify(goal));
+  for (const suffix of ['&beforeSeq=71',scope+'&beforeSeq=0',scope+'&beforeSeq=71&afterSeq=20',scope+'&afterSeq=-71'])
+    expect((await open(suffix)).status).toBe(400);
+  expect(rpc).not.toHaveBeenCalled();
+  for (const [suffix,cursor] of [['',0],['&beforeSeq=71',-71],['&afterSeq=120',120]] as const) {
+    expect((await open(scope+suffix)).status).toBe(200);
+    expect(rpc).toHaveBeenLastCalledWith('turn_session_view',{p_actor_id:actor,p_session_id:actor,p_after_seq:cursor});
+  }
+});

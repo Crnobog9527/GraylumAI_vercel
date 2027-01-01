@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION public.turn_session_view(p_actor_id uuid, p_session_i
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE s runtime_sessions; a turns; l turns;
+DECLARE s runtime_sessions; a turns; l turns; backwards boolean;
 BEGIN
   -- A disabled or deleted account reads nothing, as every other read (bill2_actor) and turn_open refuse it.
   IF NOT EXISTS (SELECT 1 FROM profiles WHERE id = p_actor_id AND status = 'active' AND is_deleted::text = 'false') THEN
@@ -41,7 +41,19 @@ BEGIN
   IF s.active_turn_id IS NOT NULL THEN SELECT * INTO a FROM turns WHERE actor_id = p_actor_id AND id = s.active_turn_id; END IF;
   SELECT * INTO l FROM turns WHERE session_id = p_session_id AND actor_id = p_actor_id AND state = 'closed'
     ORDER BY opened_at DESC LIMIT 1;
-  RETURN (CASE WHEN s.start_payload?'goal' THEN jsonb_build_object('goal',s.start_payload->'goal') ELSE '{}'::jsonb END)
+  -- Keep the existing three-argument RPC. Only goals use zero for latest and -N for strictly before N.
+  -- Positive cursors still fetch changes since the last read. Both lists use the same visible window.
+  backwards := s.start_payload?'goal' AND coalesce(p_after_seq,0)<=0;
+  RETURN (WITH page AS (
+    (SELECT seq, role, turn_id, content FROM session_messages
+      WHERE NOT backwards AND session_id=p_session_id AND visible AND deleted_at IS NULL
+        AND seq>greatest(coalesce(p_after_seq,0),0) ORDER BY seq LIMIT 50)
+    UNION ALL
+    (SELECT seq, role, turn_id, content FROM session_messages
+      WHERE backwards AND session_id=p_session_id AND visible AND deleted_at IS NULL
+        AND seq<coalesce(-nullif(p_after_seq,0)::bigint,2147483648) ORDER BY seq DESC LIMIT 50)
+  )
+  SELECT (CASE WHEN s.start_payload?'goal' THEN jsonb_build_object('goal',s.start_payload->'goal') ELSE '{}'::jsonb END)
    || jsonb_build_object(
     'activeTurn', CASE WHEN a.id IS NULL THEN NULL ELSE jsonb_build_object('turnId', a.id, 'kind', a.kind, 'state', a.state,
       'pauseReason', a.pause_reason, 'openedAt', a.opened_at, 'updatedAt', a.updated_at) END,
@@ -62,16 +74,12 @@ BEGIN
           'balanceCut', CASE WHEN m.role = 'assistant' THEN coalesce((SELECT r.failure_code = 'turn_balance_cut' FROM turns r
             WHERE r.actor_id = p_actor_id AND r.id = m.turn_id), false) END)
         ORDER BY m.seq), '[]'::jsonb)
-      FROM (SELECT seq, role, turn_id, content FROM session_messages
-            WHERE session_id = p_session_id AND visible AND deleted_at IS NULL AND seq > greatest(coalesce(p_after_seq, 0), 0)
-            ORDER BY seq LIMIT 50) m),
+      FROM page m),
     -- The paid tool calls behind those replies, for the work rows a reload shows again (Owner 10-02): a reply's own turn and the
     -- paused turns it continued. What was asked is the tool call in the model receipt just before; a receipt that holds none
     -- gives null. Owner's key only; nothing is written.
     'calls', (WITH RECURSIVE shown AS (
-        SELECT DISTINCT m.turn_id AS reply, m.turn_id AS id FROM (SELECT seq, turn_id FROM session_messages
-            WHERE session_id = p_session_id AND visible AND deleted_at IS NULL AND seq > greatest(coalesce(p_after_seq, 0), 0)
-            ORDER BY seq LIMIT 50) m
+        SELECT DISTINCT m.turn_id AS reply, m.turn_id AS id FROM page m
         UNION ALL
         SELECT x.reply, t.resume_of FROM shown x JOIN turns t ON t.actor_id = p_actor_id AND t.id = x.id WHERE t.resume_of IS NOT NULL)
       SELECT coalesce(jsonb_agg(jsonb_build_object('turnId', x.reply, 'seq', c.seq, 'toolName', c.tool_name, 'status', c.status,
@@ -85,5 +93,5 @@ BEGIN
               JOIN turn_call_raw r ON r.turn_id = m.turn_id AND r.seq = m.seq
               ORDER BY u.depth, m.seq DESC LIMIT 1)) ORDER BY t.id, c.seq), '[]'::jsonb)
       FROM shown x JOIN turns t ON t.actor_id = p_actor_id AND t.id = x.id AND t.session_id = p_session_id
-      JOIN turn_calls c ON c.turn_id = t.id AND c.call_kind = 'tool' AND c.upper_usd > 0 AND c.status IN ('ok', 'unusable')));
+      JOIN turn_calls c ON c.turn_id = t.id AND c.call_kind = 'tool' AND c.upper_usd > 0 AND c.status IN ('ok', 'unusable'))));
 END $function$;
