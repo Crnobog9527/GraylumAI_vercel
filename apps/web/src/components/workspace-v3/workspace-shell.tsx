@@ -74,9 +74,11 @@ function Sidebar({ children }: { children?: React.ReactNode }) {
   </div>;
 }
 
-function LiveAccount({ view, origin }: { view: WorkspaceView; origin: unknown }) {
+const GoalCoach = lazy(() => import('./goal-coach').then(m => ({ default: m.GoalCoach })));
+
+function LiveAccount({ view, origin, goalCoachActor }: { view: WorkspaceView; origin: unknown; goalCoachActor?: string }) {
   const businessId = view.brand.id;
-  const { membership, memberDelayed } = useGoalReads();
+  const { membership, memberDelayed, profile, brands } = useGoalReads();
   const { query, facts, retryNames } = useContext(Plan)!;
   const planDelayed = useDelayedRefresh(query);
   if ((query.isError && !planDelayed) || (query.data && query.data.businessId !== businessId)) {
@@ -94,7 +96,11 @@ function LiveAccount({ view, origin }: { view: WorkspaceView; origin: unknown })
     {memberDelayed && <p role="alert">会员资格暂时未能更新。<button onClick={() => void membership.refetch()}>重试</button></p>}
     {planDelayed && <p role="alert">计划暂时未能更新，显示上次读取的内容。<button onClick={() => void query.refetch()}>重试</button></p>}
   </>;
-  const area = <AccountArea view={view} origin={origin} paid={paid} facts={facts} retryNames={retryNames} notice={notice} />;
+  const coach = goalCoachActor && view.tab === 'goals' && !query.isError &&
+    profile.isFetchedAfterMount && !profile.isError && profile.data?.id === goalCoachActor &&
+    brands.isFetchedAfterMount && !brands.isError && brands.data?.some(b => b.businessId === businessId && !b.isArchived && b.currentSourceVersionId)
+    ? <Suspense fallback={null}><GoalCoach key={goalCoachActor + businessId} businessId={businessId} platform={view.platform} /></Suspense> : null;
+  const area = <AccountArea coach={coach} view={view} origin={origin} paid={paid} facts={facts} retryNames={retryNames} notice={notice} />;
   return facts.dayActorId && (paid || facts.stage) ?
     <DayWorkspace key={[facts.dayActorId, businessId, paid].join('/')} actorId={facts.dayActorId}
       businessId={businessId} readOnly={!paid} refresh={query.dataUpdatedAt}>{area}</DayWorkspace> : area;
@@ -132,7 +138,8 @@ function LoopPage(props: LoopPageProps) {
 }
 
 /** One account's pages. Mounted anew for another brand, so nothing of the brand before it stays on the screen. */
-function AccountArea({ view, origin, facts, paid, retryNames, notice, preview }: {
+function AccountArea({ view, origin, facts, paid, retryNames, notice, preview, coach }: {
+  coach?: React.ReactNode;
   preview?: boolean;
   notice?: React.ReactNode;
   view: WorkspaceView; origin: unknown; facts?: GrowthSummary; paid?: boolean; retryNames?: () => void;
@@ -214,6 +221,7 @@ function AccountArea({ view, origin, facts, paid, retryNames, notice, preview }:
           {loop && <LoopPage {...loop} />}
           {!loop && (tab === 'goals' ? <GoalsPage {...cards} live={false} /> : <PageBody view={view} />)}
         </main>
+        {coach}
         <BottomTabs view={view} onOpenTab={openTab} />
       </div>
     </div>
@@ -236,7 +244,7 @@ export function WorkspaceShell({ summary }: { summary: WorkspaceSummary }) {
     <div className={`${light.light} ${styles.frame}`} data-workspace-v3="">
       <TopBar chatHref={chatHref} libraryHref={libraryHref} />
       {view
-        ? <Account key={view.brand.id} view={{ ...view, canSwitch: summary.brands.length > 1 }} origin={from} />
+        ? <Account goalCoachActor={summary.goalCoachActor} key={view.brand.id} view={{ ...view, canSwitch: summary.brands.length > 1 }} origin={from} />
         : <div className={styles.body}><Sidebar />
           <div className={styles.center}><main className={styles.pane}><h1 className="sr-only">还没有账号</h1>
             <OpeningGoals><PositionStart /></OpeningGoals></main></div>

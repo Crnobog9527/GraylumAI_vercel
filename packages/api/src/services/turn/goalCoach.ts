@@ -54,7 +54,7 @@ export async function goalContext(admin: SupabaseClient, actorId: string, goal: 
     const setting = rowFor(await configuration, WORKSPACE_V3_KEY);
     if (setting.error) return { error: 'TURN_DATABASE_UNAVAILABLE' } as const;
     if (!goalCoachEnabled() || !workspaceV3Allows(setting.data?.value, actorId)) return { error: 'TURN_SESSION_DENIED' } as const;
-    const summary = await readGrowthSummary(admin, actorId, { businessId: goal.businessId, from: null });
+    const summary = await readGrowthSummary(admin, actorId, { businessId: goal.businessId, from: null }, 'coach');
     if (summary.businessId !== goal.businessId) return { error: 'TURN_SESSION_DENIED' } as const;
     return { material: goalMaterial(coachFacts(summary, goal.view)), stageId: summary.stage?.id ?? null,
       revision: summary.stage?.revision ?? null };

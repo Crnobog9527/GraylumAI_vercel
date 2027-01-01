@@ -32,6 +32,7 @@ it('requires an enabled workspace, binds to the exact brand and refuses a mismat
   expect(rpc).not.toHaveBeenCalled();
   expect((await read()).error).toBe('TURN_SESSION_DENIED');
   expect(rpc).toHaveBeenCalledOnce();
+  expect(rpc).toHaveBeenCalledWith('growth_summary', { a: actor, b: businessId, p_from: null });
 });
 
 it('never lets the page set the user and never creates on lookup', async () => {

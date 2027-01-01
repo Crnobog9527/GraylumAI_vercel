@@ -224,3 +224,158 @@ for (const tab of ['schedule', 'review']) it('shows a verified read-only snapsho
     expect(errors).toEqual([]);
   } finally { gate.resolve(); await close(); }
 },20000);
+
+for (const width of [1440, 1280, 390]) it('isolates goal drafts, delayed answers and history at ' + width, async () => {
+  const { page, batches, results, release, close, errors } = await open(false);
+  const response = Promise.withResolvers<void>();
+  const posts: Array<{ goal: { businessId: string; view: string }; text: string }> = [];
+  const queries: string[] = [];
+  let denied = false;
+  const actor = 'new';
+  const sessionId = '00000000-0000-4000-8000-000000000007';
+  const brand = { id: businessId, name: '手作', asOf: today, works: [],
+    platforms: ['youtube', 'tiktok', 'instagram'].map(platform => ({ platform, name: '手作', fans: 1 })) };
+  results['workspaceV3.summary'] = { source: 'live', goalCoachActor: actor, brands: [brand] };
+  results['user.getEntitlements'] = { level: 'free' };
+  results['runtime.goalConversation'] = { sessionId: null };
+  results['runtime.startGoalConversation'] = { sessionId };
+  release();
+  await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+  await page.route('**/api/turn*', async route => {
+    if (route.request().method() === 'POST') {
+      posts.push(route.request().postDataJSON());
+      await response.promise;
+      return route.fulfill({ contentType: 'text/event-stream', body:
+        'data: {"type":"opened","turnId":7}\n\ndata: {"type":"text","delta":"仅限视频平台"}\n\ndata: {"type":"result","turnId":7,"body":"仅限视频平台"}\n\n' });
+    }
+    const url = new URL(route.request().url());
+    const { view } = JSON.parse(url.searchParams.get('goal')!);
+    queries.push(view);
+    if (denied) return route.fulfill({ status: 403, json: { error: 'TURN_SESSION_DENIED' } });
+    const messages = view === 'youtube' && !url.searchParams.has('afterSeq') ? [
+      { seq: 1, turnId: 7, role: 'user', content: '怎么拍' }, { seq: 2, turnId: 7, role: 'assistant', content: '仅限视频平台' },
+    ] : [];
+    return route.fulfill({ json: { activeTurn: null, lastTurn: null, messages, calls: [] } });
+  });
+  const panel = page.getByLabel('目标教练', { exact: true });
+  const input = panel.getByRole('textbox');
+  const send = panel.getByRole('button', { name: '发送', exact: true });
+  const pick = (platform: string) => page.getByRole('group', { name: '看哪个平台' }).locator('[data-platform=' + platform + ']').click();
+  try {
+    await page.goto(ORIGIN + '/app/workspace');
+    await ui(input).toBeInViewport();
+    await ui(send).toBeInViewport();
+    await input.fill('所有平台草稿');
+    await pick('youtube');
+    await ui(input).toHaveValue('');
+    await input.fill('怎么拍');
+    expect(posts).toHaveLength(0);
+    expect(batches.flat()).not.toContain('runtime.startGoalConversation');
+    await send.click();
+    await expect.poll(() => posts.length).toBe(1);
+    await ui(send).toBeDisabled();
+    await pick('tiktok');
+    await input.fill('短视频草稿');
+    results['runtime.goalConversation'] = { sessionId };
+    response.resolve();
+    await pick('all');
+    await ui(input).toHaveValue('所有平台草稿');
+    await ui(panel).not.toContainText('仅限视频平台');
+    await pick('tiktok');
+    await ui(input).toHaveValue('短视频草稿');
+    await ui(panel).not.toContainText('仅限视频平台');
+    await pick('youtube');
+    await ui(panel).toContainText('仅限视频平台');
+    await ui(input).toHaveValue('');
+    await page.reload();
+    await ui(panel).toContainText('仅限视频平台');
+    expect(posts).toMatchObject([{ goal: { businessId, view: 'youtube' }, text: '怎么拍' }]);
+    expect(batches.flat().filter(n => n === 'runtime.startGoalConversation')).toHaveLength(1);
+    expect(queries.length).toBeLessThan(12);
+    denied = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await ui(panel).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally { response.resolve(); await close(); }
+}, 25000);
+
+it('does not load a goal conversation before positioning is final or while switched off', async () => {
+  for (const enabled of [true, false]) {
+    const { page, release, close, errors, results, batches } = await open(false);
+    if (enabled) {
+      Object.assign(results['workspaceV3.summary'] as object, { goalCoachActor: 'new' });
+      results['opc.businesses'] = [{ businessId, currentSourceVersionId: null, drafts: [] }];
+    }
+    release();
+    try {
+      await page.goto(ORIGIN + '/app/workspace');
+      await ui(page.getByText(/这一段的目标/)).toBeVisible();
+      expect(batches.flat().some(n => n.includes('GoalConversation') || n.includes('goalConversation'))).toBe(false);
+      await ui(page.getByLabel('目标教练', { exact: true })).toHaveCount(0);
+      expect(errors).toEqual([]);
+    } finally { await close(); }
+  }
+}, 20000);
+
+it('recovers a lost stream by reading, and resumes and continues only on explicit clicks', async () => {
+  const { page, release, close, errors, results } = await open(false);
+  const sessionId = '00000000-0000-4000-8000-000000000077';
+  Object.assign(results['workspaceV3.summary'] as object, { goalCoachActor: 'new' });
+  results['runtime.goalConversation'] = { sessionId };
+  release();
+  const posts: { kind: string; text?: string; goal?: object; resumeOf?: number; continueOf?: number }[] = [];
+  const cursors: string[] = [];
+  const panel = page.getByLabel('目标教练', { exact: true });
+  const input = panel.getByRole('textbox');
+  await page.route('**/api/turn*', async route => {
+    if (route.request().method() === 'POST') {
+      posts.push(route.request().postDataJSON());
+      if (posts.length === 1) return route.fulfill({ status: 429, json: { error: 'TURN_RATE_LIMITED' } });
+      if (posts.length === 2) return route.abort('failed');
+      return route.fulfill({ contentType: 'text/event-stream',
+        body: 'data: {"type":"result","turnId":9,"body":"接着做"}\n\n' });
+    }
+    const params = new URL(route.request().url()).searchParams;
+    const cursor = Number(params.get('afterSeq'));
+    cursors.push(params.get('afterSeq') ?? 'initial');
+    const paused = posts.length === 2;
+    const history = [
+      { role: 'assistant', turnId: 1, content: '已保存' },
+      { role: 'user', turnId: 7, content: '开始' },
+      { role: 'assistant', turnId: 8, content: '只答了一半', balanceCut: true },
+      { role: 'assistant', turnId: 9, content: '接着做' },
+    ];
+    const end = posts.length < 3 ? 1 : posts.length;
+    const messages = history.map((m, i) => ({ ...m, seq: i + 1 })).slice(cursor, end);
+    return route.fulfill({ json: { messages, calls: [], lastTurn: null, activeTurn:
+      paused ? { kind: 'chat', state: 'paused', turnId: 7, pauseReason: 'waiting_credits' } : null } });
+  });
+  try {
+    await page.goto(ORIGIN + '/app/workspace');
+    await ui(panel).toContainText('已保存');
+    await input.fill('开始');
+    const send = panel.getByRole('button', { name: '发送' });
+    await page.evaluate(() => Object.defineProperty(navigator, 'onLine', { value: false, configurable: true }));
+    await send.click();
+    await ui(panel).toContainText('网络不可用');
+    await ui(input).toHaveValue('开始');
+    expect(posts).toHaveLength(0);
+    await page.evaluate(() => Reflect.deleteProperty(navigator, 'onLine'));
+    await send.click();
+    await ui(panel).toContainText('发送太频繁');
+    await ui(input).toHaveValue('开始');
+    await send.click();
+    await ui(panel).toContainText('这一轮已暂停');
+    expect(posts).toHaveLength(2);
+    await panel.getByRole('button', { name: '继续', exact: true }).click();
+    await ui(panel).toContainText('只答了一半');
+    await panel.getByRole('button', { name: /继续$/ }).click();
+    await ui(panel).toContainText('接着做');
+    expect(posts.map(p => p.kind)).toEqual(['chat','chat','resume','chat']);
+    expect(posts[2]).toMatchObject({ resumeOf: 7 });
+    expect(posts[2]).not.toHaveProperty('goal');
+    expect(posts[3]).toMatchObject({ continueOf: 8, goal: { businessId, view: 'all' } });
+    expect(cursors).toContain('3');
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 20000);

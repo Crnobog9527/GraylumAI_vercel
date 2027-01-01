@@ -127,8 +127,14 @@ export async function readStageReceipts(db: Db, actor: string, input: z.output<t
   return !bindingId || view.brandId !== positioningVersionId || replaced ? { ...page, obsoleteRequestId: requestId } : page;
 }
 
-export async function readGrowthSummary(db: Db, actorId: string, input: z.output<typeof growthSummaryInput>): Promise<GrowthSummary> {
-  const { data, error } = workVersionsOn()
+export async function readGrowthSummary(
+  db: Db, actorId: string, input: z.output<typeof growthSummaryInput>, consumer: 'page' | 'coach' = 'page',
+): Promise<GrowthSummary> {
+  // All page variants extend the same snapshot. coachFacts needs none of the directory,
+  // engagement, schedule decorations or positioning bindings. Admission stays in turn_open.
+  const { data, error } = consumer === 'coach'
+    ? await db.rpc('growth_summary', { a: actorId, b: input.businessId, p_from: input.from ?? null })
+    : workVersionsOn()
     ? await db.rpc('growth_work_summary', { a: actorId, b: input.businessId, p_from: input.from ?? null, p_schedule: scheduleDraftsOn() })
     : scheduleDraftsOn()
     ? await db.rpc('growth_schedule_summary', { a: actorId, b: input.businessId, p_from: input.from ?? null })

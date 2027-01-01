@@ -173,3 +173,18 @@
   .frame > header nav { display: none; }
   .avatar { width: 32px; height: 32px; }
 }
+
+/* Keep the account header above both columns. Goals have their own container queries. */
+.center:has(> [data-goal-coach]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(310px, 25vw, 400px);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.center:has(> [data-goal-coach]) > .accountHeader { grid-column: 1 / -1; }
+.center:has(> [data-goal-coach]) > .pane { min-width: 0; container-type: inline-size; }
+@media (max-width: 959px) {
+  .center:has(> [data-goal-coach]) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) clamp(180px, 32dvh, 340px) auto;
+  }
+}

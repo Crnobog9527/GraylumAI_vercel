@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { readdirSync, readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { appRouter } from '../root';
 import { WORKSPACE_V3_KEY } from '../services/workspaceV3/access';
 import { workspaceV3Router } from './workspaceV3';
@@ -53,6 +53,22 @@ describe('workspaceV3.summary', () => {
     platforms: [{ platform: 'x', name: 'n', handle: null, fans: null, weekNewFans: null, readOn: null }],
     sent: [post(20, 'x', '2026-12-02', 5), post(21, 'x', '2026-12-03', null), post(20, 'tiktok', '2026-12-04', 0)] }] };
   const asked = (read: string[]) => read.filter(entry => entry.includes('workspace_v3_summary'));
+
+  it('exposes the goal coach only for the admitted user in the local simulation', async () => {
+    try {
+      for (const [key,value] of Object.entries({ NODE_ENV:'development', SIM_KEEP_COMPILED:'1', WORKSPACE_GOAL_COACH:'1',
+        SIM_ORIGIN:'http://127.0.0.1:5011', NEXT_PUBLIC_APP_URL:'http://127.0.0.1:5012', NEXT_PUBLIC_SUPABASE_URL:'http://127.0.0.1:5013' })) {
+        vi.stubEnv(key,value);
+      }
+      expect(await fixture({ answer }).caller.summary()).toMatchObject({ goalCoachActor: id(1) });
+      await expect(fixture({ listed: false, answer }).caller.summary()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      vi.stubEnv('WORKSPACE_GOAL_COACH', '0');
+      expect(await fixture({ answer }).caller.summary()).not.toHaveProperty('goalCoachActor');
+      vi.stubEnv('WORKSPACE_GOAL_COACH', '1');
+      vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://example.test');
+      expect(await fixture({ answer }).caller.summary()).not.toHaveProperty('goalCoachActor');
+    } finally { vi.unstubAllEnvs(); }
+  });
 
   it('reads the signed-in user with the service role and puts one work\'s posts together; a missing number stays missing', async () => {
     const f = fixture({ answer });

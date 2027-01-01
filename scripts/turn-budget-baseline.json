@@ -12,6 +12,19 @@
   "hotSeqScans": 0,
   "enforce": true
  },
+ "new:chat-goal-active": {
+  "path": "new",
+  "roundTrips": 6,
+  "dbTimeMs": 21.7,
+  "relationLocks": 77,
+  "lockClasses": {
+   "main": 42,
+   "ledger": 31,
+   "mentor": 58
+  },
+  "hotSeqScans": 0,
+  "enforce": true
+ },
  "new:chat-plain": {
   "path": "new",
   "roundTrips": 5,

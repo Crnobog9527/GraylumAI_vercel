@@ -18,7 +18,7 @@ export const chatScenario = goal => ({
     return { actor, id, business };
   },
   async run({ call, state: { actor, id, business } }) {
-    if (goal) await call('growth_summary', [actor, business, null, true]);
+    if (goal) await call('growth_summary', [actor, business, null]);
     const policy = { q: 100, uTurnUsd: 0.01, billing: 'actual', overdraftCredits: 0, minCredits: 1,
       historyItems: 100, inputBytes: 1000, limits: { model: 1, paidTools: 0, freeTools: 0 },
       stopLoss: { limitUsd: 1000, p: 8, poolSize: 8, uFastUsd: 1, uBigUsd: 5 },

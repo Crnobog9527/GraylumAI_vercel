@@ -48,4 +48,5 @@ export interface WorkspaceSummary {
   /** `sample` puts the 示例数据 mark on every page of the shell. */
   source: 'sample' | 'live';
   brands: BrandSummary[];
+  goalCoachActor?: string;
 }
