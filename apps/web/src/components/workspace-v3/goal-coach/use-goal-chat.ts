@@ -81,6 +81,7 @@ export function useGoalChat(goal: GoalView, draft: Draft, revoke: () => void) {
   const mounted = useRef(false);
   const reading = useRef(false);
   const revalidate = useRef(false);
+  const loadOlder = useRef(false);
   const invalidateRead = useCallback(() => {
     reads.current++;
     reading.current = false;
@@ -102,7 +103,10 @@ export function useGoalChat(goal: GoalView, draft: Draft, revoke: () => void) {
     const version = ++reads.current;
     reading.current = true;
     const current = () => mounted.current && version === reads.current;
-    if (mode === 'older') setPaging(true);
+    if (mode === 'older') {
+      loadOlder.current = true;
+      setPaging(true);
+    }
     try {
       // Block only on initial creation. History can load while the model is still answering.
       if (draft.creating) await draft.creating;
@@ -118,13 +122,17 @@ export function useGoalChat(goal: GoalView, draft: Draft, revoke: () => void) {
           const fresh = await readWindow(id, goal, prior?.messages[0]?.seq);
           data = fresh.view;
           more = fresh.older;
-        } else if (mode === 'older' && prior?.messages.length) {
-          const page = await readPage(id, goal, { beforeSeq: prior.messages[0]!.seq });
-          more = page.messages.length === PAGE;
-          data = mergePages(prior, page);
+        } else if (loadOlder.current && prior?.messages.length) {
+          data = prior;
         } else {
           data = await catchUp(id, goal, prior);
           if (!prior?.messages.length) more = data.messages.length === PAGE;
+        }
+        // A focus refresh and an upward scroll can supersede each other. Honor both.
+        if (current() && loadOlder.current && more !== false && data.messages.length) {
+          const page = await readPage(id, goal, { beforeSeq: data.messages[0]!.seq });
+          more = page.messages.length === PAGE;
+          data = mergePages(data, page);
         }
       }
       if (!current()) return;
@@ -142,7 +150,7 @@ export function useGoalChat(goal: GoalView, draft: Draft, revoke: () => void) {
       if (current()) refuse(error);
       else if (draft.active && accessLost(error)) draft.discard();
     } finally {
-      if (current()) { reading.current = false; setPaging(false); }
+      if (current()) { reading.current = false; loadOlder.current = false; setPaging(false); }
     }
   }, [draft, goal, refuse, client, utils]);
 
@@ -164,14 +172,23 @@ export function useGoalChat(goal: GoalView, draft: Draft, revoke: () => void) {
     };
   }, [draft, read, refuse, invalidateRead]);
   useEffect(() => {
-    const refresh = () => { if (!document.hidden) void read('open'); };
+    let frame: number | undefined;
+    const refresh = () => {
+      if (document.hidden || frame !== undefined) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        if (!document.hidden) void read('open');
+      });
+    };
     void read('open');
-    const stop = onTurnClosed(refresh);
+    // This tab also hears its own close. An ongoing incremental read already covers it.
+    const stop = onTurnClosed(() => { if (!document.hidden) void read(); });
     window.addEventListener('online', refresh);
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
     return () => {
       stop();
+      if (frame !== undefined) cancelAnimationFrame(frame);
       window.removeEventListener('online', refresh);
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);

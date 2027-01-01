@@ -66,3 +66,21 @@ it('clears the entire window and its tool receipts when the server has erased al
   const result = await readWindow('session', { ...goal, view: 'all' }, 1);
   expect(result).toMatchObject({ older: false, view: { messages: [], calls: [] } });
 });
+
+it('does not grow a window by a page or keep out-of-window receipts on each return', async () => {
+  const latest = page(353, 50), earlier = page(303, 50);
+  earlier.messages[0]!.turnId = 6;
+  earlier.calls.push({ ...earlier.calls[0]!, turnId: 6 });
+  const pages = [latest, earlier];
+  vi.stubGlobal('fetch', async () => Response.json(pages.shift()));
+  const { view, older } = await readWindow('session', goal, 351);
+  expect(view.messages).toEqual([...earlier.messages.slice(-2), ...latest.messages]);
+  expect(view.calls).toEqual(latest.calls);
+  expect(older).toBe(true);
+});
+
+it('keeps a full latest page if only older messages survive erasure', async () => {
+  const latest = page(9, 50);
+  vi.stubGlobal('fetch', async () => Response.json(latest));
+  expect(await readWindow('session', goal, 351)).toEqual({ view: latest, older: true });
+});

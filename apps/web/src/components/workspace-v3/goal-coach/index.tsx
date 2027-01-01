@@ -43,13 +43,16 @@ function Thread({ businessId, platform, draft, revoke }: Props & { draft: Draft;
   const anchor = useRef<number | null>(null);
   const live = pending && visibleChatText(pending.live.text, pending.question);
   const lastSeq = messages?.at(-1)?.seq;
+  const previousLast = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
     const el = list.current;
     if (!el || paging) return;
+    const shortened = lastSeq !== undefined && previousLast.current !== undefined && lastSeq < previousLast.current;
+    previousLast.current = lastSeq;
     if (anchor.current !== null) {
       el.scrollTop = el.scrollHeight - anchor.current;
       anchor.current = null;
-    } else el.scrollTop = el.scrollHeight;
+    } else if (!shortened) el.scrollTop = el.scrollHeight;
   }, [lastSeq, live, paging, chat.notice, failed, paused, pending?.requestId]);
   const cutNotice = cut.notice(blocked, turn => send({ kind: 'cut', turn }, cut.refused));
   function submit() {

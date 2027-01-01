@@ -45,11 +45,19 @@ export async function catchUp(sessionId: string, goal: GoalView, saved: TurnView
 export async function readWindow(sessionId: string, goal: GoalView, oldest?: number) {
   let page = await readPage(sessionId, goal);
   let view = page;
+  // A new reply can shift the page boundary. Keep the prior range or one latest page
+  // after erasure, without pulling the rest of an overlapping page into the window.
+  const from = Math.min(oldest ?? Infinity, page.messages[0]?.seq ?? Infinity);
   while (oldest !== undefined && page.messages.length === PAGE && page.messages[0]!.seq > oldest) {
     const beforeSeq = page.messages[0]!.seq;
     page = await readPage(sessionId, goal, { beforeSeq });
     if (page.messages.some(m => m.seq >= beforeSeq)) throw new Error('TURN_VIEW_UNAVAILABLE');
     view = mergePages(page, view);
+  }
+  if (view.messages.length && view.messages[0]!.seq < from) {
+    const messages = view.messages.filter(m => m.seq >= from);
+    const turns = new Set(messages.map(m => m.turnId));
+    return { view: { ...view, messages, calls: view.calls.filter(c => turns.has(c.turnId)) }, older: true };
   }
   return { view, older: page.messages.length === PAGE };
 }

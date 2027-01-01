@@ -657,3 +657,57 @@ it('removes erased global replies on focus without clearing the unsent draft or 
     expect(posts).toEqual([]);
   } finally { await close(); }
 }, 20000);
+
+it('reads one delta per reply in a long goal conversation and does not expand on focus', async () => {
+  const { page, panel, input, send, close } = await coachTab();
+  const log = panel.getByRole('log').locator('p');
+  const reads: string[] = [];
+  let total = 400;
+  try {
+    await page.route('**/api/turn*', async route => {
+      if (route.request().method() === 'POST') {
+        total += 2;
+        return route.fulfill({ contentType: 'text/event-stream',
+          body: 'data: ' + JSON.stringify({ type: 'result', turnId: total / 2, body: '历史 ' + total }) + '\n\n' });
+      }
+      const params = new URL(route.request().url()).searchParams;
+      const after = Number(params.get('afterSeq')), before = Number(params.get('beforeSeq') ?? total + 1);
+      reads.push(params.get('afterSeq') ?? 'window');
+      const start = after ? after + 1 : Math.max(1, before - 50);
+      const messages = Array.from({ length: Math.min(50, before - start) }, (_, i) => ({
+        seq: start + i, role: (start + i) % 2 ? 'user' : 'assistant', turnId: Math.ceil((start + i) / 2), content: '历史 ' + (start + i),
+      }));
+      await new Promise(resolve => setTimeout(resolve, 80));
+      return route.fulfill({ json: { messages, calls: [], activeTurn: null, lastTurn: null } });
+    });
+    await page.reload();
+    await ui(log).toHaveCount(50);
+    reads.length = 0;
+    for (let n = 1; n <= 6; n++) {
+      await input.fill('提问' + n);
+      await send.click();
+      await ui(log.last()).toHaveText('历史 ' + (400 + n * 2));
+      expect(await log.count()).toBe(50 + n * 2);
+    }
+    expect(reads).toEqual(['400','402','404','406','408','410']);
+    total++;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await ui(log.last()).toHaveText('历史 413');
+    await ui(log).toHaveCount(63);
+    await ui(log.first()).toHaveText('历史 351');
+
+    const list = panel.getByRole('log');
+    await list.evaluate(el => { el.scrollTop = 150; });
+    total = 401;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await ui(log.last()).toHaveText('历史 401');
+    expect(await list.evaluate(el => el.scrollTop)).toBe(150);
+
+    const reading = page.waitForRequest(r => r.url().includes('/api/turn?'));
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await reading;
+    await list.evaluate(el => { el.scrollTop = 0; });
+    await ui(log.first()).toHaveText('历史 301');
+    await ui(log).toHaveCount(101);
+  } finally { await close(); }
+}, 20000);
