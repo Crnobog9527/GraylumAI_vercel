@@ -41,10 +41,10 @@ function ReviewQuery(props: LoopPageProps) {
   const { data, isError, isFetchedAfterMount, refetch } = query;
   const retry = () => Promise.all([utils.growth.summary.invalidate({ businessId: facts.businessId }), refetch()]);
   return <ReviewPage {...props} results={(warm || isFetchedAfterMount) && !isError ? data ?? [] : []}
-    retryResults={retry} pending={!warm && !isFetchedAfterMount && !isError} />;
+    readFailed={isError} retryResults={retry} pending={!warm && !isFetchedAfterMount && !isError} />;
 }
 
-function ReviewPage(props: LoopPageProps & { results?: readonly ReviewResult[]; pending?: boolean; retryResults?: () => Promise<unknown> }) {
+function ReviewPage(props: LoopPageProps & { readFailed?: boolean; results?: readonly ReviewResult[]; pending?: boolean; retryResults?: () => Promise<unknown> }) {
   const { facts, slotId, view, open, results } = props;
   const resultFor = (pub: GrowthPublication) => results?.find(row =>
     row.id === pub.id && row.platform === pub.platform && row.revision === pub.revision);
@@ -71,13 +71,14 @@ function ReviewPage(props: LoopPageProps & { results?: readonly ReviewResult[]; 
         .filter(p => p.platform === platform && p.status === 'published') : undefined;
       return { source, platform, status, practice, scheduled, live, posts, current: live && resultFor(live) };
     }));
-  const [locked, lock] = useState<{ key: string; result?: ReviewResult }>();
+  const [locked, lock] = useState<{ key: string; result?: ReviewResult; busy: boolean }>();
   const key = [slotId, active?.pub.id, active?.pub.revision, prior?.id, prior?.revision, prior?.state].join(':');
   // A refreshed decision can replace the dialog contents before the old request settles.
-  const saving = locked?.key === key;
+  const saving = locked?.key === key && locked.busy;
   // Keep the retry command mounted even if the write response and the follow-up read both fail.
-  const result = saving ? locked.result : latest;
-  const setSaving = (busy: boolean) => lock(current => busy ? { key, result } : current?.key === key ? undefined : current);
+  const result = locked?.key === key && (saving || props.readFailed) ? locked.result : latest;
+  if (locked && (locked.key !== key || (!saving && !props.readFailed))) lock(undefined);
+  const setSaving = (busy: boolean) => lock(current => busy || current?.key === key ? { key, result, busy } : current);
   const [screen, show] = useState({ key, step: 'card' as Step });
   if (screen.key !== key) show({ key, step: 'card' });
   const pickingEmpty = screen.step === 'pick' && active && !nextSlots(facts, active.pub).length;
@@ -284,7 +285,7 @@ function Suggestion({ publicationId, step, go, result, refresh, pub, source, fac
           onClick={() => open('topics', destination.id, pub.platform)}>
           {readOnly ? '查看下一条' : '打开下一条'}
         </button>}
-        {!readOnly && <Withdraw businessId={facts.businessId} attempt={prior} setSaving={setSaving} />}
+        {!readOnly && <Withdraw refresh={refresh} businessId={facts.businessId} attempt={prior} setSaving={setSaving} />}
       </div>
     </div>;
   }
@@ -443,7 +444,7 @@ function Suggestion({ publicationId, step, go, result, refresh, pub, source, fac
   </div>;
 }
 
-function Withdraw({ businessId, attempt, setSaving }: SaveLock & { businessId: string; attempt: GrowthSummary['tries'][number] }) {
+function Withdraw({ businessId, attempt, setSaving, refresh }: SaveLock & { refresh?: () => Promise<unknown>; businessId: string; attempt: GrowthSummary['tries'][number] }) {
   const settle = trpc.growth.settleTry.useMutation({ retry: false });
   const utils = trpc.useUtils();
   const pending = useRef(false);
@@ -459,7 +460,7 @@ function Withdraw({ businessId, attempt, setSaving }: SaveLock & { businessId: s
     const requestId = request.current;
     const result = await checkedWrite(() => settle.mutateAsync({
       businessId, requestId, tryId: attempt.id, expectedRevision: attempt.revision, result: { kind: 'withdrawn' },
-    }), () => utils.growth.summary.invalidate({ businessId }));
+    }), refresh ?? (() => utils.growth.summary.invalidate({ businessId })));
     pending.current = false;
     setSaving(result.state === 'uncertain');
     if (result.state === 'refused') setError(result.message);

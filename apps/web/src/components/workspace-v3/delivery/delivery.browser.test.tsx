@@ -24,7 +24,7 @@ const fixture = `
   let offered, persisted;
   trpc.growth.reviewResults = { useQuery: ({ publicationIds }) => {
     if (!scenario) return answer(null);
-    if (args.has('offline') && log.includes('refetch') && !persisted)
+    if ((args.has('readFail') || args.has('offline') && !persisted) && log.includes('refetch'))
       return { data:undefined, isFetchedAfterMount:true, isError:true, refetch:async () => log.push('refetch') };
     const both = extra && publicationIds.length === 2 && publicationIds.includes('${id(30)}');
     if (!publicationIds.includes('${id(6)}') || (!both && publicationIds.length !== 1)) throw Error('Wrong publication');
@@ -126,6 +126,7 @@ const fixture = `
       throw new Error('GROWTH_VERSION_CONFLICT');
     }
     if (args.has('offline') && !log.includes('refetch')) throw new Error('response lost');
+    if (args.has('readFail')) return {};
     if (args.has('commit')) {
       const state = cmd.result?.kind || cmd.decision;
       if (cmd.adviceKey) {
@@ -135,6 +136,7 @@ const fixture = `
         return { tryId:attempt.id };
       }
       tries = [{ ...attempt, ...cmd, state }];
+      if (args.has('again') && state === 'withdrawn') { persisted = undefined; return {}; }
     }
     throw new Error('response lost');
   } }) };
@@ -981,6 +983,36 @@ it('desktop advice preserves a decision when both save response and refetch are 
     expect(saves).toHaveLength(2);
     expect(saves[0]).toHaveProperty('requestId');
     expect(saves[1]).toEqual(saves[0]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);
+
+it('desktop advice retains definitive outcomes on read failure and refreshes on withdrawal', async () => {
+  const { page, close, errors } = await openTab(browser, html, { width: 1440, height: 900, summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(5000);
+    const url = ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&real&scenario=full&advice&slot=' + id(5);
+    const dialog = page.getByRole('dialog');
+    const click = (name: string) => dialog.getByRole('button', { name, exact: true }).click();
+    for (const suffix of ['&readFail', '&readFail&refuse', '&again&commit']) {
+      await page.goto(url + suffix);
+      await click('下一条就试它');
+      await click('确认采纳');
+      if (suffix.includes('readFail')) {
+        await browserExpect(dialog).toContainText(suffix.includes('refuse') ? '未保存' : '决定已保存');
+        await browserExpect(dialog).toContainText('互动率 2%');
+        await page.keyboard.press('Escape');
+        await browserExpect(dialog).toHaveCount(0);
+      } else {
+        await click('撤回采纳');
+        await click('确认撤回');
+        await browserExpect(dialog).toContainText('已撤回');
+        expect(await page.evaluate('window.deliveryLog.filter(x=>x==="refetch").length')).toBe(2);
+        await click('下一条就试它');
+        await click('确认采纳');
+        await browserExpect(dialog).toContainText('已采纳');
+      }
+    }
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 30000);
