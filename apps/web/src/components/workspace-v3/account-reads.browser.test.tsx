@@ -138,7 +138,7 @@ it('warms both directories and shows verified data while the background reads ar
     const tabs = page.getByRole('navigation', { name: '账号页面' });
     const main = page.getByRole('main');
     const release = () => page.evaluate('Object.values(window.release).forEach(fn => fn())');
-    await page.waitForFunction("window.calls.length === 6 && window.calls.includes('library')");
+    await page.waitForFunction("window.calls.length === 7 && window.calls.includes('library') && window.calls.includes('read')");
     await page.evaluate("for (const key of ['getEntitlements','getUserProfile','businesses','access']) window.release[key]()");
     await page.waitForFunction("window.calls.includes('read') && window.calls.includes('library')", null, { timeout: 2500 });
     await page.evaluate('window.release.summary()');

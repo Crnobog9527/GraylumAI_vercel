@@ -46,8 +46,8 @@ const TREND_HEAD_START_MS = 20;
  */
 export function DataReviewView() {
   const utils = trpc.useUtils();
-  const connections = trpc.publishMonitor.connections.useQuery(undefined, { retry: false });
-  const data = trpc.publishMonitor.data.useQuery({}, { retry: false });
+  const connections = trpc.publishMonitor.connections.useQuery(undefined, { retry: false, refetchOnMount: 'always' });
+  const data = trpc.publishMonitor.data.useQuery({}, { retry: false, refetchOnMount: 'always' });
   const library = trpc.opc.library.useQuery({ search: '', from: null, to: null }, { retry: false });
   const brands = useMemo(() => brandsFromLibrary(library.data), [library.data]);
   const refresh = useMemo(() => new Map<string, RefreshState>((data.data?.connections ?? []).map(c => [c.id, c])),

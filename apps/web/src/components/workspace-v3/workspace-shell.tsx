@@ -1,6 +1,6 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { useContext, useEffect, useRef } from 'react';
+import { lazy, Suspense, useContext, useEffect, useRef } from 'react';
 import { independentRows } from './writing/directory-model';
 import Link from 'next/link';
 import { Wallet } from 'lucide-react';
@@ -20,13 +20,12 @@ import { AccountSheets } from './account-sheets';
 import { BottomTabs } from './bottom-tabs';
 import { libraryHrefForView } from './library-route';
 import { GlobalMenu } from './global-menu';
+import { WritingCanvas } from './writing';
 import { GoalsPage } from './goals-page';
 import { OpeningGoals } from './position-start/simulation-panel';
 import { PositionStart } from './position-start';
 import { GoalCanvas } from './goal-canvas';
-import { WritingCanvas } from './writing';
 import { DayContext, DayProvider } from './goal-canvas/today';
-import { DeliveryCanvas } from './delivery';
 import type { LoopPageProps } from './loop-page';
 import { PageBody } from './page-body';
 import type { GrowthSummary } from '@repo/api/src/shared/growth';
@@ -84,10 +83,13 @@ function LiveAccount({ view, origin }: { view: WorkspaceView; origin: unknown })
     return <main className={styles.pane}><p role="alert">暂时读不到当前账号的计划。
       <button type="button" onClick={() => void query.refetch()}>重试</button></p></main>;
   }
-  if (!query.isFetchedAfterMount || !facts) {
+  if (!facts) {
     return <main className={styles.pane}><p role="status">正在读取目标和计划…</p></main>;
   }
   const paid = ['pro', 'gold'].includes(membership.data?.level ?? '');
+  if (!query.isFetchedAfterMount) {
+    return <AccountArea key="snapshot" view={view} origin={origin} facts={facts} preview />;
+  }
   const notice = <>
     {memberDelayed && <p role="alert">会员资格暂时未能更新。<button onClick={() => void membership.refetch()}>重试</button></p>}
     {planDelayed && <p role="alert">计划暂时未能更新，显示上次读取的内容。<button onClick={() => void query.refetch()}>重试</button></p>}
@@ -110,23 +112,28 @@ function DayWorkspace({ children, ...props }: {
   }}>{children}</DayProvider>;
 }
 
+const DeliveryCanvas = lazy(() => import('./delivery').then(m => ({ default: m.DeliveryCanvas })));
+
 function LoopPage(props: LoopPageProps) {
   switch (props.view.tab) {
     case 'goals': return <OpeningGoals>{props.readOnly && !props.facts.stage
       ? <PositionStart businessId={props.view.brand.id} /> : <GoalCanvas {...props} />}</OpeningGoals>;
     case 'topics':
-    case 'works': return <WritingCanvas {...props} />;
+    case 'works': return <Suspense fallback={<p role="status">正在读取作品…</p>}>
+      <WritingCanvas {...props} />
+    </Suspense>;
     case 'schedule':
     case 'review': {
       const { daySlot, facts } = props;
       const detail = props.view.tab === 'review' && daySlot ? { ...facts, slots: [...facts.slots, daySlot] } : facts;
-      return <DeliveryCanvas {...props} facts={detail} />;
+      return <Suspense fallback={<p role="status">正在读取…</p>}><DeliveryCanvas {...props} facts={detail} /></Suspense>;
     }
   }
 }
 
 /** One account's pages. Mounted anew for another brand, so nothing of the brand before it stays on the screen. */
-function AccountArea({ view, origin, facts, paid, retryNames, notice }: {
+function AccountArea({ view, origin, facts, paid, retryNames, notice, preview }: {
+  preview?: boolean;
   notice?: React.ReactNode;
   view: WorkspaceView; origin: unknown; facts?: GrowthSummary; paid?: boolean; retryNames?: () => void;
 }) {
@@ -198,7 +205,8 @@ function AccountArea({ view, origin, facts, paid, retryNames, notice }: {
       <div className={styles.center}>
         <AccountHeader view={view} origin={origin} sample={!facts} paid={paid} writing={tab === 'works' && !!slot?.workItemId}
           onOpenTab={openTab} onScope={showScope} />
-        <main key={JSON.stringify([tab, platform, slotId, scheduleDate, dayView, publicationId])} className={styles.pane} data-workspace-pane="">
+        <main key={JSON.stringify([tab, platform, slotId, scheduleDate, dayView, publicationId])} className={styles.pane}
+          data-workspace-pane="" inert={preview} aria-busy={preview}>
           {retryNames && tab !== 'works' && <p role="alert" className={styles.nameError}>
             作品名暂不可用。<button type="button" onClick={retryNames}>重新读取</button>
           </p>}
