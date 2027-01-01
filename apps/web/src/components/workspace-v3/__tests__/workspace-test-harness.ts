@@ -73,8 +73,10 @@ export async function buildWorkspacePage(extraClient = "", realClientEntry?: str
       return key ? `\0stub:${key}` : undefined;
     }, load(id: string) {
       if (id === '\0stub:@/trpc/client') return STUBS['@/trpc/client'] + `
-        trpc.growth = { summary: { useQuery: ({businessId}) => ({ isFetchedAfterMount: true, data: {businessId, stage: null, today:'2026-12-26',
+        trpc.growth = { summary: { useQuery: ({businessId}) => ({ isFetchedAfterMount: true, data: {businessId, stage: null, today:'2026-12-26', asOf:'2026-12-26T06:00:00Z',
           days:[], goals:[], slots:[], lessons:[], tries:[], publications:[], connections:[], undated:[], waiting:[] } }) } };
+        // The published canvas mounts the goal form immediately. Writes still need explicit fixtures.
+        trpc.growth.acceptGoals = trpc.growth.saveSlots = { useMutation: () => ({}) };
         trpc.user.getEntitlements = { useQuery: () => answer({ level: 'pro' }) };
         trpc.useUtils = () => ({});
         trpc.opc = { read: { useQuery: () => answer(null) }, library: { useQuery: () => answer({ businesses: [] }) }, catalog: { useQuery: () => answer([]) }, start: { useMutation: () => ({}) }, businesses: { useQuery: () => ({ isFetchedAfterMount: true, data: [] }) } };

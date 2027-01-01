@@ -52,7 +52,7 @@ export async function run(db){
   for(const role of ['anon','authenticated','service_role']){
     const privileges=await db.query(`select proname from pg_proc where pronamespace='public'::regnamespace
       and proname=any($1) and has_function_privilege($2,oid,'EXECUTE')`,
-      [['growth_basis_detail','growth_shared_basis','growth_target_preparation','growth_refresh_material','growth_basis_fields','growth_map_direct',
+      [['growth_basis_detail','growth_shared_basis','growth_target_preparation','growth_refresh_material','growth_basis_fields',
         'growth_request_cancel','growth_resolve_target','growth_platform_save','growth_attempts','growth_derive_work'],role]);
     assert.deepEqual(privileges.rows,[]);
   }

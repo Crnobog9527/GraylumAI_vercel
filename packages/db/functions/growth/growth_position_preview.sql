@@ -13,7 +13,9 @@ DECLARE b uuid:=(p->>'businessId')::uuid; ch jsonb:=p->'change'; op text:=ch->>'
  inv jsonb; row_data jsonb; src uuid; account_id uuid; mode text; projected jsonb; patch jsonb;
  affected jsonb:='[]'; selected jsonb:=coalesce(ch->'include','[]'); conflict boolean; report jsonb;
  previous growth_strategy_bindings; old growth_account_profile_versions; action_data jsonb; reason text; fields jsonb; base jsonb;
+ host_ok boolean:=coalesce(p->'simulationActor'=to_jsonb(a),false);
 BEGIN
+ p:=p-'simulationActor';
  IF jsonb_typeof(p) IS DISTINCT FROM 'object' OR p-ARRAY['businessId','change']<>'{}' OR octet_length(p::text)>95000
   OR jsonb_typeof(ch) IS DISTINCT FROM 'object' OR op IS NULL OR op NOT IN ('read','enable','profile','undoProfile','undoBinding','add','bind','brand','publish','review','workflow')
   OR jsonb_typeof(selected)<>'array' OR jsonb_array_length(selected)>32
@@ -31,7 +33,8 @@ BEGIN
  inv:=growth_position_inventory(a,b);
  IF op='read' THEN RETURN inv; END IF;
  IF EXISTS(SELECT FROM artifact_versions v JOIN artifact_rounds r ON r.id=v.round_id
-  WHERE v.id::text=inv->>'brandId' AND r.workflow->>'id'='sim-blank-seven') THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
+  WHERE v.id::text=inv->>'brandId' AND r.workflow->>'id'='sim-blank-seven'
+   AND (NOT host_ok OR NOT growth_simulation_scope(a,r.id))) THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
  IF (inv->>'enabled')::boolean=(op='enable') THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
  src:=(inv->>'brandId')::uuid;
  IF inv->'brandUnavailable'='true' AND op NOT IN ('publish','workflow','review') THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
@@ -87,7 +90,8 @@ BEGIN
    jsonb_build_object('kind','positioning_draft','draftId',draft.draft_id)) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
   SELECT * INTO project FROM artifact_projects WHERE id=draft.project_id AND actor_id=a AND erased_at IS NULL AND content_deleted_at IS NULL;
   SELECT * INTO candidate FROM artifact_rounds WHERE project_id=project.id AND id=draft.round_id AND erased_at IS NULL;
-  IF candidate.id IS NULL OR candidate.workflow->>'id'='sim-blank-seven' THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+  IF candidate.id IS NULL OR (candidate.workflow->>'id'='sim-blank-seven'
+   AND (NOT host_ok OR NOT growth_simulation_scope(a,candidate.id))) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
   action_data:=jsonb_build_object('projectId',project.id,'moduleId',project.module_id,'skillId',project.skill_id,'roundId',candidate.id);
   IF op='review' THEN
    SELECT * INTO rv FROM artifact_requests WHERE project_id=project.id AND request_id::text=ch->>'revisionId'

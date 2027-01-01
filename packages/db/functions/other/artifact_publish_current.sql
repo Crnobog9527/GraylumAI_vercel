@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION public.artifact_publish_current(p_actor_id uuid, p_mo
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE snapshot jsonb; actual jsonb; payload jsonb:=jsonb_build_object('expectedSteps',p_expected_steps);
+DECLARE saved jsonb; did uuid; b uuid; snapshot jsonb; actual jsonb; payload jsonb:=jsonb_build_object('expectedSteps',p_expected_steps);
 BEGIN
  PERFORM growth_position_fence(p_actor_id,p_project_id,NULL,NULL);
  -- V2-5: the positioning draft's session row first (see artifact_transition); then account -> project, as before.
@@ -23,5 +23,20 @@ BEGIN
   SELECT jsonb_object_agg(key,jsonb_build_object('version',value->'version','reviewVersion',value->'reviewVersion')) INTO actual FROM jsonb_each(snapshot->'steps');
   IF actual IS DISTINCT FROM p_expected_steps THEN RAISE EXCEPTION 'publication conflict'; END IF;
  END IF;
- RETURN artifact_transition(p_actor_id,p_module_id,p_skill_id,'publish',p_project_id,p_round_id,p_request_id,payload);
+ saved:=artifact_transition(p_actor_id,p_module_id,p_skill_id,'publish',p_project_id,p_round_id,p_request_id,payload);
+ -- Workbench has already authenticated the host and actor. Do not touch paid reports,
+ -- derived versions, a superseded draft or a brand with an existing platform account.
+ IF EXISTS(SELECT FROM artifact_rounds WHERE id=p_round_id AND workflow->>'id'='sim-blank-seven') THEN
+  IF NOT growth_simulation_scope(p_actor_id,p_round_id) THEN RAISE EXCEPTION 'ARTIFACT_DENIED' USING ERRCODE='42501'; END IF;
+  SELECT d.draft_id,o.id INTO did,b FROM opc_drafts d JOIN opc_draft_businesses m USING(draft_id)
+   JOIN opc_businesses o ON o.id=m.business_id AND o.actor_id=p_actor_id
+   WHERE d.actor_id=p_actor_id AND d.project_id=p_project_id AND d.round_id=p_round_id
+    AND o.current_source_version_id=(saved->>'versionId')::uuid AND o.strategy_version IS NULL
+    AND NOT EXISTS(SELECT FROM opc_accounts ac WHERE ac.business_id=o.id AND ac.platform='youtube' AND ac.erased_at IS NULL);
+  IF did IS NOT NULL THEN
+   -- Same fixed key as attachDraftAccount / attachAccountKey. The actor lock covers publication and account creation.
+   PERFORM publish_monitor_account_add(p_actor_id,b,'youtube','youtube-'||left(did::text,8));
+  END IF;
+ END IF;
+ RETURN saved;
 END $function$;

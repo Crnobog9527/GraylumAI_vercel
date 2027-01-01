@@ -192,7 +192,7 @@ function Panel({ businessId, report, onSaved, restore }: Props & { restore?: Res
           {tab === 'list' && <>
             {view.brandUnavailable ? <p className={s.notice}>原品牌定位不可用。请在定位页把新报告定稿，再逐个平台核对。</p> : <>
               <div className={s.line}><h3>品牌共用定位 · 第 {view.history.length} 版</h3>
-                {view.enabled && <div className={s.buttons}>
+                {view.enabled && !view.intakeClosed && <div className={s.buttons}>
                   <button onClick={() => go('brand')}>修改定位或恢复旧版</button>
                   <button className={s.primary} onClick={() => go('add')}><Plus size={16}/>添加平台</button>
                 </div>}</div>
@@ -210,13 +210,13 @@ function Panel({ businessId, report, onSaved, restore }: Props & { restore?: Res
                   <span>品牌已换版。{x.mode === 'independent' ? '确认这份独立定位仍适用' : '核对适配内容'}后，才能开新稿。</span>
                 </> : <small>{x.reason ? reasons[x.reason] : x.active ? '已确认 · 账号第 ' + x.bindingSeq + ' 版' : '根据已发布的定位判断'}</small>}
               </div>
-              {view.enabled && !view.brandUnavailable && (x.sourceId || x.canReplace) && <div className={s.line}>
+              {view.enabled && !view.intakeClosed && !view.brandUnavailable && (x.sourceId || x.canReplace) && <div className={s.line}>
                 {x.sourceId && <button onClick={() => go('profile:' + x.id)}>分工与简介</button>}
                 <button onClick={() => go('bind:' + x.id)}>
                   {x.reason === 'reconfirm' ? '核对并确认' : x.canReplace ? '采用新品牌定位' : '调整定位'}<ChevronRight size={14}/></button>
               </div>}
             </div>)}
-            {!view.enabled && <div className={s.actions}>{view.accounts.some(x => x.pendingDraftId) ?
+            {!view.enabled && !view.intakeClosed && <div className={s.actions}>{view.accounts.some(x => x.pendingDraftId) ?
               <p>请先完成账号修订草稿。若决定放弃，请在定位列表选择「永久删除稿件与成果」。只删除对话仍会保留草稿。</p> :
               <button className={s.primary} onClick={() => preview({ action: 'enable' })}>核对平台定位</button>}</div>}
           </>}

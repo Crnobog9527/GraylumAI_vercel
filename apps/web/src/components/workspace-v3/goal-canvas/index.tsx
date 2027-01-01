@@ -145,8 +145,8 @@ function Coach({ page, actor }: { page: LoopPageProps; actor: string }) {
     node.scrollIntoView({ block: 'start' });
   };
   const route = facts.dayActorId && planProgress(facts, 'all');
-  const finishing = facts.positionAvailable && day !== null && day > 28;
-  if (history) return <History actor={actor} businessId={facts.businessId} transitions={facts.positionAvailable}
+  const finishing = facts.positionAvailable && !facts.intakeClosed && day !== null && day > 28;
+  if (history) return <History actor={actor} businessId={facts.businessId} transitions={facts.positionAvailable && !facts.intakeClosed}
     readOnly={page.readOnly} back={() => { setHistory(false); setFocus(null); }} />;
   return <section className={s.coach} aria-label="AI 教练" ref={revealPlan} tabIndex={-1}>
     <header className={s.hero}>
