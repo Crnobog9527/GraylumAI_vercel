@@ -1,6 +1,6 @@
 -- Full reversal of *_open_workspace_grants.sql. Not a migration; run only with approval.
 -- Close the host switches first: with work versions or schedule drafts on, the workspace summary needs these reads.
--- Returns service_role to the state after 0613. Saved works, drafts, receipts and the six older grants are untouched.
+-- Returns service_role to the state after 0619. Saved works, drafts, receipts and the six older grants are untouched.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 REVOKE EXECUTE ON FUNCTION
