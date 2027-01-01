@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
+import { guardTestRun } from "../test-cleanup.mjs";
 import { REDIS_IMAGE, SRH_IMAGE } from "./local-rate-limit-images.mjs";
 
 const OWNER_LABEL = "io.graylum.local-rate-limit";
@@ -48,32 +49,43 @@ export function resetLocalRateLimit(tag, ownerId, execute = executeDocker) {
     throw new Error("LOCAL_RATE_LIMIT_RESET_FAILED");
 }
 
-export function createLocalRateLimit({ tag, ownerId = randomUUID(), execute = executeDocker,
+export function createLocalRateLimit({ tag, ownerId, disposable = ownerId === undefined, execute = executeDocker,
   request = fetch, readinessTimeoutMs = 15000 } = {}) {
   const names = localRateLimitNames(tag);
   const token = randomBytes(32).toString("hex");
   const docker = (...args) => execute(args);
-  const labels = ["--label", `${OWNER_LABEL}=${ownerId}`];
+  // An enclosing stack supplies its own run ID. Direct launches need their own guard.
+  const standalone = disposable && ownerId === undefined && execute === executeDocker;
+  let guard;
+  ownerId ??= randomUUID();
   const redact = (text) => String(text).replaceAll(token, "[LOCAL_RATE_LIMIT_TOKEN]");
   const cleanup = () => {
     try { cleanLocalRateLimit(tag, ownerId, docker); }
     catch { throw new Error("LOCAL_RATE_LIMIT_CLEANUP_FAILED"); }
+    guard?.done();
+    guard = undefined;
   };
   return {
     redact,
     cleanup,
-    caseEnvironment: { V3_RATE_LIMIT_TAG: tag, V3_RATE_LIMIT_OWNER: ownerId },
+    get caseEnvironment() { return { V3_RATE_LIMIT_TAG: tag, V3_RATE_LIMIT_OWNER: ownerId }; },
     async start() {
       // A persistent preview lease protects this owner; each run gets fresh counters/token.
       cleanup();
+      if (standalone) {
+        guard = guardTestRun();
+        ownerId = guard.owner;
+      }
+      const labels = ["--label", `${OWNER_LABEL}=${ownerId}`];
+      const runFlags = disposable ? [...labels, "--rm"] : labels;
       try {
         // Dedicated Docker bridge: Redis has no published host port.
         // Docker internal=true suppresses REST port publishing on current engines.
         docker("network", "create", ...labels, names.network);
-        docker("run", "-d", ...labels, "--name", names.redis, "--network", names.network,
+        docker("run", "-d", ...runFlags, "--name", names.redis, "--network", names.network,
           REDIS_IMAGE, "redis-server", "--save", "", "--appendonly", "no");
         // Pass only the variable NAME in argv. Never interpolate the token into a command/error.
-        execute(["run", "-d", ...labels, "--name", names.rest, "--network", names.network,
+        execute(["run", "-d", ...runFlags, "--name", names.rest, "--network", names.network,
           "-p", "127.0.0.1::80", "-e", "SRH_MODE=env", "-e", "SRH_TOKEN",
           "-e", `SRH_CONNECTION_STRING=redis://${names.redis}:6379`, SRH_IMAGE], { SRH_TOKEN: token });
         const binding = docker("port", names.rest, "80/tcp");

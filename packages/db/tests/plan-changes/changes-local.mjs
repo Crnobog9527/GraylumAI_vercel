@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {randomUUID as id} from 'node:crypto';
 import {registerHooks} from 'node:module';
 import {Client} from 'pg';
-import {reviewGuards} from '../platform-position/replay.mjs';
+import {replay,reviewGuards} from '../platform-position/replay.mjs';
+import {checkAccess} from '../open-grants/list.mjs';
 import {localDb,read} from '../runtime-view-perf/local-db.mjs';
 import {erase} from '../content-erasure/cases.mjs';
 import {brand} from '../platform-position/delivery.mjs';
@@ -17,7 +18,7 @@ const query=(sql,args=[])=>c.query(sql,args);
 const scalar=async(sql,args=[])=>Object.values((await query(sql,args)).rows[0])[0];
 const day=n=>scalar("select ((now() at time zone 'UTC')::date+$1::int)::text",[n]);
 try {
-  const sql=read('packages/db/migrations/0599_plan_changes.sql')+'\n'+reviewGuards();
+  const sql=read('packages/db/migrations/0599_plan_changes.sql')+'\n'+reviewGuards()+'\n'+replay(['open_workspace_grants']);
   const catalog=()=>scalar(`select jsonb_object_agg(p.oid::regprocedure::text,pg_get_functiondef(p.oid))
     from pg_proc p where p.pronamespace='public'::regnamespace and starts_with(p.proname,'growth_')`);
   await query(sql);
@@ -458,16 +459,23 @@ try {
     await query('set role '+role);
     try {
       await assert.rejects(preview(initial),/permission denied/);
-      await assert.rejects(calendar(),/permission denied/);
-      await assert.rejects(call('plan_review',initial),/permission denied/);
       await assert.rejects(readDirect(),/permission denied/);
       await assert.rejects(rpc(c,'growth_plan_zone',a,businessId),/permission denied/);
       await assert.rejects(rpc(c,'growth_plan_work_reason',a,businessId,w,[]),/permission denied/);
-      await assert.rejects(lookup(),/permission denied/);
-      await assert.rejects(submit(request),/permission denied/);
       await assert.rejects(query('select * from growth_plan_changes'),/permission denied/);
+      if(role==='service_role') {
+        assert.equal((await calendar()).stageId,stageId);
+        assert.deepEqual(await lookup(),saved);
+        assert.deepEqual(await submit(request),saved);
+      } else {
+        await assert.rejects(calendar(),/permission denied/);
+        await assert.rejects(call('plan_review',initial),/permission denied/);
+        await assert.rejects(lookup(),/permission denied/);
+        await assert.rejects(submit(request),/permission denied/);
+      }
     } finally { await query('reset role'); }
   }
+  await checkAccess(c,(await query("select proname from pg_proc where starts_with(proname,'growth_plan_')")).rows.map(r=>r.proname));
   await assert.rejects(rpc(c,'growth_plan_preview',id(),undo(saved)),/NOT_FOUND/);
   await assert.rejects(preview({...undo(saved),businessId:id()}),/NOT_FOUND/);
   await query("update profiles set membership_level='free' where id=$1",[a]);

@@ -97,18 +97,27 @@ const responses = `
     if(location.search.includes('lost'))throw Error('offline');
     return {workItemId};
   });
+  const makeReceipt = r => {
+    const publicationId='sim-'+r.targetId;
+    return {publicationId,workItemId,platform:r.targetId,targetId:r.targetId,batch:1,
+      kind:'schedule',state:'pending',lockReason:'pending',title:r.overrides.title,description:r.source.description,
+      body:r.simulation.preview.body,zone:stage.timeZone,localTime:today+'T'+r.schedule.time,
+      scheduledAt:new Date(today+'T'+r.schedule.time+':00-05:00').toISOString(),
+      assets:Array.from({length:r.simulation.preview.assets},(_,i)=>({order:i+1}))};
+  };
+  if (location.search.includes('confirmed=1')) {
+    for (const row of simulationRows()) {
+      if (!row.simulation.receipt) sessionStorage.setItem('receipt:'+row.targetId,JSON.stringify(makeReceipt(row)));
+    }
+  }
   trpc.growth.scheduleConfirm=mutation(async p=>{
     const log=JSON.parse(sessionStorage.sent||'[]');
     sessionStorage.sent=JSON.stringify([...log,p]);
     const r=simulationRows().find(r=>r.targetId===p.targetId);
     const undelivered=location.search.includes('undelivered=1');
     if (undelivered && p.targetId==='x' && !log.some(m=>m.targetId==='x')) throw Error('GROWTH_UNAVAILABLE');
-    const publicationId='sim-'+p.targetId;
-    const receipt={publicationId,workItemId,platform:p.targetId,targetId:p.targetId,batch:1,
-      kind:'schedule',state:'pending',lockReason:'pending',title:r.overrides.title,description:r.source.description,
-      body:r.simulation.preview.body,zone:stage.timeZone,localTime:today+'T'+r.schedule.time,
-      scheduledAt:new Date(today+'T'+r.schedule.time+':00-05:00').toISOString(),
-      assets:Array.from({length:r.simulation.preview.assets},(_,i)=>({order:i+1}))};
+    const receipt=makeReceipt(r);
+    const {publicationId}=receipt;
     sessionStorage.setItem('saved:'+p.requestId,JSON.stringify(receipt));
     if (p.targetId==='x' && !undelivered) throw Error('offline');
     sessionStorage.setItem('receipt:'+p.targetId,JSON.stringify(receipt));
@@ -460,12 +469,26 @@ it('keeps a live post visible alongside a scheduled simulation on the same platf
     await check(page.getByText('模拟已排，已确认的版本只能查看。')).toBeVisible();
     await page.goto(simulationUrl + '&live=1');
     await check(page.getByText('这条作品已登记发布，另有模拟排期，只能查看。')).toBeVisible();
-    await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&platform=all&tab=review&simulate=1&live=1');
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+it('shows one review for a live post alongside scheduled simulations', async () => {
+  const { page, errors, close } = await simulationTab();
+  try {
+    await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&platform=all&tab=review&simulate=1&live=1&confirmed=1');
     await check(page.getByText(/Instagram · 计划 .* · 已发布/)).toBeVisible();
     await check(page.getByText('另有模拟排期', { exact: true })).toBeVisible();
     await check(page.getByText(/X · 计划 .* · 模拟已排/)).toBeVisible();
     await check(page.getByRole('button', { name: '查看单条复盘' })).toHaveCount(1);
-    const goals = ORIGIN + '/app/workspace?business=' + businessId + '&tab=goals&simulate=1&live=1&platform=';
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});
+
+it('credits only the live platform in goals alongside scheduled simulations', async () => {
+  const { page, errors, close } = await simulationTab();
+  try {
+    const goals = ORIGIN + '/app/workspace?business=' + businessId + '&tab=goals&simulate=1&live=1&confirmed=1&platform=';
     const coach = page.getByRole('region', { name: 'AI 教练' });
     await page.goto(goals + 'all');
     await check(coach).toContainText('已登记发布 0 / 1 条');

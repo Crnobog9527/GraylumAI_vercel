@@ -156,10 +156,14 @@ export function legacyParentCookieNames(cookieNames: string[], hostname?: string
   return prefix ? cookieNames.filter(name => name.startsWith(prefix)) : [];
 }
 
+export function publicSupabaseUrl() {
+  return process.env.NEXT_PUBLIC_SUPABASE_URL;
+}
+
 // Same storage key @supabase/ssr derives: sb-<first label of the project URL host>-auth-token.
 function supabaseAuthCookiePrefix() {
   try {
-    const ref = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL ?? '').hostname.split('.')[0];
+    const ref = new URL(publicSupabaseUrl() ?? '').hostname.split('.')[0];
     return ref ? `sb-${ref}-auth-token` : null;
   } catch {
     return null;

@@ -1,13 +1,13 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { libraryRpc } from './rpc';
-import { canonicalPath } from './content';
+import { canonicalPath, imageParts } from './content';
 import { libraryStorage, type LibraryStorage } from './storage';
 import { startScheduledJobRun, finishScheduledJobRun } from '../scheduledJobRuns';
 import { scheduleErasureManifestSync } from '../accountErasure/offdbManifest';
 
 type Reservation = {
-  actor_id: string; document_id: string; original_path: string; text_path: string | null;
+  image_parts?: number | null; actor_id: string; document_id: string; original_path: string; text_path: string | null;
   cleanup: boolean; closed: boolean; status: string; original_guard_until: string; text_guard_until: string | null;
 };
 type SweepOptions = { actorId?: string; documentId?: string; limit?: number; storage?: LibraryStorage; budgetMs?: number };
@@ -43,7 +43,8 @@ export async function sweepLibrary(client: SupabaseClient, options: SweepOptions
       let absent = false;
       if (row.cleanup) {
         absent = true;
-        for (const path of [row.original_path, row.text_path].filter((p): p is string => p !== null)) {
+        const parts = row.image_parts == null ? [] : imageParts(row.original_path, row.image_parts);
+        for (const path of [...parts, row.original_path, row.text_path].filter((p): p is string => p !== null)) {
           // Read before retrying a durable deletion; after an uncertain outcome the next sweep does the same.
           if (!await storage.absent(path)) await storage.remove(path);
           absent = await storage.absent(path) && absent;

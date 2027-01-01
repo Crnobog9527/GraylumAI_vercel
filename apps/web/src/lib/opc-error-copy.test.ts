@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { OPC_SAVED_HISTORY_STALE, opcRejectedCopy, opcSavedCopy, opcUnconfirmedCopy, type OpcAction } from './opc-error-copy';
+import { OPC_SAVED_HISTORY_STALE, workWriteRefusal, opcRejectedCopy, opcSavedCopy, opcUnconfirmedCopy, type OpcAction } from './opc-error-copy';
 
 const ACTIONS: OpcAction[] = ['topic', 'draft', 'finalize', 'publication', 'restore'];
 const KNOWN = ['OPC_VERSION_CONFLICT', 'OPC_REQUEST_CONFLICT', 'OPC_DENIED', 'OPC_LIBRARY_INVALID', 'OPC_CONTENT_DENIED',
@@ -11,6 +11,15 @@ const KNOWN = ['OPC_VERSION_CONFLICT', 'OPC_REQUEST_CONFLICT', 'OPC_DENIED', 'OP
 const DEVELOPER_WORDS = /OPC_|[A-Z]{3,}_[A-Z]|服务端|原请求|冻结|身份|幂等|您/;
 
 describe('opc error copy', () => {
+  it('only releases confirmed refusals, preserving uncertain writes', () => {
+    for (const code of KNOWN) expect(workWriteRefusal(new Error(code))).toBe(code);
+    expect(workWriteRefusal(new Error('OPC_BUSINESS_ARCHIVED'))).toBe('OPC_DENIED');
+    expect(workWriteRefusal(Object.assign(new Error(), { data: { code: 'FORBIDDEN' } }))).toBe('OPC_DENIED');
+    expect(workWriteRefusal(Object.assign(new Error('network'), { status: 403 }))).toBeUndefined();
+    expect(workWriteRefusal(new Error('OPC_CONTENT_BINDING: details'))).toBeUndefined();
+    expect(workWriteRefusal(new Error('OPC_UNAVAILABLE'))).toBeUndefined();
+  });
+
   it('gives every known code its own sentence, without the code', () => {
     for (const action of ACTIONS) {
       const fallback = opcRejectedCopy('SOMETHING_NEW', action);

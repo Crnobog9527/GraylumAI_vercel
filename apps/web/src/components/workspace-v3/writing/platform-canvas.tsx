@@ -1,19 +1,22 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { consumeTrip, readTrip, rememberTrip, tripKey, type Draft } from './library-trip';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, LockKeyhole, RefreshCw } from 'lucide-react';
 import type { CanvasCommand, CanvasData, CanvasResult, PlatformHistory } from '@repo/api/src/shared/growth';
 import { DraftButton, useDraftQuery } from '../schedule/calendar';
 import { calendarEnabled } from '../schedule/time';
 import { useWorkspaceLeaveGuard } from '../workspace-history';
 import { PLATFORMS } from '../platforms';
+import { CanvasCompare } from './manuscript-compare';
 import { PlatformHashtags } from './platform-hashtags';
 import { CanvasView } from './canvas-view';
 import { Node } from './canvas-parts';
 import { titleIdeas } from './model';
 import { reopenNotice, WorkBasis } from './work-basis';
 import { Platforms, Promote, Sync } from './platform-sync';
+import { createThumbnailCache } from './thumbnail-queue';
 import { MediaPicker, MediaPreview, prepareMedia } from './platform-media';
 import { Derive, Media, Receipts, Submit } from './platform-tools';
 import { command, keyOf, ref, editPatch, formats, labels, type Asset, type CanvasIO, type Field, type TextFields } from './platform-data';
@@ -24,18 +27,18 @@ import w from './writing.module.css';
 const tabs = ['预览', '平台与版本', '同步', '回执'] as const;
 const locks = { historical: '已有发布记录，原稿只读', pending: '等待模拟结果', unknown: '结果待查',
   cancelling: '取消待确认', published: '模拟成功，原稿已锁定' };
-type Draft = { basis: string; name: string; changes: Partial<TextFields>; assets?: Asset[] };
 type Props = {
+  actor?: string;
   focus?: { panel: 'draft' | 'receipt'; platform: string; publicationId?: string };
   day: string; io: CanvasIO; initial: CanvasData; readOnly: boolean; back: () => void; open: (id: string) => void;
 };
 type Task = {
   attempt?: { publicationId: string; revision: number };
-  send: () => Promise<CanvasResult | void>; message: string; clear?: string; command?: CanvasCommand; hashtags?: boolean };
+  send: () => Promise<CanvasResult | void>; message: string; clear?: string; mediaOnly?: boolean; command?: CanvasCommand; hashtags?: boolean };
 
 export function PlatformCanvas(props: Props) {
   const Canvas = calendarEnabled ? CalendarEditor : Editor;
-  return <Canvas key={props.initial.businessId + ':' + props.initial.workItemId} {...props}/>;
+  return <Canvas key={(props.actor ?? '') + ':' + props.initial.businessId + ':' + props.initial.workItemId} {...props}/>;
 }
 
 function CalendarEditor(props: Props) {
@@ -43,13 +46,15 @@ function CalendarEditor(props: Props) {
   return <Editor {...props} schedule={schedule}/>;
 }
 
-function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Props & { schedule?: ReturnType<typeof useDraftQuery> }) {
+function Editor({ actor, day, initial, focus, io, readOnly, back, open, schedule }: Props & { schedule?: ReturnType<typeof useDraftQuery> }) {
   const [data, setData] = useState(initial);
-  const [picked, pick] = useState<string>();
+  const key = tripKey(actor, initial);
+  const [trip] = useState(() => readTrip(key, initial));
+  const [picked, pick] = useState<string | undefined>(trip?.id);
   const scope = picked ?? (initial.view.targets.find(t => t.platform === focus?.platform)
     ?? initial.view.targets.find(t => t.platform === initial.primary))?.targetId;
   const [tab, setTab] = useState<typeof tabs[number]>(focus?.panel === 'receipt' ? '回执' : '预览');
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [drafts, setDrafts] = useState<Record<string, Draft>>(trip?.drafts ?? {});
   const [tagEdits, setTagEdits] = useState<Record<string, { versionId: string; sourceId: string }>>({});
   const [notice, notify] = useState('');
   const [retry, setRetry] = useState<Task>();
@@ -58,9 +63,18 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
   const [busy, setBusy] = useState(false);
   const [basisBusy, setBasisBusy] = useState(false);
   const [basisDirty, markBasis] = useState(false);
-  const [active, activate] = useState(3);
-  const [all, expand] = useState(true);
-  const [collapsed, collapse] = useState<number[]>([]);
+  const [active, activate] = useState(trip?.active ?? 3);
+  const [all, expand] = useState(trip?.all ?? true);
+  const [collapsed, collapse] = useState<number[]>(trip?.collapsed ?? []);
+  const canvas = useRef<HTMLElement>(null);
+  const field = useRef(trip?.field);
+  useEffect(() => {
+    consumeTrip(key);
+    if (!trip) return;
+    const node = canvas.current?.querySelector('[data-active=true]');
+    const focus = trip.field && node?.querySelector<HTMLElement>('[aria-label="' + trip.field + '"]');
+    (focus || node?.querySelector('button'))?.focus();
+  }, [trip, key]);
   const [idea, nextIdea] = useState(1);
   const [generation, bump] = useState(0);
   const sending = useRef(false);
@@ -72,6 +86,8 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
   const index = data.view.targets.findIndex(t => t.targetId === scope);
   const t = data.view.targets[index];
   const d = data.details[index];
+  // A new target or a freshly loaded canvas must not inherit previously authorized images.
+  const thumbnails = useMemo(() => t && createThumbnailCache(), [t]);
   const id = t?.targetId ?? 'shared';
   const name = t ? PLATFORMS[t.platform].name : '共用稿';
   const shared = data.shared;
@@ -102,7 +118,8 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
     current.current = true;
     return () => { current.current = false; };
   }, []);
-  const leave = useWorkspaceLeaveGuard(dirty, busy || basisBusy || !!retry);
+  const leave = useWorkspaceLeaveGuard(dirty, busy || basisBusy || !!retry, basisDirty ? undefined :
+    () => rememberTrip(key, { id, active, all, collapsed, drafts, field: field.current }));
 
   useEffect(() => {
     if (notice && !busy) resultNotice.current?.focus();
@@ -118,10 +135,13 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
     });
   }
 
-  function discard(key: string) {
+  function discard(key: string, mediaOnly = false) {
     setDrafts(prev => {
       const next = { ...prev };
-      delete next[key];
+      const item = prev[key];
+      if (mediaOnly && item && Object.keys(item.changes).length) {
+        next[key] = { ...item, assets: undefined, basis: 'recover-only' };
+      } else delete next[key];
       return next;
     });
   }
@@ -176,7 +196,7 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
       const result = await task?.send();
       if (!current.current) return;
       saved = !!task;
-      if (task?.clear) discard(task.clear);
+      if (task?.clear) discard(task.clear, task.mediaOnly);
       setRetry(undefined);
       const cmd = task?.command;
       if (task?.hashtags && cmd?.op === 'save' && cmd.selectedId && result && 'versionId' in result) {
@@ -231,7 +251,9 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
       attempted = true;
       return io.media.save(media, retry);
     };
-    void perform({ command: cmd, send, message, clear, hashtags });
+    const mediaOnly = input.op === 'save' && !!d?.canReplaceMedia && !Object.keys(input.fields).length;
+    if (mediaOnly && draft && Object.keys(draft.changes).length) message += '未保存的文字请在下方取回。';
+    void perform({ command: cmd, send, message, clear, hashtags, mediaOnly });
   }
   function save() {
     if (!t && shared) execute({ ...command(data), op: 'shared', fields: changed, previewHash: shared.previewHash },
@@ -246,8 +268,9 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
   }
   const canSave = draft && (!!draft.assets || Object.keys(changed).length > 0) && !disabled && (text('title').trim() || !Object.hasOwn(changed, 'title')) &&
     (text('body').trim() || (!t && !Object.hasOwn(changed, 'body')));
-  const picker = io.media && t && <MediaPicker key={id + basis} data={data} target={t} io={io.media}
-    assets={assets} update={next => update({}, next)} />;
+  const picker = io.media && t && thumbnails && <MediaPicker
+    key={[id, basis, video ? null : generation].join(':')} data={data} target={t} io={io.media}
+    thumbnails={thumbnails} assets={assets} update={next => update({}, next)} />;
   const badge = value?.simulated ? ' · 模拟生成' : '';
   const suggestions = titleIdeas(data.title);
   // Rows belong to this work, including drafts scheduled outside the visible day.
@@ -257,7 +280,14 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
     : unavailable ? '暂不可用' : d?.content?.outdated.length ? '共用稿已更新'
     : checking ? '核对日历草案中' : hasDraft ? '有日历草案'
     : t?.confirmation ? '可模拟提交' : d?.final ? '定稿' : value ? '草稿' : '待准备';
-  return <section className={w.frame + ' ' + c.editor + ' ' + s.shell} aria-label="平台制作画布">
+  return <section ref={canvas} className={w.frame + ' ' + c.editor + ' ' + s.shell} aria-label="平台制作画布"
+    onFocus={event => {
+      const label = event.target.getAttribute('aria-label');
+      if (label === '标题' || label === '简介' || label === '脚本' || label === '正文') {
+        field.current = label;
+        activate(label === '标题' || label === '简介' ? 2 : 3);
+      }
+    }}>
     <header className={c.top}>
       <button aria-label="返回作品" className={c.back} disabled={busy || basisBusy || !!retry} onClick={() => leave(back)}><ChevronLeft size={18}/></button>
       <h2 title={data.title}>{data.title}</h2>
@@ -358,6 +388,16 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
             <label>{video ? '脚本' : '正文'}<textarea aria-label={video ? '脚本' : '正文'} rows={7} disabled={disabled} value={text('body')} maxLength={20000}
               onChange={e => update({ body: e.target.value })}
               placeholder={reopen ? '请先重开对话' : hiddenDraft || '写下这版要说的话…'}/></label>}
+          {!readOnly && !needsScript && !frozen && !unavailable && <CanvasCompare data={data} index={index} name={name}
+            modified={dirty} disabled={blocked} saving={setBusy} reconcile={async message => {
+              try {
+                await refresh();
+                notify(message);
+              } catch {
+                setStale(true);
+                notify('暂时无法读取最新稿件，请刷新后核对结果。');
+              }
+            }}/>}
           {t?.form === 'image_text' && <fieldset disabled={blocked || readOnly || frozen || obsolete}>
             <Media picker={picker} detail={d} target={t} assets={assets} update={next => update({}, next)}/></fieldset>}
         </Node>
@@ -387,8 +427,9 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
               <p>{text('body') || hiddenDraft || '还没有稿件'}</p>
               {assets.map(v => {
                 const label = v.label || d.media.find(m => m.asset.id === v.id)?.name || '素材';
-                return <div key={id + ':' + v.id + ':' + v.version}>
-                  {io.media && !obsolete && <MediaPreview io={io.media} id={v.id} video={video} name={label} />}
+                return <div key={[id, v.id, v.version, v.accessRevision, v.grant?.revision, video ? null : generation].join(':')}>
+                  {io.media && thumbnails && !obsolete &&
+                    <MediaPreview io={io.media} thumbnails={thumbnails} asset={v} video={video} name={label} />}
                   <p>{v.order}. {label}</p>
                 </div>;
               })}</article>}

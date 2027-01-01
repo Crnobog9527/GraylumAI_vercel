@@ -82,7 +82,7 @@ export function MyDocuments({ scan }: { scan: ScanRecognition }) {
           ? library.capacityBytes - library.usedBytes : undefined)} onRetry={uploads.retry} onDismiss={uploads.dismiss}/>
       <SpacePanel usedBytes={ready ? library.usedBytes : undefined} capacityBytes={ready ? library.capacityBytes : undefined}/>
     </div>
-    <DocumentGrants />
+    <DocumentGrants reload={ready && library.uploadEnabled ? reload : undefined} />
     {!!library.error && <p role="alert" className={styles.error}>
       我的文档读取失败：{libraryErrorMessage(library.error)}{' '}
       <button type="button" className={styles.linkButton} onClick={() => { void library.reload(); }}>重试</button>

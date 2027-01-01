@@ -10,7 +10,7 @@ import styles from './content-editor.module.css';
 // A phone shows the full editor as a sheet from the foot of the screen (bottom-sheet.module.css; nothing changes above 639px).
 import sheet from '@/components/design/bottom-sheet.module.css';
 import { PageSkeleton } from '@/components/ui/page-skeleton';
-import {OPC_SAVED_HISTORY_STALE,opcRejectedCopy,opcSavedCopy,opcUnconfirmedCopy} from '@/lib/opc-error-copy';
+import {workWriteRefusal,OPC_SAVED_HISTORY_STALE,opcRejectedCopy,opcSavedCopy,opcUnconfirmedCopy} from '@/lib/opc-error-copy';
 
 export type ContentVersion={id:string;kind:string;version:number;status:string;title?:string|null;body:string|null;contentAvailable?:boolean;sourceContentId:string|null;executionId:string|null;requestId:string};
 export type EditableItem={workItemId:string;sessionId:string;title:string;brief:string|null;contentType?:string;platform:string;account:string;sourceAvailable:boolean;content:ContentVersion[]};
@@ -19,7 +19,6 @@ type Frozen=Draft&{workItemId:string;requestId:string;expectedVersion:number;kin
 export type ContentEditorHandle={finalize:()=>void};
 /** A script typed here before any script was saved: the rule is the database's (a manual script descends from a saved one). */
 export const SCRIPT_NEEDS_SOURCE='手动修改口播稿，要先有一版已保存的口播稿：在对话里让 AI 写一版，点回复下的「存为口播稿」，再回到这里修改。你的编辑仍保留。';
-const rejected=new Set(['OPC_VERSION_CONFLICT','OPC_REQUEST_CONFLICT','OPC_CONTENT_DENIED','OPC_CONTENT_INVALID','OPC_CONTENT_SOURCE','OPC_CONTENT_BINDING']);
 
 export const ContentEditor=forwardRef<ContentEditorHandle,{item:EditableItem;onSaved:()=>Promise<unknown>;onFinalized?:()=>void;children?:ReactNode}>(function ContentEditor({item,onSaved,onFinalized,children},ref){
  const kind=item.contentType==='video'?'script':'brief';
@@ -28,7 +27,10 @@ export const ContentEditor=forwardRef<ContentEditorHandle,{item:EditableItem;onS
  const latest=versions[0]??null;
  const key='opc-content-draft:'+item.workItemId+':'+kind;
  const pendingKey='opc-content-save:'+item.workItemId+':'+kind;
- const [draft,setDraft]=useState<Draft|null>(null),[pending,setPending]=useState(false),[error,setError]=useState(''),[saved,setSaved]=useState('');
+ const [draft,setDraft]=useState<Draft|null>(null),[error,setError]=useState(''),[saved,setSaved]=useState('');
+ const [pendingStatus,setPendingStatus]=useState<Frozen['status']|null>(null);
+ const pending=pendingStatus!==null;
+ const recoverLabel=pendingStatus==='final'?'恢复原定稿':'恢复草稿同步';
  const [history,setHistory]=useState(false),[expanded,setExpanded]=useState(false);
  const [erasing,setErasing]=useState<{id:string;name:string;ids:string[]}|null>(null);
  const expandedTrigger=useRef<HTMLButtonElement>(null),historyTrigger=useRef<HTMLButtonElement>(null);
@@ -36,7 +38,9 @@ export const ContentEditor=forwardRef<ContentEditorHandle,{item:EditableItem;onS
  expandedOpen.current=expanded;
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  const [expandedDraft,setExpandedDraft]=useState<Draft|null>(null);
- const saveMutation=trpc.opc.saveContentManual.useMutation();
+ const saving=useRef(false),saveSequence=useRef(0);
+ const lastSave=useRef<Pick<ContentVersion,'id'|'version'|'status'|'title'|'body'>|null>(null);
+ const saveMutation=trpc.opc.saveContentManual.useMutation({networkMode:'always'});
  useEffect(()=>{
   try{
    const legacyDraft='opc-content-draft:'+item.workItemId;
@@ -63,7 +67,8 @@ export const ContentEditor=forwardRef<ContentEditorHandle,{item:EditableItem;onS
    }
    const cached=localStorage.getItem(key);
    setDraft(cached?JSON.parse(cached) as Draft:{baseVersion:latest?.version??0,sourceContentId:latest?.id??null,title:latest?.title||item.title,body:latest?.body??''});
-   setPending(Boolean(localStorage.getItem(pendingKey)));
+   const request=localStorage.getItem(pendingKey);
+   setPendingStatus(request?(JSON.parse(request) as Frozen).status:null);
   }catch{setError('本机未保存的编辑无法读取，请先保留当前页面内容。');}
  // A new server version must never replace local unsaved input.
  // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -77,7 +82,13 @@ export const ContentEditor=forwardRef<ContentEditorHandle,{item:EditableItem;onS
  function change(patch:Partial<Draft>){
   if(!draft)return;
   const next={...draft,...patch};
-  try{localStorage.setItem(key,JSON.stringify(next));setDraft(next);if(next.baseVersion>=(latest?.version??0))setError('');setSaved('正在自动同步草稿…');}
+  try{
+   localStorage.setItem(key,JSON.stringify(next));
+   setDraft(next);
+   if(pending)return;
+   if(next.baseVersion>=(latest?.version??0))setError('');
+   setSaved('正在自动同步草稿…');
+  }
   catch{setError('无法保留未保存编辑，请检查本机存储。');}
  }
  useEffect(()=>{
@@ -88,49 +99,73 @@ export const ContentEditor=forwardRef<ContentEditorHandle,{item:EditableItem;onS
  // eslint-disable-next-line react-hooks/exhaustive-deps
  },[draft,pending,error,key,pendingKey,item.sourceAvailable]);
  async function save(status:'draft'|'final',offeredBody?:string){
-  if(!draft||!item.sourceAvailable||latest&&latest.contentAvailable===false)return;
+  if(saving.current||!draft||!item.sourceAvailable||latest&&latest.contentAvailable===false)return;
   const pendingRaw=localStorage.getItem(pendingKey);
   const body=(offeredBody??draft.body).trim(),title=draft.title.trim();
   if(!pendingRaw&&(!title||!body)){setError('请填写标题和正文。');return;}
   if(!pendingRaw&&(body.length>20000||title.length>160)){setError('标题或正文超出长度限制。');return;}
   // A successful save can advance the draft before the library query refreshes.
-  // The service checks expectedVersion, so a stale query must not block the next explicit save.
-  if(!pendingRaw&&latest?.version===draft.baseVersion&&latest?.status===status&&latest?.title===title&&latest?.body===body){
+  // Compare against that response until the query catches up, so a second tap cannot duplicate a final.
+  const known=lastSave.current?.id===draft.sourceContentId&&(latest?.version??0)<draft.baseVersion?lastSave.current:latest;
+  if(!pendingRaw&&known?.version===draft.baseVersion&&known.status===status&&known.title===title&&known.body===body){
    localStorage.removeItem(key);setSaved('当前内容已经是已保存版本。');if(status==='final'&&mounted.current&&!expandedOpen.current)onFinalized?.();return;
   }
   setError('');setSaved('');
+  let action=status;
+  const sequence=++saveSequence.current;
+  saving.current=true;
+  let confirmed:string|undefined;
+  let rejected=false;
   try{
-   await navigator.locks.request(pendingKey,async()=>{
+   confirmed=await navigator.locks.request(pendingKey,async()=>{
     const raw=localStorage.getItem(pendingKey);
+    if(pendingStatus&&!raw){setPendingStatus(null);return;}
     const frozen:Frozen=raw?JSON.parse(raw):{...draft,body,title,workItemId:item.workItemId,requestId:crypto.randomUUID(),expectedVersion:draft.baseVersion,kind,status};
     if(!raw)localStorage.setItem(pendingKey,JSON.stringify(frozen));
-    setPending(true);
+    action=frozen.status;
+    setPendingStatus(action);
+    if(!navigator.onLine){
+     const label=action==='final'?'恢复原定稿':'恢复草稿同步';
+     setError('网络已断开，稿件已保留在本机。请联网后点「'+label+'」。');
+     return;
+    }
     const result=await saveMutation.mutateAsync({
      workItemId:frozen.workItemId,requestId:frozen.requestId,expectedVersion:frozen.expectedVersion,
      sourceContentId:frozen.sourceContentId,kind:frozen.kind,status:frozen.status,title:frozen.title,body:frozen.body,
     }) as {id:string;version:number;status:string};
-    localStorage.removeItem(pendingKey);setPending(false);
+    lastSave.current={...result,title:frozen.title,body:frozen.body};
+    localStorage.removeItem(pendingKey);setPendingStatus(null);
     const currentRaw=localStorage.getItem(key);
     const current:Draft=currentRaw?JSON.parse(currentRaw):draft;
     const next={...current,baseVersion:result.version,sourceContentId:result.id};
-    if(current.title===frozen.title&&current.body===frozen.body){
-     localStorage.removeItem(key);setDraft(next);
+    if(current.title.trim()===frozen.title&&current.body.trim()===frozen.body){
+     localStorage.removeItem(key);
+     setSaved(opcSavedCopy(result.version,result.status));
     }else{
-     localStorage.setItem(key,JSON.stringify(next));setDraft(next);
+     localStorage.setItem(key,JSON.stringify(next));
+     setSaved('正在自动同步草稿…');
     }
-    setSaved(opcSavedCopy(result.version,result.status));
-    try{await onSaved();if(result.status==='final'&&mounted.current&&!expandedOpen.current&&!localStorage.getItem(key))onFinalized?.();}catch{setError(OPC_SAVED_HISTORY_STALE);}
+    setDraft(next);
+    return result.status;
    });
   }catch(cause){
-   const code=cause instanceof Error?cause.message:'';
-   if(rejected.has(code)){
-    localStorage.removeItem(pendingKey);setPending(false);
-    await onSaved();
+   const code=workWriteRefusal(cause);
+   if(code){
+    rejected=true;
+    localStorage.removeItem(pendingKey);setPendingStatus(null);
     setError(code==='OPC_VERSION_CONFLICT'?'已有更新版本。你的编辑已保留，请比较历史后再明确重试。'
      // CONTENT-CONVERSATION-2 (validation of #1996): a script edited by hand must start from a saved one (opc_content_manual_save).
      :code==='OPC_CONTENT_SOURCE'&&kind==='script'?SCRIPT_NEEDS_SOURCE
-     :opcRejectedCopy(code,'draft',{kept:true}));
-   }else setError(opcUnconfirmedCopy('draft','恢复草稿同步'));
+     :opcRejectedCopy(code,action==='final'?'finalize':'draft',{kept:true}));
+   }else setError(action==='final'?opcUnconfirmedCopy('finalize','恢复原定稿'):opcUnconfirmedCopy('draft','恢复草稿同步'));
+  }finally{saving.current=false;}
+  // Only writes share the lock. A slow refresh must not swallow another edit or an explicit final.
+  if(!confirmed&&!rejected)return;
+  try{
+   await onSaved();
+   if(confirmed==='final'&&sequence===saveSequence.current&&mounted.current&&!expandedOpen.current&&!localStorage.getItem(key))onFinalized?.();
+  }catch{
+   if(confirmed&&sequence===saveSequence.current&&!localStorage.getItem(key))setError(OPC_SAVED_HISTORY_STALE);
   }
  }
  useImperativeHandle(ref,()=>({finalize:()=>{void save('final');}}));
@@ -141,7 +176,7 @@ export const ContentEditor=forwardRef<ContentEditorHandle,{item:EditableItem;onS
   versionLine={latest?'账号已保存 v'+latest.version+' · '+(latest.status==='final'?'已定稿':'草稿'):'草稿会在停止输入后自动同步到账号'}
   saved={saved} error={error} rebaseVersion={latest&&draft.baseVersion<latest.version&&!pending?latest.version:null}
   onRebase={()=>{if(!latest)return;change({baseVersion:latest.version,sourceContentId:latest.id});setError('');}}
-  pending={pending} recoverDisabled={saveMutation.isPending} onRecover={()=>save('draft')}
+  pending={pending} recoverLabel={recoverLabel} recoverDisabled={saveMutation.isPending} onRecover={()=>pendingStatus&&save(pendingStatus)}
   expandRef={expandedTrigger} onExpand={openExpanded} historyRef={historyTrigger} onHistory={()=>setHistory(true)}
   onErase={latest?()=>setErasing({id:latest.id,name:(latest.title||item.title)+' · 全部版本',ids:versions.map(v=>v.id)}):undefined}
   finalizeDisabled={pending||saveMutation.isPending||!item.sourceAvailable} onFinalize={()=>save('final')}

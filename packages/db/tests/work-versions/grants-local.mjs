@@ -4,6 +4,7 @@ import { randomUUID as id } from 'node:crypto';
 import { localDb, read } from '../runtime-view-perf/local-db.mjs';
 import { rpc } from '../erasure-b2a/cases.mjs';
 import { v2 } from './recovery-fixture.mjs';
+import { checkAccess } from '../open-grants/list.mjs';
 
 const env = await localDb();
 const db = env.client;
@@ -23,10 +24,7 @@ try {
   const scope = did => one('select * from library_item_scopes where actor_id=$1 and document_id=$2', a, did);
   const seed = async kind => (await one(`insert into library_documents(actor_id,request_id,kind,purpose,status,original_bytes)
     values($1,$2,$3,'authored','ready',100) returning id`, a, id(), kind)).id;
-  for (const role of ['service_role', 'anon', 'authenticated']) {
-    assert.equal((await one(`select count(*)::int n from pg_proc where proname like 'library_grant_%'
-      and has_function_privilege($1,oid,'execute')`, role)).n, 0);
-  }
+  await checkAccess(db, ['library_grant_page', 'library_grant_receipt', 'library_grant_write']);
   const spare = (await one("insert into opc_businesses(actor_id,name) values($1,'临时品牌') returning id",a)).id;
   const contested = {kind:'scope',businessId:spare,requestId:id(),id:await seed('image'),version:1,revision:0,mode:'shared',targets:{}};
   const peer = new db.constructor({connectionString:'postgres://postgres@'+env.address+'/perf'});
@@ -96,13 +94,22 @@ try {
   assert.equal((await scope(targetId)).access_mode,'private');
   assert.deepEqual((await scope(targetId)).targets,{});
   console.log('PASS private owner read, temporary reauthorization and disconnection');
+  await db.query("update system_settings set value='true' where key='library_upload_enabled'");
+  await db.query(`insert into membership_plans(name,level,allow_fusion_review,allow_fusion_compare,library_storage_bytes)
+    values('Gold','gold',true,true,500000000) on conflict(level) do update set library_storage_bytes=500000000`);
+  await db.query('grant execute on function library_image_upload(uuid,jsonb) to service_role');
+  const image = {requestId:id(),filename:'4k.png',format:'png',contentType:'image/png',bytes:12000000,digest:'a'.repeat(64)};
+  const publish = () => service('library_image_upload',a,{...image,op:'publish',width:3840,height:2160});
+  const {documentId} = await service('library_image_upload',a,{...image,op:'begin'});
+  assert.equal((await publish()).status,'ready');
+  assert.equal(await scope(documentId),undefined);
   for (const [platform, form, kind] of [['instagram','image_text','image'], ['youtube','video','video']]) {
     const workItemId = await f.create(platform, { [platform]: form });
     if (kind === 'video') await f.act(workItemId, platform, 'simulate');
     const target = await f.get(workItemId, platform);
     const pageKey = { businessId:b, workItemId, targetId:target.id };
     const page = () => rpc(db, 'library_grant_page', a, pageKey);
-    const ids = kind === 'video' ? [await seed(kind)] : [await seed(kind), await seed(kind)];
+    const ids = kind === 'video' ? [await seed(kind)] : [documentId, await seed(kind)];
     const list = await page();
     assert.equal(list.items.filter(x => ids.includes(x.id) && !x.businessId).length, ids.length);
     await assert.rejects(rpc(db, 'library_grant_page', id(), pageKey), /GROWTH_NOT_FOUND/);
@@ -116,6 +123,14 @@ try {
     for (const did of ids) assert.equal(await scope(did), undefined);
     assert.equal(await lookup(p), null);
     const saved = await grant(p);
+    if (kind==='image') {
+      const assigned = await scope(documentId);
+      assert.equal(assigned.business_id,b);
+      assert.equal(assigned.access_mode,'targets');
+      assert.equal((await publish()).status,'ready');
+      assert.deepEqual(await scope(documentId),assigned);
+      console.log('PASS unassigned production image visible in picker, confirmed once and preserved across retries');
+    }
     assert.deepEqual(await lookup(p), saved);
     assert.deepEqual(await grant(p), saved);
     await assert.rejects(grant({...p,fields:{title:'变更'}}), /GROWTH_REQUEST_REUSED/);

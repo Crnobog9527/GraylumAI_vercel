@@ -5,6 +5,7 @@ import {Client} from 'pg';
 import {localDb,read} from '../runtime-view-perf/local-db.mjs';
 import {rpc} from '../erasure-b2a/cases.mjs';
 import {v2} from './recovery-fixture.mjs';
+import {checkAccess} from '../open-grants/list.mjs';
 
 export async function run(db){
   await db.query(read('packages/db/tests/erasure-b2a/fixture.sql'));
@@ -49,13 +50,8 @@ export async function run(db){
   await db.query('commit');
   await assert.rejects(rpc(db,'growth_basis_detail',a,{...detail,targetId:null}),/GROWTH_VERSION_CONFLICT/);
   await assert.rejects(rpc(db,'growth_basis_detail',randomUUID(),detail),/GROWTH_NOT_FOUND/);
-  for(const role of ['anon','authenticated','service_role']){
-    const privileges=await db.query(`select proname from pg_proc where pronamespace='public'::regnamespace
-      and proname=any($1) and has_function_privilege($2,oid,'EXECUTE')`,
-      [['growth_basis_detail','growth_shared_basis','growth_target_preparation','growth_refresh_material','growth_basis_fields',
-        'growth_request_cancel','growth_resolve_target','growth_platform_save','growth_attempts','growth_derive_work'],role]);
-    assert.deepEqual(privileges.rows,[]);
-  }
+  await checkAccess(db,['growth_basis_detail','growth_shared_basis','growth_target_preparation','growth_refresh_material','growth_basis_fields',
+    'growth_request_cancel','growth_resolve_target','growth_platform_save','growth_attempts','growth_derive_work']);
   const stale=await command('tiktok');
   await db.query("update profiles set membership_level='free' where id=$1",[a]);
   assert.deepEqual(await rpc(db,'growth_basis_detail',a,detail),diff);

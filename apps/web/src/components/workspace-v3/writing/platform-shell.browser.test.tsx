@@ -10,7 +10,22 @@ const summary = { source:'live', brands:[brand, { ...brand, name:'阳台', id:id
 const base = ORIGIN + '/app/workspace?business=' + id + '&platform=all&tab=';
 let browser: Browser;
 let html: string;
+const daySlot = '5a000000-0000-4000-8000-0000000000aa';
+const dayWork = '5a000000-0000-4000-8000-0000000000bb';
 const fixture = `
+    import { workspaceReturn } from '@/components/workspace-v3/library-route';
+    if (location.pathname === '/app/library') {
+      const back = document.body.appendChild(document.createElement('a'));
+      back.href = workspaceReturn(new URLSearchParams(location.search).get('returnTo'), window.testSummary.brands).href;
+      back.textContent = '返回作品';
+    }
+    if (location.search.includes('profileTest')) trpc.user.getUserProfile.useQuery = () => {
+      const [failed, setFailed] = useSummaryState(true);
+      window.failProfile = setFailed;
+      return { ...answer({id:failed==='switch'?'u2':'u1',nickname:'小王'}), isError:!!failed && failed!=='switch',
+        error:typeof failed==='number'?{data:{httpStatus:failed}}:failed ? Error('offline') : null,
+        refetch:()=>setFailed(false) };
+    };
     const query = fn => ({useQuery: input => answer(fn(input))});
     const mutation = mutateAsync => ({ useMutation: () => ({ mutateAsync }) });
     if (sessionStorage.expired) trpc.user.getEntitlements = query(() => ({level:'free'}));
@@ -40,21 +55,28 @@ const fixture = `
     const media = new URLSearchParams(location.search).get('media');
     const signed = 'https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/mock/library-documents/sample'
       +'?X-Amz-SignedHeaders=host&X-Amz-Signature='+'a'.repeat(64);
+    const album = !!sessionStorage.album;
     const library = media ? {
-      preview:{mutate:async ({documentId}) => {
+      thumbnail:{mutate:async ({documentId}) => {
+        if(album && (window.thumbs=(window.thumbs||0)+1)>60) throw {data:{code:'TOO_MANY_REQUESTS'}};
+        if(documentId==='泥' && !window.throttled) {
+          window.throttled=true;
+          throw {data:{code:'TOO_MANY_REQUESTS'}};
+        }
         if(documentId==='釉' && !window.retried) {
           window.retried=true;
           return {url:'https://invalid.example/image'};
         }
-        return {url:signed};
+        return {jpeg:document.createElement('canvas').toDataURL('image/jpeg').split(',')[1]};
       }},
       download:{mutate:async () => {
         window.reads=(window.reads||0)+1;
         return {url:signed+'&request='+window.reads};
       }},
-      grantPage:{query:async () => ({
-        items:['泥','釉'].map(id=>({id,filename:id,version:1,revision:0,accessRevision:0,businessId:null})),
-        brands:[{id:businessId,name:'花园',accounts:[{id:'ac',name:'小花',platform:'x'}]}],more:false,
+      grantPage:{query:async ({afterId}) => ({
+        items:(album ? afterId ? ['图50'] : ['4K', ...Array.from({length:49},(_,i)=>'图'+(i+1))] : ['泥','釉'])
+          .map(id=>({id,filename:id,version:1,revision:0,accessRevision:0,businessId:null})),
+        brands:[{id:businessId,name:'花园',accounts:[{id:'ac',name:'小花',platform:'x'}]}],more:album && !afterId,
       })},
       mediaEdit:{mutate:async input=>{window.sent=input; throw Error('offline')}},
       grantReceipt:{query:async input=>{
@@ -73,7 +95,7 @@ const fixture = `
         return row;
       }},
       today:{query:async()=>({businessId,day:'2026-12-26',zone:'UTC',recorded:true,global:[0,0],selected:[0,0],simulated:[1,0],
-        tasks:task ? [{slotId:task==='outside'?null:task,workId:'new',taskKey:'draft',platforms:['x'],label:'今日新稿',
+        tasks:task ? [{slotId:task==='outside'?null:'${daySlot}',workId:'${dayWork}',taskKey:'draft',platforms:['x'],label:'今日新稿',
           stageId:task==='previous'?'old':task==='outside'?null:'stage',node:'final',simulated:false,status:'open',auto:'P1',manual:null}]
           : [{slotId:'old',workId:'old',taskKey:'attempt',publicationId:'old-receipt',platforms:['tiktok'],label:'核对成片',node:'publish',
           simulated:true,canvasReceipt:true,status:'unknown',auto:'P1',manual:null}]})},
@@ -172,6 +194,10 @@ const fixture = `
       }
       return data;
     });
+    if (location.search.includes('profileTest')) {
+      const read = trpc.growth.canvas.useQuery;
+      trpc.growth.canvas.useQuery = key => ({...read(key),isError:!!window.refused});
+    }
     trpc.growth.schedulePreview = mutation(async input => ({
       previewHash:'hash',rows:input.changes.map(c => ({...c,platform:'x',active:true,selected:true,oldSchedule:null,oldOverrides:{},oldSource:{}}))
     }));
@@ -584,6 +610,40 @@ const sample = Buffer.from([
   'YL/QACAAABxTu2uRu4+zgQC3iveBAfGCAXfwgQM=',
 ].join(''), 'base64');
 
+it('shows the selected 4K thumbnail after browsing 50 more images within the minute limit', async () => {
+  const { page, errors, close } = await openTab(browser,html,{summary});
+  page.setDefaultTimeout(4500);
+  try {
+    await page.addInitScript(() => { sessionStorage.album = '1'; });
+    await page.goto(base+'works&slot=old&media=image_text');
+    const button = (name:string) => page.getByRole('button',{name,exact:true});
+    const choices = page.getByRole('button',{name:/^选择 (4K|图)/});
+    const scroll = () => choices.evaluateAll(async buttons => {
+      for (const el of buttons) {
+        el.scrollIntoView({block:'center',behavior:'instant'});
+        await new Promise(resolve => requestAnimationFrame(resolve));
+      }
+    });
+    await button('选图片').click();
+    await ui(choices).toHaveCount(50);
+    await scroll();
+    await ui(page.getByRole('img',{name:/^(4K|图)/})).toHaveCount(50);
+    await button('下一页').click();
+    await ui(page.getByRole('img',{name:'图50'})).toBeVisible();
+    await button('回到第一页').click();
+    await ui(choices).toHaveCount(50);
+    await scroll();
+    await button('选择 4K · 未归属').click();
+    const selected = page.locator('article img[alt="4K"]');
+    await page.locator('article').getByText('1. 4K',{exact:true}).scrollIntoViewIfNeeded();
+    await selected.evaluate((el:HTMLImageElement) => el.decode());
+    await ui(page.getByRole('img',{name:/^(4K|图)/})).toHaveCount(51);
+    expect(await page.evaluate('window.thumbs')).toBe(51);
+    expect(await page.evaluate('window.reads')).toBeUndefined();
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 20000);
+
 it.each(['image_text','video'])('orders %s and saves explicit claims once after a dropped response', async form => {
   const {page,errors,close} = await openTab(browser,html,{summary});
   page.setDefaultTimeout(4500);
@@ -597,8 +657,7 @@ it.each(['image_text','video'])('orders %s and saves explicit claims once after 
         return route.fulfill({status:206, body:sample.subarray(start), contentType:'video/webm',
           headers:{'Accept-Ranges':'bytes','Content-Range':'bytes '+start+'-'+(sample.length-1)+'/'+sample.length}});
       }
-      const body = Buffer.from(await page.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1]), 'base64');
-      await route.fulfill({body, contentType:'image/png'});
+      await route.abort();
     });
     await button(video?'选成片':'选图片').click();
     if (video) {
@@ -637,9 +696,10 @@ it.each(['image_text','video'])('orders %s and saves explicit claims once after 
       await button('预览失败，重试 泥').waitFor();
       expect(await page.evaluate('window.reads')).toBe(4);
     } else {
+      await ui(page.getByRole('img',{name:'泥',exact:true})).toBeVisible();
       await button('预览失败，重试 釉').click();
       await page.waitForFunction(() => ['泥','釉'].every(name =>
-        Array.from(document.images).some(img => img.alt === name && img.naturalWidth > 0)));
+        Array.from(document.images).some(img => img.alt === name && img.src.startsWith('data:image/jpeg;base64,') && img.naturalWidth > 0)));
     }
     expect(await page.evaluate('window.sent')).toBeUndefined();
     await button('选择 泥 · 未归属').click();
@@ -851,14 +911,70 @@ it.each([false, true])('opens the daily receipt for an absent platform without l
   } finally { await close(); }
 }, 20000);
 
+it('checks account before opening and keeps edits across a failed profile refresh and recovery', async () => {
+  const { page, errors, close } = await openTab(browser, html, { summary });
+  try {
+    await page.goto(base + 'works&slot=old&profileTest=1');
+    const body = page.getByRole('textbox', {name:'正文',exact:true});
+    const retry = page.getByRole('button',{name:/未能核对账号/});
+    await ui(retry).toBeVisible();
+    await ui(body).toHaveCount(0);
+    await retry.click();
+    await body.fill('未保存正文');
+    for (const failed of [500,false,true,false]) {
+      await page.evaluate(async value => {
+        (window as unknown as {failProfile:(v:boolean|number)=>void}).failProfile(value);
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      },failed);
+      await ui(body).toHaveValue('未保存正文');
+      await ui(page.getByText('未存')).toBeVisible();
+    }
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 20000);
+
+it.each([401,403,'switch','refused'])('drops the prior draft on focus refresh: %s', async outcome => {
+  const { page, errors, close } = await openTab(browser, html, { summary });
+  try {
+    await page.goto(base + 'works&slot=old&profileTest=1');
+    const retry = page.getByRole('button',{name:/未能核对账号/});
+    await retry.click();
+    const body = page.getByRole('textbox',{name:'正文',exact:true});
+    await body.fill('前一人的草稿');
+    await page.evaluate(value => {
+      if (value === 'refused') Reflect.set(window,'refused',true);
+      (window as unknown as {failProfile:(v:string|number)=>void}).failProfile(value === 'refused' ? 'switch' : value);
+    },outcome);
+    if (outcome === 'refused') {
+      await ui(page.getByRole('button',{name:'重新读取画布'})).toBeVisible();
+      await ui(body).toHaveCount(0);
+    } else if (outcome === 'switch') await ui(body).not.toHaveValue('前一人的草稿');
+    else {
+      await ui(retry).toBeVisible();
+      await ui(body).toHaveCount(0);
+      await retry.click();
+      await ui(body).not.toHaveValue('前一人的草稿');
+    }
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+},20000);
+
 it.each(['previous','hidden','outside'])('opens the platform canvas from a daily task (%s)', async kind => {
   const { page, close, errors } = await openTab(browser, html, { summary });
   try {
     await page.addInitScript(value => { sessionStorage.dayTask = value; }, kind);
     await page.goto(base + 'topics');
     await page.getByLabel('今天的安排').getByText('今日新稿').click();
-    await ui(page).toHaveURL(new RegExp('slot=' + (kind === 'outside' ? 'work-new' : kind)));
+    await ui(page).toHaveURL(new RegExp('slot=' + (kind === 'outside' ? 'work-' + dayWork : daySlot)));
     await ui(page.getByLabel('稿件范围')).toBeVisible();
+    const body = page.getByRole('textbox', { name:'正文', exact:true });
+    await body.fill('日任务未存');
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator('a[href*="/app/library"]').first().click();
+    await page.waitForURL('**/app/library?**');
+    await page.getByRole('link', { name:'返回作品', exact:true }).click();
+    await ui(body).toHaveValue('日任务未存');
+    await ui(page.getByRole('button', { name:'X · v1 · 未存', exact:true })).toBeVisible();
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);

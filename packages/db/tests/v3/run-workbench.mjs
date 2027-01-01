@@ -5,6 +5,7 @@ import { installWorkbenchBilling } from "./billing-fixture.mjs";
 import { buildFromFiles, installPgCronStub } from "../baseline/build-from-files.mjs";
 import { writeRateLimitCaseReport } from "./local-rate-limit-case-report.mjs";
 import { installLocalRateLimitCases } from "./local-rate-limit-cases.mjs";
+import { guardTestRun } from "../test-cleanup.mjs";
 import { createLocalRateLimit } from "./local-rate-limit.mjs";
 import { GOTRUE_IMAGE, POSTGRES_IMAGE, POSTGREST_IMAGE } from "./images.mjs";
 import { verifyWithoutAppResults, withoutAppPattern, WITHOUT_APP_SUITES } from "./without-app.mjs";
@@ -134,9 +135,13 @@ const tag = previewState?.names.tag ?? `graylum-wb-${randomUUID().slice(0, 8)}`,
   db = previewState?.names.db ?? `${tag}-db`,
   rest = previewState?.names.rest ?? `${tag}-rest`,
   auth = previewState?.names.auth ?? `${tag}-auth`;
-const localRateLimit = withoutApp ? null : createLocalRateLimit({ tag, ownerId: previewState?.ownerId });
+const guard = previewState ? null : guardTestRun();
+const localRateLimit = withoutApp ? null : createLocalRateLimit({
+  tag, ownerId: previewState?.ownerId ?? guard.owner, disposable: !previewState,
+});
 const redactRateLimit = (text) => localRateLimit?.redact(text) ?? text;
-const labels = previewState ? previewLabelArgs(previewState) : [];
+const labels = previewState ? previewLabelArgs(previewState) : guard.labels;
+const runFlags = guard ? [...labels, "--rm"] : labels;
 const secret = previewState?.secret ?? randomUUID() + randomUUID();
 const jwt = (role) => signPreviewJwt(secret, role);
 const apply = (p) =>
@@ -245,7 +250,7 @@ try {
   docker(
     "run",
     "-d",
-    ...labels,
+    ...runFlags,
     ...(previewState ? ["--mount", `type=volume,source=${previewState.names.volume},target=/var/lib/postgresql/data`] : []),
     "--name",
     db,
@@ -412,7 +417,7 @@ try {
   docker(
     "run",
     "-d",
-    ...labels,
+    ...runFlags,
     "--name",
     rest,
     "--network",
@@ -432,7 +437,7 @@ try {
   docker(
     "run",
     "-d",
-    ...labels,
+    ...runFlags,
     "--name",
     auth,
     "--network",
@@ -913,6 +918,7 @@ try {
       ],
       { cwd: applicationRoot, env, detached: true, stdio: ["ignore", "pipe", "pipe"] },
     );
+    guard?.watchApp(app.pid, appPort);
     app.once("exit", (code, signal) => {
       if (serve && !intentionalRestart) {
         if (code !== 0 && !stoppingApplication) { process.exitCode = 1; console.error("Preview application exited unexpectedly", { code, signal }); }
@@ -1072,8 +1078,9 @@ try {
   await stopLocalApplication(app);
   try { if (localRateLimit) writeRateLimitCaseReport(evidenceDirectory); }
   catch { process.exitCode = 1; console.error("LOCAL_RATE_LIMIT_REPORT_FAILED"); }
+  let cleaned = true;
   try { localRateLimit?.cleanup(); }
-  catch (error) { process.exitCode = 1; console.error(error.message); }
+  catch (error) { cleaned = false; process.exitCode = 1; console.error(error.message); }
   if (gateway) {
     gateway.closeAllConnections();
     await new Promise((r) => gateway.close(r));
@@ -1086,6 +1093,7 @@ try {
       // Partial setup may have no such container; other cleanup failures are real failures.
       if (!/no such (object|container)/i.test(String(error.stderr ?? ""))) {
         process.exitCode = 1;
+        cleaned = false;
         console.error("Disposable container cleanup failed", n);
       }
     }
@@ -1095,6 +1103,7 @@ try {
   } catch (error) {
     if (!/no such network|network .* not found/i.test(String(error.stderr ?? ""))) {
       process.exitCode = 1;
+      cleaned = false;
       console.error("Disposable network cleanup failed", tag);
     }
   }
@@ -1106,6 +1115,7 @@ try {
     { force: true },
   );
   });
+  if (cleaned) guard?.done();
   // Retain source copy only on request for explicit recovery; never original/user files.
   if (!process.env.V3_KEEP_LOCAL) {
     rmSync(root, { recursive: true, force: true });

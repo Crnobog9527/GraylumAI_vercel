@@ -1,5 +1,4 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium, expect as ui, type Browser, type Page } from '@playwright/test';
@@ -128,8 +127,8 @@ beforeAll(async () => {
   code = output.find((item: { type: string }) => item.type === 'chunk').code;
   css = output.filter((item: { fileName: string }) => item.fileName.endsWith('.css'))
     .map((item: { source: string }) => item.source).join('\n');
-  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  browser = await chromium.launch({ executablePath: existsSync(chrome) ? chrome : undefined, headless: true });
+  // Use the same Playwright Chromium as CI and the frame's phone tests.
+  browser = await chromium.launch({ headless: true });
 }, 60000);
 afterAll(async () => { await browser?.close(); });
 
