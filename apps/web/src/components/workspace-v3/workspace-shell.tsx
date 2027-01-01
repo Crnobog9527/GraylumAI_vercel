@@ -122,7 +122,7 @@ function LoopPage(props: LoopPageProps) {
     case 'review': {
       const { daySlot, facts } = props;
       const detail = props.view.tab === 'review' && daySlot ? { ...facts, slots: [...facts.slots, daySlot] } : facts;
-      return <Suspense fallback={null}><DeliveryCanvas {...props} facts={detail} /></Suspense>;
+      return <Suspense fallback={<p role="status">正在读取…</p>}><DeliveryCanvas {...props} facts={detail} /></Suspense>;
     }
   }
 }

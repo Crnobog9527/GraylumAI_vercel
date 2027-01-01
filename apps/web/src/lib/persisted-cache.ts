@@ -130,11 +130,11 @@ export function restoreQueryCache(client: QueryClient, userId: string | null, op
       && typeof saved.savedAt === 'number' && (options?.now ?? Date.now()) - saved.savedAt <= CACHE_MAX_AGE_MS && Array.isArray(saved.queries);
     if (!usable) { clearPersistedCache(options); return false; }
     const queries = limitQueries(saved.queries as Queries, options?.now ?? Date.now());
+    // Mark only the saved snapshots stale. The provider treats invalidateQueries as
+    // a real change (e.g. deletion) and discards inactive directories on that call.
+    for (const query of queries) query.state.isInvalidated = true;
     hydrate(client, { mutations: [], queries });
-    const hashes = new Set(queries.map(query => query.queryHash));
-    // Only the reads this call put in (a read that was already there is newer).
-    client.invalidateQueries({ refetchType: 'none', predicate: query => hashes.has(query.queryHash) && query.state.dataUpdatedAt > 0 });
-    for (const hash of hashes) restoredPending.add(hash);
+    for (const query of queries) restoredPending.add(query.queryHash);
     return queries.length > 0;
   } catch {
     clearPersistedCache(options);

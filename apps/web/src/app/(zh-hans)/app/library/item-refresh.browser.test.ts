@@ -210,10 +210,12 @@ it('remembers filters within a workspace visit only and drops deleted and refuse
     const dir=page.getByRole('region',{name:'全部资料'});
     const field=dir.getByLabel('搜索资料');
     const platform=dir.getByRole('button',{name:/^TikTok/});
+    await page.clock.install();
     await platform.click();
     await field.fill('旧题');
     const leave=async()=>{await page.evaluate('window.visit(false)');await ui(dir).toHaveCount(0);};
     await leave();
+    await page.clock.fastForward('06:00');
     await page.evaluate('window.visit(true)');
     await ui(field).toHaveValue('旧题',{timeout:1200});
     await ui(platform).toHaveAttribute('aria-pressed','true');

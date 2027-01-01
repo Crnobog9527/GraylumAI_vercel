@@ -17,6 +17,7 @@ import { isProfileArchivedError, PROFILE_ARCHIVE_TEXT } from '@/components/opc/p
 import { PROFILE_BUSINESSES_KEY } from '@/components/opc/profile-archive/profile-archive-api';
 import { mutationAffectsRuntimeChoices } from '@/lib/runtime-choices';
 import { clearPersistedCache, forgetInvalidatedRead, forgetRefusedRead, persistQueryCache, restoreQueryCache } from '@/lib/persisted-cache';
+import { rememberLibraryTrip } from '@/lib/library-trip';
 import { forgetDefaultBusiness } from '@/lib/workspace-business';
 import { readSessionUserIdSync } from '@/lib/session-user';
 import { SignedInShell } from '@/components/opc/signed-in-shell';
@@ -147,6 +148,7 @@ export default function Provider({ children }: { children: React.ReactNode }) {
         const user = session?.user?.id?.toLowerCase() ?? null;
         if (event === 'SIGNED_OUT' || (user && knownUser.current && user !== knownUser.current)) {
           forgetDefaultBusiness(knownUser.current);
+          rememberLibraryTrip();
           clearPersistedCache();
           // Pages that are open drop what they hold. A different user: the pages mount again (nothing in their state is the last user's);
           // signing out: the data goes but the pages stay, so a flow that signs out and then says "done" (erasure, password reset) keeps its place.

@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, FileText, Folder, Search } from 'lucide-react';
-import { useQueryClient } from '@tanstack/react-query';
+import { libraryTrip, rememberLibraryTrip } from '@/lib/library-trip';
 import { readSessionUserIdSync } from '@/lib/session-user';
 import { trpc } from '@/trpc/client';
 import { accountHasContent } from '@/lib/live-positioning';
@@ -64,14 +64,13 @@ function Directory({ businesses, choose, report, target, worksPending, worksFail
   // Only look up plan directions for the workspace business already present in this user's library.
   const current = target && new URL(target, 'https://local.invalid').searchParams.get('business');
   const businessId = businesses.find(b => b.businessId === current)?.businessId;
-  // Keep search terms in this signed-in tab only, outside the persisted query allowlist.
-  const client = useQueryClient();
-  const [last] = useState(() => owner ? client.getQueryData<{ query: string; platform: string }>(['libraryFilters', owner]) : undefined);
+  const [last] = useState(() => libraryTrip(owner));
   const [query, search] = useState(last?.query ?? '');
   const [platform, scope] = useState(last?.platform ?? '');
   useEffect(() => {
-    if (owner) client.setQueryData(['libraryFilters', owner], { query, platform });
-  }, [client, owner, query, platform]);
+    if (owner) rememberLibraryTrip({ owner, query, platform });
+    else if (!worksPending) rememberLibraryTrip();
+  }, [owner, query, platform, worksPending]);
   const plan = trpc.growth.summary.useQuery({ businessId: businessId ?? '' }, { enabled: !!businessId, retry: false });
   const facts = businessId && !plan.error && plan.data?.businessId === businessId ? plan.data : undefined;
   const slots = facts?.slots ?? [];
