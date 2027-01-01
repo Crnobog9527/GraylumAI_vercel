@@ -2,6 +2,7 @@
 'use client';
 
 import { AccountReads, useDelayedRefresh } from '../account-reads';
+import { Plan } from '../plan-reads';
 import { DayContext } from '../goal-canvas/today';
 import { useContext, useRef, useState } from 'react';
 import type { StartPreview, WorkStart } from '@repo/api/src/shared/growth';
@@ -19,6 +20,7 @@ const fresh = { staleTime: 0, gcTime: 0, retry: false } as const;
 
 function useCanvasIO(businessId: string): CanvasIO {
   const tasks = useContext(DayContext);
+  const plan = useContext(Plan);
   const {growth:utils,client} = trpc.useUtils();
   const library = client?.library;
   const change = trpc.growth.changeCanvas.useMutation({ retry: false });
@@ -66,7 +68,7 @@ function useCanvasIO(businessId: string): CanvasIO {
       // The new work must also be listed if the user skips the shortcut and goes straight to the directory.
       if (input.op === 'derive') await utils.summary.invalidate({ businessId });
       if (input.op === 'target' || input.op === 'confirm') refreshResults();
-      else if (input.op === 'save' && input.action !== 'edit') void tasks?.update();
+      else if (input.op === 'save' && input.action !== 'edit' && plan?.canRefreshDay()) void tasks?.update();
       return result;
     },
     resolve: input => resolve.mutateAsync(input),

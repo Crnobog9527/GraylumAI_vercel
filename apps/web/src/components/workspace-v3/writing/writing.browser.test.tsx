@@ -66,6 +66,10 @@ beforeAll(async () => {
       if (slotId !== 'first' || sessionStorage.work || selected !== platform) throw Error();
       sessionStorage.topic = title;
       sessionStorage.work = 'writing';
+      if (window.holdStart) {
+        window.refreshCapabilities({dayActorId:'u1', stamp:2});
+        await new Promise(resolve => { window.finishStart = resolve; });
+      }
       return { workItemId:'writing' };
     });
     trpc.growth.scheduleRead = query(() => ({events:[]}));
@@ -398,6 +402,36 @@ it.each([undefined, false, true])('only offers drafts with explicit calendar rea
     await page.evaluate('window.refreshCapabilities({calendarReady:' + ready + '})');
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await check(page.getByRole('button',{name:/ · 选作品$/})).toHaveCount(ready ? 1 : 0);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it.each([true,false])('handles a summary before the creation reply (left and returned: %s)', async left => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  try {
+    await page.goto(ORIGIN + '/app/workspace?business=' + account + '&tab=topics&platform=instagram&slot=first');
+    await page.getByLabel('定下选题').fill('薄荷分盆');
+    await page.evaluate('window.holdStart = true');
+    await page.getByRole('button',{name:'就做这条'}).click();
+    await page.waitForFunction('!!window.finishStart');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await check(page).toHaveURL(/tab=topics/);
+    if (left) {
+      await page.getByRole('button',{name:'返回选题目录'}).click();
+      await check(page).not.toHaveURL(/slot=first/);
+      await page.goBack();
+      await check(page).toHaveURL(/slot=first/);
+    }
+    await page.evaluate('window.finishStart()');
+    if (left) {
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await check(page).toHaveURL(/tab=topics.*slot=first/);
+      await check(page.getByRole('button',{name:'打开作品',exact:true})).toBeVisible();
+      expect(errors).toEqual([]);
+      return;
+    }
+    await check(page).toHaveURL(/tab=works.*slot=first/);
+    await check(page.getByRole('heading',{name:'薄荷分盆'})).toBeVisible();
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);

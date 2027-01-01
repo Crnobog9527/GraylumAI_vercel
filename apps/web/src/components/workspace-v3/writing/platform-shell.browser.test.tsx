@@ -96,11 +96,18 @@ const fixture = `
         if (window.holdReceipt) await new Promise(resolve => { window.releaseReceipt = resolve; });
         return row;
       }},
-      today:{query:async()=>({businessId,day:'2026-12-26',zone:'UTC',recorded:true,global:[0,0],selected:[0,0],simulated:[1,0],
+      today:{query:async()=>{
+        window.todayReads = (window.todayReads || 0) + 1;
+        if (window.dayOff) {
+          window.refusedDaily = true;
+          throw Error('GROWTH_OFF');
+        }
+        return {businessId,day:'2026-12-26',zone:'UTC',recorded:true,global:[0,0],selected:[0,0],simulated:[1,0],
         tasks:task ? [{slotId:task==='outside'?null:'${daySlot}',workId:'${dayWork}',taskKey:'draft',platforms:['x'],label:'今日新稿',
           stageId:task==='previous'?'old':task==='outside'?null:'stage',node:'final',simulated:false,status:'open',auto:'P1',manual:null}]
           : [{slotId:'old',workId:'old',taskKey:'attempt',publicationId:'old-receipt',platforms:['tiktok'],label:'核对成片',node:'publish',
-          simulated:true,canvasReceipt:true,status:'unknown',auto:'P1',manual:null}]})},
+          simulated:true,canvasReceipt:true,status:'unknown',auto:'P1',manual:null}]};
+      }},
       dayApply:{mutate:async p=>({day:p.day,op:p.op})}
     }},growth:{
       summary:{invalidate:async () => update()},
@@ -136,6 +143,7 @@ const fixture = `
         window.secondPlatform = false;
         return {targetId:'t'};
       }
+      if (command.op === 'save' && window.holdSave) await new Promise(resolve => { window.finishSave = resolve; });
       if (command.op === 'save' && command.workItemId === 'new') sessionStorage.body = command.fields.body;
       if (command.op === 'confirm') {
         if (sessionStorage.scenario === 'result') {
@@ -1006,3 +1014,37 @@ it.each([true,false])('preserves the active platform draft until leaving the wor
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 20000);
+
+it.each(['before', 'during', 'never'])('keeps other drafts on save when daily refresh is disabled %s', async timing => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  page.setDefaultTimeout(4000);
+  try {
+    await page.addInitScript(() => {
+      sessionStorage.dayTask = 'outside';
+      Reflect.set(window,'secondPlatform',true);
+    });
+    await page.goto(base + 'topics');
+    await page.getByLabel('今天的安排').getByText('今日新稿').click();
+    const body = page.getByRole('textbox', { name:'正文', exact:true });
+    await body.fill('平台草稿未存');
+    const scope = page.getByLabel('稿件范围');
+    await scope.getByRole('button',{name:/TikTok/}).click();
+    const reads = await page.evaluate<number>('window.todayReads');
+    const disable = () => page.evaluate('window.dayOff = true; window.refreshCapabilities({dayActorId:undefined, stamp:2})');
+    if (timing === 'before') await disable();
+    if (timing === 'during') await page.evaluate('window.holdSave = true');
+    await page.getByRole('button',{name:'另存一版',exact:true}).click();
+    if (timing === 'during') {
+      await page.waitForFunction('!!window.finishSave');
+      await disable();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await page.evaluate('window.finishSave()');
+    }
+    await ui(page.getByText('已另起草稿，原稿与确认不变。')).toBeVisible();
+    expect(await page.evaluate('window.refusedDaily')).toBeUndefined();
+    expect(await page.evaluate<number>('window.todayReads') > reads).toBe(timing === 'never');
+    await scope.getByRole('button',{name:/X ·/}).click();
+    await ui(body).toHaveValue('平台草稿未存');
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
