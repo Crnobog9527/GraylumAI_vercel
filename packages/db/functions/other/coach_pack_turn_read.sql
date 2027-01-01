@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION public.coach_pack_turn_read(p_actor_id uuid, p_sessio
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE work_brand uuid; since timestamptz := clock_timestamp() - make_interval(weeks => 52); brands jsonb; biz uuid := p_business_id;
+DECLARE goal_platform text; work_brand uuid; since timestamptz := clock_timestamp() - make_interval(weeks => 52); brands jsonb; biz uuid := p_business_id;
 BEGIN
  IF p_actor_id IS NULL OR p_session_id IS NULL THEN RAISE EXCEPTION 'COACH_PACK_TURN_READ_INVALID' USING ERRCODE='22023'; END IF;
  IF NOT EXISTS (SELECT 1 FROM runtime_sessions s WHERE s.id = p_session_id AND s.actor_id = p_actor_id
@@ -16,6 +16,21 @@ BEGIN
    OR EXISTS (SELECT 1 FROM account_erasure_requests r WHERE r.profile_id = p_actor_id) THEN
   RETURN jsonb_build_object('kind', 'unavailable', 'reason', 'source_deleted');
  END IF;
+ SELECT (s.start_payload#>>'{goal,businessId}')::uuid,nullif(s.start_payload#>>'{goal,view}','all')
+ INTO work_brand,goal_platform FROM runtime_sessions s WHERE s.actor_id=p_actor_id AND s.id=p_session_id AND s.start_payload?'goal';
+ IF FOUND AND NOT EXISTS (SELECT FROM opc_businesses b JOIN opc_accounts ac ON ac.business_id=b.id
+    JOIN runtime_sessions rs ON rs.chat_account_id=ac.project_id AND rs.id=p_session_id AND rs.actor_id=p_actor_id
+    JOIN artifact_projects cp ON cp.id=ac.project_id AND cp.actor_id=ac.actor_id AND cp.erased_at IS NULL AND cp.content_deleted_at IS NULL
+    WHERE b.id=work_brand AND b.actor_id=p_actor_id AND b.archived_at IS NULL AND b.erased_at IS NULL
+      AND ac.actor_id=p_actor_id AND ac.erased_at IS NULL AND (goal_platform IS NULL OR ac.platform=goal_platform)
+      AND EXISTS (SELECT FROM artifact_versions v JOIN artifact_projects ap ON ap.id=v.project_id AND ap.actor_id=p_actor_id
+       JOIN artifact_rounds ar ON ar.id=v.round_id AND ar.state='published'
+       JOIN opc_drafts d ON d.project_id=ap.id AND d.actor_id=p_actor_id
+       JOIN bill2_drafts bd ON bd.id=d.draft_id AND bd.actor_id=p_actor_id
+       JOIN runtime_sessions src ON src.id=d.session_id AND src.actor_id=p_actor_id
+       WHERE v.id=b.current_source_version_id AND v.erased_at IS NULL AND ap.erased_at IS NULL AND ap.content_deleted_at IS NULL
+        AND NOT bd.revoked AND src.content_deleted_at IS NULL AND src.erased_at IS NULL))
+ THEN RETURN jsonb_build_object('kind','unavailable','reason','source_deleted'); END IF;
  -- Resolve legacy, shared and platform work sessions again, including revoked positioning sources.
  IF EXISTS (SELECT FROM runtime_sessions s WHERE s.id=p_session_id AND s.actor_id=p_actor_id
    AND s.scope->>'kind'='work_item') THEN
@@ -24,6 +39,8 @@ BEGIN
   IF work_brand IS NULL THEN
    RETURN jsonb_build_object('kind','unavailable','reason','source_deleted');
   END IF;
+ END IF;
+ IF work_brand IS NOT NULL THEN
   IF biz IS NOT NULL AND biz<>work_brand THEN
    RETURN jsonb_build_object('kind','unavailable','reason','brand_not_found');
   END IF;
@@ -33,14 +50,14 @@ BEGIN
  IF biz IS NULL THEN
   SELECT coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'name', x.name) ORDER BY x.id), '[]') INTO brands FROM (
    SELECT DISTINCT b.id, b.name FROM opc_businesses b JOIN social_connections c ON c.business_id = b.id AND c.actor_id = p_actor_id
-    AND c.role = 'own' AND c.status IN ('connected', 'reauth_required', 'quarantined')
+    AND (goal_platform IS NULL OR c.platform=goal_platform) AND c.role = 'own' AND c.status IN ('connected', 'reauth_required', 'quarantined')
    WHERE b.actor_id = p_actor_id AND b.erased_at IS NULL AND b.archived_at IS NULL ORDER BY b.id LIMIT 20) x;
   IF jsonb_array_length(brands) = 0 THEN RETURN jsonb_build_object('kind', 'coach_review', 'status', 'no_brand'); END IF;
   IF jsonb_array_length(brands) > 1 THEN RETURN jsonb_build_object('kind', 'coach_brands', 'brands', brands); END IF;
   biz := (brands->0->>'id')::uuid;
  -- A named brand is checked on its own, so one beyond the listed twenty can still be read.
  ELSIF NOT EXISTS (SELECT 1 FROM opc_businesses b JOIN social_connections c ON c.business_id = b.id AND c.actor_id = p_actor_id
-    AND c.role = 'own' AND c.status IN ('connected', 'reauth_required', 'quarantined')
+    AND (goal_platform IS NULL OR c.platform=goal_platform) AND c.role = 'own' AND c.status IN ('connected', 'reauth_required', 'quarantined')
    WHERE b.id = biz AND b.actor_id = p_actor_id AND b.erased_at IS NULL AND b.archived_at IS NULL) THEN
   RETURN jsonb_build_object('kind', 'unavailable', 'reason', 'brand_not_found');
  END IF;
@@ -56,12 +73,12 @@ BEGIN
     CROSS JOIN unnest(ARRAY['summary','goal','positioning','audience','accountKit','content','roadmap','funnel']) k
    WHERE p.actor_id = p_actor_id AND p.business_id = biz AND x.d ? k),
   'accounts', coalesce((SELECT jsonb_agg(jsonb_build_object('projectId', o.project_id, 'platform', o.platform, 'stage', o.stage)
-    ORDER BY o.platform) FROM opc_accounts o WHERE o.actor_id = p_actor_id AND o.business_id = biz AND o.erased_at IS NULL), '[]'),
+    ORDER BY o.platform) FROM opc_accounts o WHERE o.actor_id = p_actor_id AND o.business_id = biz AND o.erased_at IS NULL AND (goal_platform IS NULL OR o.platform=goal_platform)), '[]'),
   'followers', coalesce((SELECT jsonb_agg(jsonb_build_object('connectionId', c.id, 'platform', c.platform, 'source', c.source,
     'points', (SELECT coalesce(jsonb_agg(jsonb_build_object('date', s.captured_on, 'value', s.metrics->'followers') ORDER BY s.captured_on), '[]')
      FROM social_metric_snapshots s WHERE s.actor_id = p_actor_id AND s.connection_id = c.id AND s.post_id IS NULL
       AND s.metrics ? 'followers' AND NOT ('followers' = ANY(s.missing_fields)))) ORDER BY c.platform)
-   FROM social_connections c WHERE c.actor_id = p_actor_id AND c.business_id = biz AND c.role = 'own'
+   FROM social_connections c WHERE c.actor_id = p_actor_id AND c.business_id = biz AND (goal_platform IS NULL OR c.platform=goal_platform) AND c.role = 'own'
     AND c.status IN ('connected', 'reauth_required', 'quarantined')), '[]'),
   'facts', coalesce((SELECT jsonb_agg(jsonb_build_object('postId', f.post_id, 'platform', f.platform, 'postedAt', f.posted_at,
     'source', sp.source, 'title', sp.title_excerpt, 'url', sp.post_url, 'pillarKey', f.pillar_key, 'pillarSource', f.pillar_source, 'formatTags', f.format_tags,
@@ -69,7 +86,7 @@ BEGIN
     'importCumulative', f.import_cumulative, 'importOn', f.import_on, 'missing', f.missing_fields) ORDER BY f.posted_at DESC)
    FROM (SELECT * FROM social_post_facts q WHERE q.actor_id = p_actor_id AND q.business_id = biz
     AND EXISTS (SELECT FROM social_posts p JOIN social_connections c ON c.id=p.connection_id AND c.actor_id=p_actor_id
-     WHERE p.actor_id=p_actor_id AND p.id=q.post_id AND c.business_id=biz AND c.role='own' AND NOT p.work_erased
+     WHERE p.actor_id=p_actor_id AND p.id=q.post_id AND c.business_id=biz AND (goal_platform IS NULL OR c.platform=goal_platform) AND c.role='own' AND NOT p.work_erased
      AND NOT EXISTS (SELECT FROM growth_publications gp WHERE gp.actor_id=p_actor_id AND gp.post_id=p.id AND gp.simulated))
     AND q.posted_at >= since
     ORDER BY q.posted_at DESC LIMIT 1500) f JOIN social_posts sp ON sp.id = f.post_id AND sp.actor_id = p_actor_id), '[]'),
@@ -77,7 +94,7 @@ BEGIN
     'title', sp.title_excerpt,
     'pillarKey', (SELECT f.pillar_key FROM social_post_facts f WHERE f.actor_id = p_actor_id AND f.post_id = sp.id))
     ORDER BY sp.posted_at DESC)
-   FROM social_posts sp JOIN social_connections c ON c.id = sp.connection_id AND c.actor_id = p_actor_id AND c.role = 'own'
+   FROM social_posts sp JOIN social_connections c ON c.id = sp.connection_id AND c.actor_id = p_actor_id AND (goal_platform IS NULL OR c.platform=goal_platform) AND c.role = 'own'
     AND c.business_id = biz
    -- pack_rows' LEFT JOIN, spelled as subselects (an outer join's ON does not hold the owner key for the free-read scan).
    WHERE sp.actor_id = p_actor_id AND NOT sp.work_erased
@@ -88,7 +105,7 @@ BEGIN
   'experiments', coalesce((SELECT jsonb_agg(to_jsonb(e) - 'actor_id' - 'business_id' || jsonb_build_object(
     'erasedMatch',e.status IN ('proposed','running','extended') AND EXISTS (
      SELECT FROM social_post_facts f JOIN social_posts p ON p.id=f.post_id AND p.actor_id=p_actor_id
-      JOIN social_connections c ON c.id=p.connection_id AND c.actor_id=p_actor_id AND c.role='own' AND c.business_id=biz
+      JOIN social_connections c ON c.id=p.connection_id AND c.actor_id=p_actor_id AND (goal_platform IS NULL OR c.platform=goal_platform) AND c.role='own' AND c.business_id=biz
      WHERE f.actor_id=p_actor_id AND f.business_id=biz AND p.work_erased
       AND NOT EXISTS (SELECT FROM growth_publications gp WHERE gp.actor_id=p_actor_id AND gp.post_id=p.id AND gp.simulated)
       AND f.posted_at >= (e.period_start::timestamp AT TIME ZONE 'UTC')
@@ -97,13 +114,14 @@ BEGIN
       AND (e.match->>'platform' IS NULL OR f.platform=e.match->>'platform')
       AND to_jsonb(f.format_tags) @> coalesce(e.match->'format_tags','[]'::jsonb))) ORDER BY e.created_at DESC)
    FROM (SELECT * FROM social_review_experiments q WHERE q.actor_id = p_actor_id AND q.business_id = biz
+    AND (goal_platform IS NULL OR q.match->>'platform'=goal_platform)
     ORDER BY q.created_at DESC LIMIT 100) e), '[]'),
   'diagnostics', coalesce((SELECT jsonb_agg(jsonb_build_object('id', d.id, 'postId', d.post_id, 'platform', d.platform,
     'source', d.source, 'rates', d.rates, 'openingText', d.opening_text, 'videoSeconds', d.video_seconds, 'dropSecond', d.drop_second,
     'capturedOn', d.captured_on, 'reviewRunId', d.review_run_id) ORDER BY d.captured_on DESC)
    FROM (SELECT * FROM social_post_diagnostics q WHERE q.actor_id = p_actor_id AND q.business_id = biz
     AND EXISTS (SELECT FROM social_posts p JOIN social_connections c ON c.id=p.connection_id AND c.actor_id=p_actor_id
-     WHERE p.actor_id=p_actor_id AND p.id=q.post_id AND c.business_id=biz AND c.role='own' AND NOT p.work_erased
+     WHERE p.actor_id=p_actor_id AND p.id=q.post_id AND c.business_id=biz AND (goal_platform IS NULL OR c.platform=goal_platform) AND c.role='own' AND NOT p.work_erased
      AND NOT EXISTS (SELECT FROM growth_publications gp WHERE gp.actor_id=p_actor_id AND gp.post_id=p.id AND gp.simulated))
     AND q.captured_on >= (since AT TIME ZONE 'UTC')::date ORDER BY q.captured_on DESC LIMIT 30) d), '[]')));
 END $function$;

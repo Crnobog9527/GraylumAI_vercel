@@ -37,7 +37,7 @@ BEGIN
    (SELECT max(greatest(t.opened_at,t.closed_at)) FROM turns t WHERE t.session_id=s.id AND t.actor_id=p_actor_id),
    (SELECT max(m.created_at) FROM session_messages m WHERE m.session_id=s.id AND m.visible AND m.deleted_at IS NULL)) AS last_activity
  ) activity
- WHERE s.actor_id=p_actor_id AND s.erased_at IS NULL AND s.content_deleted_at IS NULL
+ WHERE s.actor_id=p_actor_id AND NOT s.start_payload?'goal' AND s.erased_at IS NULL AND s.content_deleted_at IS NULL
   AND s.scope->>'kind'='positioning_draft'
   AND NOT EXISTS (SELECT 1 FROM opc_drafts d WHERE d.session_id=s.id)
   AND NOT EXISTS (SELECT 1 FROM opc_topic_workspaces t WHERE t.session_id=s.id)

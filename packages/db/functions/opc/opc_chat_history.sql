@@ -19,7 +19,7 @@ BEGIN
   LEFT JOIN opc_topic_workspaces t ON t.session_id=s.id AND t.actor_id=p_actor_id AND t.erased_at IS NULL
   LEFT JOIN opc_drafts d ON d.session_id=s.id AND d.actor_id=p_actor_id
   LEFT JOIN runtime_session_names n ON n.session_id=s.id AND n.actor_id=p_actor_id
-  WHERE s.actor_id=p_actor_id AND s.content_deleted_at IS NULL AND s.erased_at IS NULL
+  WHERE s.actor_id=p_actor_id AND NOT s.start_payload?'goal' AND s.content_deleted_at IS NULL AND s.erased_at IS NULL
    AND (s.scope->>'kind' IN ('work_item','positioning_draft') OR (s.scope->>'kind'='positioning_topic' AND t.session_id IS NOT NULL))
    AND (p_search IS NOT NULL OR d.session_id IS NULL OR s.chat_archived)
    AND (s.chat_account_id IS NULL OR EXISTS(SELECT 1 FROM opc_accounts a

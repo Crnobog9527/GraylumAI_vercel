@@ -32,7 +32,7 @@ BEGIN
   THEN RAISE EXCEPTION 'OPC_TOPIC_SKILL_MISSING'; END IF;
  IF sid IS NULL THEN sid:=(opc_account_chat_start(a,request,account_id)->>'sessionId')::uuid; END IF;
  SELECT * INTO s FROM runtime_sessions WHERE id=sid AND actor_id=a FOR UPDATE;
- IF s.id IS NULL OR s.content_deleted_at IS NOT NULL OR s.erased_at IS NOT NULL OR s.scope->>'kind' IS DISTINCT FROM 'positioning_draft' OR s.scope?'workItemId'
+ IF s.id IS NULL OR s.start_payload?'goal' OR s.content_deleted_at IS NOT NULL OR s.erased_at IS NOT NULL OR s.scope->>'kind' IS DISTINCT FROM 'positioning_draft' OR s.scope?'workItemId'
   OR (s.chat_account_id IS NOT NULL AND s.chat_account_id<>account_id)
   OR EXISTS(SELECT FROM opc_drafts WHERE session_id=sid)
   OR NOT coalesce(bill2_scope_allowed(a,s.scope),false) THEN RAISE EXCEPTION 'OPC_DENIED'; END IF;

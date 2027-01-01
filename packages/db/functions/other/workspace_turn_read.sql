@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION public.workspace_turn_read(p_actor_id uuid, p_session
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE sc jsonb; scoped_source uuid; q text := coalesce(p_query, ''); entries jsonb; entry jsonb; body text; version_id uuid; item_id uuid; bench_session uuid;
+DECLARE goal_platform text; work_brand uuid; sc jsonb; scoped_source uuid; q text := coalesce(p_query, ''); entries jsonb; entry jsonb; body text; version_id uuid; item_id uuid; bench_session uuid;
   cap integer := 4000; produced jsonb; strategy jsonb; fit jsonb; profile jsonb;
 BEGIN
  IF p_actor_id IS NULL OR p_session_id IS NULL OR octet_length(q) > 400 OR p_allowed IS NULL OR cardinality(p_allowed) > 200 THEN
@@ -21,6 +21,21 @@ BEGIN
   RETURN jsonb_build_object('kind', 'unavailable', 'reason', 'source_deleted');
  END IF;
 
+ SELECT (s.start_payload#>>'{goal,businessId}')::uuid,nullif(s.start_payload#>>'{goal,view}','all')
+ INTO work_brand,goal_platform FROM runtime_sessions s WHERE s.actor_id=p_actor_id AND s.id=p_session_id AND s.start_payload?'goal';
+ IF FOUND AND NOT EXISTS (SELECT FROM opc_businesses b JOIN opc_accounts ac ON ac.business_id=b.id
+    JOIN runtime_sessions rs ON rs.chat_account_id=ac.project_id AND rs.id=p_session_id AND rs.actor_id=p_actor_id
+    JOIN artifact_projects cp ON cp.id=ac.project_id AND cp.actor_id=ac.actor_id AND cp.erased_at IS NULL AND cp.content_deleted_at IS NULL
+    WHERE b.id=work_brand AND b.actor_id=p_actor_id AND b.archived_at IS NULL AND b.erased_at IS NULL
+      AND ac.actor_id=p_actor_id AND ac.erased_at IS NULL AND (goal_platform IS NULL OR ac.platform=goal_platform)
+      AND EXISTS (SELECT FROM artifact_versions v JOIN artifact_projects ap ON ap.id=v.project_id AND ap.actor_id=p_actor_id
+       JOIN artifact_rounds ar ON ar.id=v.round_id AND ar.state='published'
+       JOIN opc_drafts d ON d.project_id=ap.id AND d.actor_id=p_actor_id
+       JOIN bill2_drafts bd ON bd.id=d.draft_id AND bd.actor_id=p_actor_id
+       JOIN runtime_sessions src ON src.id=d.session_id AND src.actor_id=p_actor_id
+       WHERE v.id=b.current_source_version_id AND v.erased_at IS NULL AND ap.erased_at IS NULL AND ap.content_deleted_at IS NULL
+        AND NOT bd.revoked AND src.content_deleted_at IS NULL AND src.erased_at IS NULL))
+ THEN RETURN jsonb_build_object('kind','unavailable','reason','source_deleted'); END IF;
  SELECT scope INTO sc FROM runtime_sessions WHERE id=p_session_id AND actor_id=p_actor_id;
  IF sc?'audience' THEN
   scoped_source:=growth_session_read_source(p_actor_id,p_session_id);
@@ -44,6 +59,7 @@ BEGIN
      || 'this week, 30-day plan and metrics, monetization, audience, benchmarks, assumptions.')) END entry
   FROM opc_businesses b JOIN artifact_versions v ON v.id = b.current_source_version_id
   WHERE b.actor_id = p_actor_id AND b.erased_at IS NULL AND b.current_source_version_id = ANY(p_allowed)
+   AND (work_brand IS NULL OR b.id=work_brand)
   UNION ALL
   SELECT 1, s.session_id::text, jsonb_build_object('id', s.session_id, 'kind', 'benchmarks', 'name', b.name, 'sessionId', s.session_id,
     'accounts', s.accounts, 'qualified', s.qualified, 'fetchedAt', s.fetched_at, 'sourceVersionId', b.current_source_version_id,
@@ -54,14 +70,16 @@ BEGIN
     AND d.project_id = (SELECT cv.project_id FROM artifact_versions cv WHERE cv.id = b.current_source_version_id)
    JOIN runtime_sessions rs ON rs.id = d.session_id AND rs.actor_id = p_actor_id AND rs.content_deleted_at IS NULL AND rs.erased_at IS NULL
    JOIN research_benchmarks rb ON rb.session_id = d.session_id AND rb.actor_id = p_actor_id
-   WHERE db.business_id = b.id AND rb.turn_id IS NOT NULL
+   WHERE db.business_id = b.id AND rb.turn_id IS NOT NULL AND (goal_platform IS NULL OR rb.platform=goal_platform)
    GROUP BY d.session_id ORDER BY max(rb.fetched_at) DESC, d.session_id LIMIT 1) s
   WHERE b.actor_id = p_actor_id AND b.erased_at IS NULL AND b.current_source_version_id = ANY(p_allowed)
+   AND (work_brand IS NULL OR b.id=work_brand)
   UNION ALL
   SELECT 2, ac.project_id::text, jsonb_build_object('id', ac.project_id, 'kind', 'strategy', 'platform', ac.platform,
     'account', coalesce((SELECT u.display_name FROM opc_account_ui u WHERE u.actor_id = p_actor_id AND u.account_project_id = ac.project_id),
      ac.account_key), 'sourceVersionId', ac.source_version_id)
-  FROM opc_accounts ac WHERE ac.actor_id = p_actor_id AND ac.source_version_id = ANY(p_allowed)
+  FROM opc_accounts ac WHERE ac.actor_id = p_actor_id AND (work_brand IS NULL OR (ac.business_id=work_brand AND ac.erased_at IS NULL))
+   AND (goal_platform IS NULL OR ac.platform=goal_platform) AND ac.source_version_id = ANY(p_allowed)
    AND (NOT (sc?'audience') OR ac.project_id::text=sc->>'accountProjectId')
   UNION ALL
   SELECT 2, i.work_item_id::text, jsonb_build_object('id', i.work_item_id, 'kind', 'topic', 'platform', ac.platform,
@@ -70,7 +88,8 @@ BEGIN
     'sourceVersionId', i.source_version_id)
   FROM opc_items i JOIN opc_accounts ac ON ac.project_id = i.account_project_id
   JOIN artifact_projects p ON p.id = i.work_item_id AND p.actor_id = p_actor_id
-  WHERE ac.actor_id = p_actor_id AND i.source_version_id = ANY(p_allowed)
+  WHERE ac.actor_id = p_actor_id AND (work_brand IS NULL OR (ac.business_id=work_brand AND ac.erased_at IS NULL))
+   AND (goal_platform IS NULL OR ac.platform=goal_platform) AND i.source_version_id = ANY(p_allowed)
    AND NOT (sc?'audience')
   ORDER BY rank, id LIMIT 40
  ) x;
@@ -104,7 +123,7 @@ BEGIN
     ORDER BY b.qualified DESC, b.followers DESC NULLS LAST, b.platform, b.account), '[]'::jsonb)::text INTO body
   FROM (SELECT rb.* FROM research_benchmarks rb
     WHERE rb.actor_id = p_actor_id AND rb.session_id = bench_session
-      AND rb.turn_id IS NOT NULL
+      AND rb.turn_id IS NOT NULL AND (goal_platform IS NULL OR rb.platform=goal_platform)
     ORDER BY rb.qualified DESC, rb.followers DESC NULLS LAST, rb.platform, rb.account LIMIT 30) b;
   cap := 8000;
   entry := entry - 'accounts' - 'qualified' - 'fetchedAt';

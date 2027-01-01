@@ -56,7 +56,8 @@ const namesDroppedPrepare = file => !REFUSALS.test(file) && OLD_OBJECTS.test(rea
 // Historical monitor migrations also overwrite these turn functions. Find the last full
 // definition of each in migration order, including when a provisional number is replaced.
 function latestTurnDefinitions(files) {
-  const missing = new Set(['turn_close', 'turn_resume_read', 'turn_call_record', 'opening_grant_remember']);
+  const missing = new Set(['turn_close', 'turn_resume_read', 'turn_call_record', 'opening_grant_remember',
+    'coach_pack_turn_read', 'posts_turn_read']);
   const latest = new Set();
   for (const file of files.toReversed()) {
     const sql = readFileSync(resolve(import.meta.dirname, '../../migrations', file), 'utf8');

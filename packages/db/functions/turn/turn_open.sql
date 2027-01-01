@@ -69,6 +69,26 @@ BEGIN
   ELSE
     SELECT * INTO s FROM runtime_sessions WHERE id = p_session_id AND actor_id = p_actor_id FOR UPDATE;
     IF s.id IS NULL THEN RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501'; END IF;
+    -- Goal coaches are never general chats. Scope comes from the saved session, also on replay.
+    IF s.start_payload?'goal' OR p_policy?'goalCoach' THEN
+      IF p_kind IS DISTINCT FROM 'chat' OR s.chat_account_id IS NULL OR NOT s.start_payload?'goal'
+        OR s.start_payload->'goal' IS DISTINCT FROM p_policy->'goalCoach'
+      THEN RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501'; END IF;
+      PERFORM 1 FROM opc_accounts ac JOIN opc_businesses b ON b.id=ac.business_id
+        WHERE ac.project_id=s.chat_account_id AND ac.actor_id=p_actor_id AND b.actor_id=p_actor_id
+          AND EXISTS (SELECT FROM artifact_projects cp WHERE cp.id=ac.project_id AND cp.actor_id=p_actor_id
+            AND cp.erased_at IS NULL AND cp.content_deleted_at IS NULL)
+          AND b.id=(s.start_payload#>>'{goal,businessId}')::uuid AND (s.start_payload#>>'{goal,view}' IN ('all',ac.platform))
+          AND EXISTS (SELECT FROM artifact_versions v JOIN artifact_projects ap ON ap.id=v.project_id
+             JOIN artifact_rounds ar ON ar.id=v.round_id AND ar.state='published'
+             WHERE v.id=b.current_source_version_id AND v.erased_at IS NULL AND ap.actor_id=p_actor_id AND ap.erased_at IS NULL AND ap.content_deleted_at IS NULL
+               AND EXISTS (SELECT FROM opc_drafts d JOIN bill2_drafts bd ON bd.id=d.draft_id
+                  JOIN runtime_sessions src ON src.id=d.session_id AND src.actor_id=p_actor_id
+                  WHERE d.project_id=ap.id AND d.actor_id=p_actor_id AND NOT bd.revoked
+                    AND src.content_deleted_at IS NULL AND src.erased_at IS NULL))
+          AND ac.erased_at IS NULL AND b.erased_at IS NULL AND b.archived_at IS NULL;
+      IF NOT FOUND THEN RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501'; END IF;
+    END IF;
     -- Before both replay and fresh admission. Neither the browser workItem hint nor a previously valid stamp
     -- authorizes a revoked source. This adds no business lock and reads at most three source sessions.
     IF s.work_mapping_closed THEN RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501'; END IF;
@@ -111,7 +131,7 @@ BEGIN
     END IF;
     -- Account chats retain their ordinary billing scope. The profile lock serializes admission
     -- with opc_business_archive. Guard every new turn (including resume) before any reserve.
-    IF s.chat_account_id IS NOT NULL THEN
+    IF s.chat_account_id IS NOT NULL AND NOT s.start_payload?'goal' THEN
       SELECT b.archived_at IS NOT NULL INTO account_archived
         FROM opc_accounts ac JOIN opc_businesses b ON b.id=ac.business_id
         WHERE ac.project_id=s.chat_account_id AND ac.actor_id=p_actor_id AND b.actor_id=p_actor_id

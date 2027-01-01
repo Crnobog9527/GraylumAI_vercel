@@ -17,6 +17,21 @@ BEGIN
   SELECT * INTO s FROM runtime_sessions WHERE id = p_session_id AND actor_id = p_actor_id;
   IF s.id IS NULL THEN RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501'; END IF;
   IF s.content_deleted_at IS NOT NULL OR s.erased_at IS NOT NULL THEN RAISE EXCEPTION 'TURN_SESSION_ERASED' USING ERRCODE='42501'; END IF;
+  IF s.start_payload?'goal' AND (EXISTS (SELECT FROM account_erasure_requests WHERE profile_id=p_actor_id)
+    OR NOT EXISTS (SELECT FROM opc_accounts ac JOIN opc_businesses b ON b.id=ac.business_id
+      WHERE ac.actor_id=p_actor_id AND ac.project_id=s.chat_account_id AND b.actor_id=p_actor_id
+        AND EXISTS (SELECT FROM artifact_projects cp WHERE cp.id=ac.project_id AND cp.actor_id=p_actor_id
+            AND cp.erased_at IS NULL AND cp.content_deleted_at IS NULL)
+          AND b.id=(s.start_payload#>>'{goal,businessId}')::uuid AND (s.start_payload#>>'{goal,view}' IN ('all',ac.platform))
+        AND ac.erased_at IS NULL AND b.erased_at IS NULL AND b.archived_at IS NULL
+        AND EXISTS (SELECT FROM artifact_versions v JOIN artifact_projects ap ON ap.id=v.project_id
+          JOIN artifact_rounds ar ON ar.id=v.round_id AND ar.state='published'
+          WHERE v.id=b.current_source_version_id AND v.erased_at IS NULL AND ap.actor_id=p_actor_id AND ap.erased_at IS NULL AND ap.content_deleted_at IS NULL
+            AND EXISTS (SELECT FROM opc_drafts d JOIN bill2_drafts bd ON bd.id=d.draft_id
+                  JOIN runtime_sessions src ON src.id=d.session_id AND src.actor_id=p_actor_id
+                  WHERE d.project_id=ap.id AND d.actor_id=p_actor_id AND NOT bd.revoked
+                    AND src.content_deleted_at IS NULL AND src.erased_at IS NULL)) ))
+  THEN RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501'; END IF;
   -- The conversation's whole scope is session_view_allowed, called first by Node (view.ts); a draft revoked since then is refused
   -- here, in the same snapshot as the messages.
   IF s.scope->>'kind' = 'positioning_draft' AND NOT (turn_mentor_draft_allowed(p_actor_id, (s.scope->>'draftId')::uuid)
@@ -26,7 +41,8 @@ BEGIN
   IF s.active_turn_id IS NOT NULL THEN SELECT * INTO a FROM turns WHERE actor_id = p_actor_id AND id = s.active_turn_id; END IF;
   SELECT * INTO l FROM turns WHERE session_id = p_session_id AND actor_id = p_actor_id AND state = 'closed'
     ORDER BY opened_at DESC LIMIT 1;
-  RETURN jsonb_build_object(
+  RETURN (CASE WHEN s.start_payload?'goal' THEN jsonb_build_object('goal',s.start_payload->'goal') ELSE '{}'::jsonb END)
+   || jsonb_build_object(
     'activeTurn', CASE WHEN a.id IS NULL THEN NULL ELSE jsonb_build_object('turnId', a.id, 'kind', a.kind, 'state', a.state,
       'pauseReason', a.pause_reason, 'openedAt', a.opened_at, 'updatedAt', a.updated_at) END,
     'lastTurn', CASE WHEN l.id IS NULL THEN NULL ELSE jsonb_build_object('turnId', l.id, 'kind', l.kind, 'closeKind', l.close_kind,
