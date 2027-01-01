@@ -2,7 +2,7 @@
 import type { GoalView } from '../../shared/coachScope';
 import { goalContext, goalRule } from './goalCoach';
 import { quoteTurn } from './quoteChatTurn';
-import { extractScreenshots, visibleLength } from '../publishMonitor/coach/screenshots';
+import { DIAG_MARK, extractScreenshots, visibleLength } from '../publishMonitor/coach/screenshots';
 import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
@@ -185,7 +185,7 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
   if (deps.tools && !continuing) {
     try {
       tools = await prepareChatTools({ admin, read: deps.clients.read, configuration,
-        tools: goal ? { ...deps.tools, minutes: false, images: undefined } : deps.tools, actorId: input.actorId,
+        tools: goal ? { ...deps.tools, minutes: false, images: undefined, readOnlyPosts: true } : deps.tools, actorId: input.actorId,
         sessionId: input.sessionId, ...(input.chosen ? { chosen: input.chosen } : {}),
         ...(work ? { pin: { moduleId: work.moduleId, skillId: work.skillId, revisionId: work.revisionId } } : {}),
         requiredBytes, interactiveBytes, quotedBytes: quote.inputLimit, modelMultiplier: quote.multiplier,
@@ -394,7 +394,7 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
           holding = false;
         }
         // A coach reply may end with the hidden coach_diag block: nothing from its start on is shown.
-        const shown = tools?.coachCapture ? visibleLength(reply) : reply.length;
+        const shown = goal || tools?.coachCapture ? visibleLength(reply) : reply.length;
         if (shown > sentChars) { emit({ type: 'text', delta: reply.slice(sentChars, shown) }); sentChars = shown; }
       },
       exchange: async (_sequence, body, onChunk) => {
@@ -413,8 +413,9 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
     markStage('model');
     const full = output || reply;
     // The numbers the coach read from screenshots: the block is cut from what is saved and shown, its checked items go to the close.
-    const captured = tools?.coachCapture ? extractScreenshots(full) : null;
-    const drafted = captured ? captured.body : full;
+    // Even unsolicited blocks on goal turns (including continuations with no tools) stay out of messages and settlement.
+    const captured = !goal && tools?.coachCapture ? extractScreenshots(full) : null;
+    const drafted = goal ? full.split(DIAG_MARK, 1)[0]!.trimEnd() : captured?.body ?? full;
     // The fallback refusal: never shown or saved; Graylum bears the model cost (the stop-loss still counts it).
     if (fallback && isPositioningRefusal(drafted)) {
       await close('failed', { refundAll: true, failureCode: 'positioning_required' });
@@ -438,7 +439,7 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
     // The page reads the photos again on the result: they are uploaded first (they started before the model call).
     await photos.pending;
     // The held-back tail of a reply that has a hidden block (a lone backtick the stream could not yet tell from its start) goes out now.
-    if (captured && answer.length > sentChars && answer.startsWith(reply.slice(0, sentChars))) emit({ type: 'text', delta: answer.slice(sentChars) });
+    if ((goal || captured) && answer.length > sentChars && answer.startsWith(reply.slice(0, sentChars))) emit({ type: 'text', delta: answer.slice(sentChars) });
     emit({ type: 'result', turnId: opened.turnId, body: answer, chargedCredits: closed.chargedCredits, settlement: closed.settlement, ...revisedEvent });
   } catch (error) {
     const thrown = stopped ? stopped.code : error instanceof TurnStop ? error.code : error instanceof TurnDatabaseError ? error.code : 'TURN_FAILED';

@@ -126,12 +126,12 @@ type OnClose = (args: Record<string, unknown>, send: () => RpcAnswer) => RpcAnsw
 const LOST: Awaited<RpcAnswer> = { data: null, error: { message: 'TypeError: fetch failed' } };
 async function turn(input: { actor: string; session: string; text: string; transport: typeof fetch; gate?: PositioningClassifier;
   onEvent?: (event: TurnEvent) => void; newWork?: NewWork; images?: string[]; requestId?: string; slots?: CounterStore; onClose?: OnClose;
-  continueOf?: number; workItem?: boolean; goal?: import('../../shared/coachScope').GoalView }) {
+  continueOf?: number; workItem?: boolean; tools?: ChatDeps['tools']; goal?: import('../../shared/coachScope').GoalView }) {
   const { admin, calls } = countingAdmin(), events: TurnEvent[] = [];
   const direct = turnClients(admin), { onClose } = input;
   const clients = onClose ? { ...direct, write: { rpc: (name: string, args: Record<string, unknown>) => name === 'turn_close'
     ? onClose(args, () => direct.write.rpc(name, args)) : direct.write.rpc(name, args) } as unknown as typeof direct.write } : direct;
-  await withCatalogRequest(() => runChatTurn({ admin, clients, slots: input.slots ?? slots, transport: input.transport,
+  await withCatalogRequest(() => runChatTurn({ admin, clients, tools: input.tools, slots: input.slots ?? slots, transport: input.transport,
     gate: { classify: input.gate ?? allowGate }, newWork: input.newWork ?? { message: admit, calls: admit } },
   { actorId: input.actor, sessionId: input.session, requestId: input.requestId ?? randomUUID(), text: input.text,
     ...(input.images ? { images: input.images } : {}), ...(input.continueOf ? { continueOf: input.continueOf } : {}),
@@ -1291,5 +1291,49 @@ it('RUNTIME: revoking goal access while paused refunds the original hold without
     expect(events).toEqual([{ type:'error',code:'TURN_SESSION_DENIED' }]);
     expect(transport).not.toHaveBeenCalled();
     expect(Number(await balance())).toBe(12);
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it('RUNTIME: goal advice strips streamed diagnosis blocks without changing posts, ordinary chat can capture them', async () => {
+  const { actor, session } = await setup();
+  const { business } = await workItem(actor), other = await workItem(actor);
+  const post = randomUUID(), connection = randomUUID();
+  await db.query("update opc_accounts set platform=case when business_id=$2 then 'instagram' else 'youtube' end where actor_id=$1",
+    [actor, business]);
+  await db.query(`insert into social_connections(id,actor_id,business_id,account_project_id,role,source,platform,status,consent_read)
+    select $1,actor_id,business_id,project_id,'own','manual',platform,'connected',true from opc_accounts where business_id=$2`,
+    [connection, other.business]);
+  await db.query(`insert into social_posts(id,actor_id,connection_id,source,platform_post_id,posted_at)
+    values($1,$2,$3,'manual','test-post',now())`, [post,actor,connection]);
+  const diagnostics = async () => (await db.query('select rates from social_post_diagnostics where post_id=$1',[post])).rows;
+  const tools: ChatDeps['tools'] = { workspace: async () => ({ sources:[], strategy:false,
+    posts:{windowDays:30,benchmarks:false,review:true,coach:true} }) };
+  const goal = { businessId:business, view:'instagram' } as const;
+  const coach = (await db.query("select goal_coach_session($1,$2,$3,'instagram',true) id",[actor,randomUUID(),business])).rows[0].id;
+  await db.query("insert into system_settings(key,value) values('workspace_v3',$1) on conflict(key) do update set value=excluded.value",
+    [JSON.stringify({version:1, enabled:true, userIds:[actor]})]);
+  const bodies: string[] = [];
+  const transport: typeof fetch = async (_,init) => {
+    bodies.push(String(init?.body));
+    return sse('gen-diag-'+bodies.length, ['Advice only.\n``','`coach_diag\n',
+      JSON.stringify({items:[{post_id:post,rates:{bounce_2s:0.1}}]}),'\n```']);
+  };
+  for (const [key,value] of Object.entries({ NODE_ENV:'development', SIM_KEEP_COMPILED:'1', WORKSPACE_GOAL_COACH:'1',
+    SIM_ORIGIN:'http://127.0.0.1:5011', NEXT_PUBLIC_APP_URL:'http://127.0.0.1:5012', NEXT_PUBLIC_SUPABASE_URL:process.env.V3_LOCAL_REST! }))
+    vi.stubEnv(key,value);
+  try {
+    const ask = async (target:boolean) => {
+      const { events } = await turn({ actor, session:target?coach:session, transport, tools, text:'Review this', ...(target?{goal}:{}) });
+      expect(events.at(-1),JSON.stringify(events)).toMatchObject({type:'result',body:'Advice only.'});
+      expect(JSON.stringify(events)).not.toMatch(/coach_diag|bounce_2s/);
+    };
+    await ask(true);
+    expect(await diagnostics()).toEqual([]);
+    expect(bodies[0]).not.toContain('coach_diag');
+    const view = (await db.query('select turn_session_view($1,$2) v',[actor,coach])).rows[0].v;
+    expect(view.messages.at(-1).content).toBe('Advice only.');
+    await ask(false);
+    expect(bodies[1]).toContain('coach_diag');
+    expect(await diagnostics()).toEqual([{ rates:{bounce_2s:0.1} }]);
   } finally { vi.unstubAllEnvs(); }
 });
