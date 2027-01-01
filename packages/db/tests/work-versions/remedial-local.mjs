@@ -311,24 +311,13 @@ export async function run(db){
       {id:randomUUID(),title:'旧计划',brief:'按已确认定位取材',day:f.day,platform:'x',account:ac.account,contentType:'article'}]));
     const [{workItemId}]=await rpc(db,'opc_handoff_b1',a,f.draft,randomUUID(),planId,JSON.stringify([
       {platform:'x',account:ac.account,expectedRevision:ac.revision}]));
-    const preview=()=>rpc(db,'growth_legacy_preview',a,b,workItemId);
-    const before=await preview();
-    assert.equal(before.reason,null);
-    await db.query(`insert into opc_publication_ui(actor_id,work_item_id,planned_date) values($1,$2,$3)
-      on conflict(actor_id,work_item_id) do update set planned_date=excluded.planned_date`,[a,workItemId,f.day]);
-    const dated=await preview();
     const conn=randomUUID();
     await db.query(`insert into social_connections(id,actor_id,business_id,account_project_id,platform,role,source,status,profile_ref)
       values($1,$2,$3,$4,'x','own','manual','connected',$5)`,[conn,a,b,f.x,'ref-'+conn]);
     const post=await one(`insert into social_posts(actor_id,connection_id,source,platform_post_id,post_url,posted_at)
       values($1,$2,'manual','p1','https://example.com/p1',now()) returning id`,a,conn);
     await rpc(db,'publish_monitor_link_post',a,post.id,workItemId);
-    const current=await preview();
-    assert.equal(current.reason,'history-locked');
-    assert.equal(dated.plannedDate,f.day);
-    assert.notEqual(before.previewHash,dated.previewHash);
     assert.equal(await rpc(db,'growth_target_locked',workItemId,'x'),true);
-    for(const {previewHash} of [before,dated,current])await denied(()=>write('map_direct',{workItemId,confirmed:true,previewHash}),/GROWTH_VERSION_CONFLICT/);
   });
   assert.deepEqual(failures,[]);
 }

@@ -28,7 +28,7 @@ export const SHARED_WRITES = [
   'growth_request_cancel(uuid,jsonb)', 'growth_resolve_target(uuid,jsonb)', 'library_grant_write(uuid,jsonb)',
   'voice_selection_apply(uuid,jsonb)',
 ];
-// Not opened: the next client retires both.
+// Removed by 0619. Neither may come back, opened or not.
 export const RETIRED = ['growth_legacy_preview(uuid,uuid,uuid)', 'growth_map_direct(uuid,jsonb)'];
 export const OPENED = [...READS, ...WRITES, ...SHARED_WRITES];
 export const ROLES = ['anon', 'authenticated', 'service_role'];

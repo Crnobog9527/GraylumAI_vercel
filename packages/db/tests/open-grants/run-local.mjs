@@ -40,7 +40,8 @@ try {
   await db.query(open);
   await db.query(open);
   assert.deepEqual(await access(), opened);
-  await checkAccess(db, [...OPENED, ...RETIRED].map(fn));
+  await checkAccess(db, OPENED.map(fn));
+  assert.deepEqual((await db.query("select proname from pg_proc where pronamespace='public'::regnamespace and proname=any($1)", [RETIRED.map(fn)])).rows, []);
   const families = await db.query(`select proname from pg_proc where pronamespace='public'::regnamespace
     and proname ~ '^(growth_(plan|day|schedule|target|platform|work|position_lock)|library_(grant|set_scope)|voice_selection)'
     and proname not in ('growth_work_copy')`);

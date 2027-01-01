@@ -1,8 +1,8 @@
--- Open the finished workspace paths to the server. Until now 0598-0613 kept these entry points revoked on purpose.
+-- Open the finished workspace paths to the server. Until now 0598-0619 kept these entry points revoked on purpose.
 -- EXECUTE for service_role on 38 exact signatures. No table, internal helper, PUBLIC, anon or authenticated access.
 -- Each function verifies the actor, the brand and the ownership itself; the packages/db/tests/open-grants suite keeps the
 -- allow and deny lists exact. The host switches in firstLoopAccess.ts stay closed, so this alone opens no page.
--- Left closed: growth_legacy_preview and growth_map_direct. The next client retires both, so this applies before or after it.
+-- Requires 0619, which removed growth_legacy_preview and growth_map_direct; neither is listed.
 -- Submitted attempts open as one group. For a removed work their owner still sees the state and can cancel or settle it,
 -- but gets no text and cannot submit again. growth_resolve_target serves simulated submissions only. When real publishing
 -- arrives, a server processor must write the result; a member reporting it must not be reused for that.

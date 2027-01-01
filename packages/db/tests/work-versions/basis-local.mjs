@@ -51,7 +51,7 @@ export async function run(db){
   await assert.rejects(rpc(db,'growth_basis_detail',a,{...detail,targetId:null}),/GROWTH_VERSION_CONFLICT/);
   await assert.rejects(rpc(db,'growth_basis_detail',randomUUID(),detail),/GROWTH_NOT_FOUND/);
   await checkAccess(db,['growth_basis_detail','growth_shared_basis','growth_target_preparation','growth_refresh_material','growth_basis_fields',
-    'growth_map_direct','growth_request_cancel','growth_resolve_target','growth_platform_save','growth_attempts','growth_derive_work']);
+    'growth_request_cancel','growth_resolve_target','growth_platform_save','growth_attempts','growth_derive_work']);
   const stale=await command('tiktok');
   await db.query("update profiles set membership_level='free' where id=$1",[a]);
   assert.deepEqual(await rpc(db,'growth_basis_detail',a,detail),diff);

@@ -14,6 +14,7 @@ import { httpLink } from '@trpc/client';
 import { trpc } from '@/trpc/client';
 import { AccountReads, useAccountReads } from '@/components/workspace-v3/account-reads';
 import { PositionEdits } from '@/components/workspace-v3/position-start/edits';
+import { GoalTargetProvider } from '@/components/workspace-v3/position-start/goal-target';
 import { PositionStart } from '@/components/workspace-v3/position-start';
 import workspace from '@/components/workspace-v3/workspace-v3.module.css';
 import { GoalCanvas } from '@/components/workspace-v3/goal-canvas';
@@ -365,7 +366,7 @@ function App(){
       params.has('empty')&&h('button',{onClick:()=>transaction(()=>{state.funded=true;save();window.dispatchEvent(new Event('focus'))})},'模拟充值到账'),
       params.get('tab')==='goals'?h(Goals):h(PositionStart)))))));
 }
-createRoot(document.getElementById('root')).render(h(trpc.Provider,{client,queryClient},h(QueryClientProvider,{client:queryClient},h(App))));
+createRoot(document.getElementById('root')).render(h(trpc.Provider,{client,queryClient},h(QueryClientProvider,{client:queryClient},h(GoalTargetProvider,null,h(App)))));
 `;
 
 let browser: Browser;
@@ -434,7 +435,8 @@ for(const width of [1280,390]) it('continues three verified steps, asks before a
     await shot(p,'finalize-'+width);
     await click(/确定定稿/);
     await p.waitForURL(/business=.*002&tab=goals/);
-    await click(/查看首月目标和计划/);
+    await ui(p.getByText('目标和计划',{exact:true})).toBeVisible();
+    await ui(button(p,/查看首月目标和计划/)).toHaveCount(0);
     await ui(button(p,/确认目标，预览计划/)).toBeVisible();
     await shot(p,'goal-'+width);
     await click(/确认目标，预览计划/);

@@ -69,15 +69,3 @@ export const platformHistory = z.strictObject({
 });
 export type PlatformHistoryKey = z.infer<typeof platformHistoryKey>;
 export type PlatformHistory = z.infer<typeof platformHistory>;
-
-// Only forward fields needed to make the decision. Keep session and binding identifiers internal.
-export const legacyPreview = z.object({
-  businessId: id, workItemId: id, previewHash, originalTitle: z.string().nullable(),
-  plannedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(), platform: z.string(), form: z.string().nullable(),
-  reason: z.enum(['legacy-platform', 'history-locked', 'plan-history', 'source-changed', 'unknown-title',
-    'unknown-form', 'content-history', 'conversation-history']).nullable(),
-}).refine(data => data.reason !== null || (!!data.originalTitle && form.safeParse(data.form).success &&
-  z.enum(GROWTH_PLATFORMS).safeParse(data.platform).success));
-export const legacyConfirm = workBasisKey.extend({ confirmed: z.literal(true), previewHash, requestId: id });
-export type LegacyPreview = z.infer<typeof legacyPreview>;
-export type LegacyConfirm = z.infer<typeof legacyConfirm>;

@@ -68,7 +68,8 @@ const account = z.object({
   profileHistory: z.array(z.object({ id, seq: z.int(), at: z.string(), name: z.string(), bio: z.string(), assignment, sources, directions })),
 });
 export const positionView = z.object({
-  businessId: id, brandId: id, brandUnavailable: z.boolean().optional(), enabled: z.boolean(), revision: z.int(), fields, accounts: z.array(account),
+  businessId: id, brandId: id, intakeClosed: z.boolean().optional(), brandUnavailable: z.boolean().optional(),
+  enabled: z.boolean(), revision: z.int(), fields, accounts: z.array(account),
   history: z.array(z.object({ id, draftId: id.optional(), version: z.int(), body: z.string().nullable(), fields, createdAt: z.string() })),
   goals: z.array(z.object({ platform: z.string(), id, stageId: id, bindingId: id.nullable(), brandId: id.nullable() })),
   drafts: z.array(z.object({ id })),

@@ -7,12 +7,13 @@ import { useContext, useId, useRef, useState, type ReactNode, type Ref } from 'r
 import { reportBodyText } from '@repo/api/src/shared/reportData';
 import type { ReportDocument } from '@/components/opc/positioning-report/report-document';
 import { trpc } from '@/trpc/client';
-import { sameVisibleStep, stepProgress, visibleStep } from '@/components/opc/capture-state';
+import { sameVisibleStep, stepProgress, visibleStep, type FieldValue } from '@/components/opc/capture-state';
 import { useTurnReport } from '@/components/opc/positioning-report/use-turn-report';
 import { ReportDiagnosis } from '@/components/opc/positioning-report/report-diagnosis';
 import { ReportDocumentPanel } from '@/components/opc/positioning-report/report-document-panel';
 import { workspaceHref } from '../workspace-url';
 import { usePositionEdits } from './edits';
+import { useGoalTarget } from './goal-target';
 import { stepBaseline, useConfirmStep, type DraftData } from './confirmation';
 import { isSimPositioning } from './simulation';
 import { SimulationPanel } from './simulation-panel';
@@ -105,7 +106,9 @@ function revealFeedback(node: HTMLParagraphElement | null) {
 function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessionId, roundId,
   refresh, memoryKey, simulation, readProblem }: FormProps & { simulation?: boolean; readProblem?: ReactNode }) {
   const write = trpc.opc.information.useMutation({ retry: false });
-  const { edits, change, saved } = usePositionEdits();
+  const { edits, change, saved, originals, remember } = usePositionEdits();
+  const { abandon } = useGoalTarget();
+  const onEdit = () => abandon(draftId);
   const edit = edits.get(memoryKey);
   const [message, notify] = useState('');
   const [messageStep, setMessageStep] = useState('');
@@ -117,12 +120,19 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
   const saveButton = useRef<HTMLButtonElement>(null);
   const [checked, setChecked] = useState('');
   const [focus, setFocus] = useState('');
-  const { pending, confirm } = useConfirmStep(draft, memoryKey, refresh, notify);
+  const { pending, confirm } = useConfirmStep(draft, memoryKey, refresh, notify, onEdit);
   const { workflow, steps } = draft.snapshot;
   const count = workflow.steps.filter(step => steps[step.id]?.valid && edit?.stepId !== step.id).length;
   const lock = useRef(false);
+  // A platform choice and a batch import write values without firing an input event.
+  const changeStep = (stepId: string, values: Record<string, FieldValue>) => {
+    onEdit();
+    const current = edit?.stepId === stepId ? edit : stepBaseline(draft, stepId);
+    change(memoryKey, { ...current, stepId, requestId: crypto.randomUUID(), values });
+  };
   const save = async () => {
     if (!edit || pending || lock.current) return;
+    onEdit();
     lock.current = true;
     setBusy(true);
     setMessageStep(edit.stepId);
@@ -160,8 +170,7 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
       const update = (text: string) => {
         if (readOnly || disabled || lock.current) return;
         notify('');
-        change(memoryKey, { ...(current ?? stepBaseline(draft, step.id)), stepId: step.id, requestId: crypto.randomUUID(),
-          values: { ...values, [field.id]: { value: text, status: text.trim() ? 'provisional' : 'unknown', nature: 'unknown' } } });
+        changeStep(step.id, { ...values, [field.id]: { value: text, status: text.trim() ? 'provisional' : 'unknown', nature: 'unknown' } });
       };
       return { key: step.id + ':' + field.id, step, field, value: value?.value ?? '', disabled, readOnly, update };
     });
@@ -195,15 +204,15 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
   const step = active?.step.id;
   const blanks = available.filter(row => row.step.id === step && !row.value.trim()).map(row => row.field);
   const form = <>
-    {count < workflow.steps.length && <Existing memoryKey={memoryKey} fields={blanks} active={active} open={existing}
+    {count < workflow.steps.length && <Existing fields={blanks} active={active} open={existing}
+      text={originals.get(memoryKey) ?? ''} onTextChange={text => { onEdit(); remember(memoryKey, text); }}
       importStep={items => {
         if (!step || lock.current || pending || !items.length) return;
         const values = { ...(edit?.values ?? visibleStep(draft.information[step]!).values) };
         for (const { field, value } of items) {
           values[field.id] = { value, status: 'provisional', nature: 'unknown' };
         }
-        change(memoryKey, { ...(edit ?? stepBaseline(draft, step)), stepId: step,
-          requestId: crypto.randomUUID(), values });
+        changeStep(step, values);
         setMessageStep(step);
         notify('已填入这一步。请核对后确认。');
       }} />}

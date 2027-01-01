@@ -9,6 +9,7 @@ import { GoalHandoff, handoffBinding, pendingHandoff } from '../coach/report';
 import { MentorStart, MentorDraft } from '../coach';
 import { useDelayedRefresh, useGoalReads } from '../account-reads';
 import { workspaceHistory } from '../workspace-history';
+import { useGoalTarget } from './goal-target';
 import { Draft } from './draft';
 import { PositionCanvas } from './canvas';
 import { editKey, usePositionEdits } from './edits';
@@ -21,6 +22,7 @@ type StartProps = { businessId?: string; recovery?: never } | { recovery: { canS
 function Create({ businessId, actor, created, recovery }: StartProps & { actor: string; created: (id: string, existing: boolean) => Promise<void> }) {
   // A recovery can create a different account. Only that path needs its own fresh grant.
   const { grant } = useGoalReads();
+  const { abandon } = useGoalTarget();
   const recoveryAccess = trpc.firstLoop.access.useQuery(undefined, { ...fresh, gcTime: 0, enabled: !!recovery });
   const access = recovery ? recoveryAccess : grant;
   const warm = useVerifiedRead('catalog') && !!businessId;
@@ -33,6 +35,7 @@ function Create({ businessId, actor, created, recovery }: StartProps & { actor: 
   const registration = simulation ? access.data?.simulationRegistration : catalog.data?.[0]?.id;
   const begin = async (existing: boolean) => {
     if (!actor || !registration || lock.current) return;
+    abandon();
     lock.current = true;
     setBusy(true);
     problemText('');
@@ -71,7 +74,7 @@ function Create({ businessId, actor, created, recovery }: StartProps & { actor: 
     {problem && <p role="alert">{problem}</p>}
   </section>;
   return <PositionCanvas current={1} simulation={simulation} nodes={[<div key="create">
-    <p>{simulation ? '填写并确认七项资料后，可预览模拟报告。' :
+    <p>{simulation ? '填写并确认七项资料后，可预览定位报告。' :
       '先填账号资料，保存为定位草稿。新报告生成暂未开放。'}不会调用模型或扣积分。</p>
     {registration && actor ? <div className={s.actions}>
       <button type="button" className={s.primary} disabled={busy} onClick={() => begin(false)}>
@@ -111,6 +114,7 @@ function Pilot({ actor, target, created, children }: {
 function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof useGoalReads>, 'brands' | 'profile'> }) {
   const { businessId, recovery } = props;
   const { brands: list, profile } = reads;
+  const { abandon } = useGoalTarget();
   const { edits, confirmations, selections, selectDraft } = usePositionEdits();
   const [existingId, setExistingId] = useState('');
   const [dirty, setDirty] = useState(false);
@@ -176,7 +180,7 @@ function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof
     <header>
       <h2>梳理账号定位</h2><small>回答右边的问题，左边会自动填好</small>
       {chosen && !recovery && <select aria-label="选择定位记录" disabled={dirty || !!pending} value={chosen.draftId}
-        onChange={e => selectDraft(scope, e.target.value)}>
+        onChange={e => { abandon(); selectDraft(scope, e.target.value); }}>
         {choices.map((draft, index) => <option key={draft.draftId} value={draft.draftId}>{index + 1} · {draft.name}</option>)}
       </select>}
     </header>
