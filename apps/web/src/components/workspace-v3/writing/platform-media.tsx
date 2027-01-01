@@ -7,6 +7,7 @@ import type { GrantPage } from '@repo/api/src/shared/libraryGrants';
 import { isSignedStorageUrl } from '@/lib/library-documents/signed-url';
 import { PLATFORMS } from '../platforms';
 import { keyOf, type Asset, type CanvasIO, type Target } from './platform-data';
+import { loadThumbnail } from './thumbnail-queue';
 import s from './platform.module.css';
 
 export function prepareMedia(input: Extract<CanvasCommand, {op:'save'}>) {
@@ -44,13 +45,16 @@ export function MediaPreview({ io, id, video, name }: {
       return () => observer.disconnect();
     }
     let active = true;
-    read().then(result => {
+    const preview = video ? read() : loadThumbnail(() => read(), () => active);
+    preview.then(result => {
+      if (!active) return;
+      if (!result) throw new Error('LIBRARY_STORAGE_UNAVAILABLE');
       if (!video && 'jpeg' in result && result.jpeg && result.jpeg.length < 200_000 && /^[A-Za-z0-9+/]+=*$/.test(result.jpeg)) {
-        if (active) setUrl('data:image/jpeg;base64,' + result.jpeg);
+        setUrl('data:image/jpeg;base64,' + result.jpeg);
         return;
       }
       if (!video || !('url' in result) || !isSignedStorageUrl(result.url)) throw new Error('LIBRARY_STORAGE_UNAVAILABLE');
-      if (active) setUrl(result.url);
+      setUrl(result.url);
     }).catch(() => {
       if (active) fail(true);
     });

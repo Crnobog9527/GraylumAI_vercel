@@ -41,6 +41,10 @@ const fixture = `
       +'?X-Amz-SignedHeaders=host&X-Amz-Signature='+'a'.repeat(64);
     const library = media ? {
       thumbnail:{mutate:async ({documentId}) => {
+        if(documentId==='泥' && !window.throttled) {
+          window.throttled=true;
+          throw {data:{code:'TOO_MANY_REQUESTS'}};
+        }
         if(documentId==='釉' && !window.retried) {
           window.retried=true;
           return {url:'https://invalid.example/image'};
@@ -635,6 +639,7 @@ it.each(['image_text','video'])('orders %s and saves explicit claims once after 
       await button('预览失败，重试 泥').waitFor();
       expect(await page.evaluate('window.reads')).toBe(4);
     } else {
+      await ui(page.getByRole('img',{name:'泥',exact:true})).toBeVisible();
       await button('预览失败，重试 釉').click();
       await page.waitForFunction(() => ['泥','釉'].every(name =>
         Array.from(document.images).some(img => img.alt === name && img.src.startsWith('data:image/jpeg;base64,') && img.naturalWidth > 0)));
