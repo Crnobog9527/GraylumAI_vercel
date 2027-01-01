@@ -39,12 +39,13 @@ function ReviewQuery(props: LoopPageProps) {
   const publicationIds = selected.length && selected.every(x => initialIds.includes(x.pub.id)) ? initialIds : ids;
   const { query, warm } = useReviewResults(facts.businessId, publicationIds, !!slotId);
   const { data, isError, isFetchedAfterMount, refetch } = query;
-  const retry = () => Promise.all([utils.growth.summary.invalidate({ businessId: facts.businessId }), refetch()]);
+  const retry = () => Promise.allSettled([utils.growth.summary.invalidate({ businessId: facts.businessId }), refetch()]);
   return <ReviewPage {...props} results={(warm || isFetchedAfterMount) && !isError ? data ?? [] : []}
     readFailed={isError} retryResults={retry} pending={!warm && !isFetchedAfterMount && !isError} />;
 }
 
-function ReviewPage(props: LoopPageProps & { readFailed?: boolean; results?: readonly ReviewResult[]; pending?: boolean; retryResults?: () => Promise<unknown> }) {
+function ReviewPage(props: LoopPageProps & {
+  readFailed?: boolean; results?: readonly ReviewResult[]; pending?: boolean; retryResults?: () => Promise<unknown> }) {
   const { facts, slotId, view, open, results } = props;
   const resultFor = (pub: GrowthPublication) => results?.find(row =>
     row.id === pub.id && row.platform === pub.platform && row.revision === pub.revision);
@@ -58,7 +59,7 @@ function ReviewPage(props: LoopPageProps & { readFailed?: boolean; results?: rea
   const matches = sources.filter(row => row.source.id === slotId);
   const active = matches.length === 1 ? matches[0] : undefined;
   const latest = active && resultFor(active.pub);
-  const prior = active && priorDecision(facts, active.pub);
+  const current = active && priorDecision(facts, active.pub);
   const rows = works.flatMap(source => source.platforms.filter(p => scope === 'all' || p === scope)
     .map(platform => {
       const records = facts.publications.filter(pub => pub.workItemId === source.workItemId && pub.platform === platform);
@@ -71,14 +72,22 @@ function ReviewPage(props: LoopPageProps & { readFailed?: boolean; results?: rea
         .filter(p => p.platform === platform && p.status === 'published') : undefined;
       return { source, platform, status, practice, scheduled, live, posts, current: live && resultFor(live) };
     }));
-  const [locked, lock] = useState<{ key: string; result?: ReviewResult; busy: boolean }>();
-  const key = [slotId, active?.pub.id, active?.pub.revision, prior?.id, prior?.revision, prior?.state].join(':');
-  // A refreshed decision can replace the dialog contents before the old request settles.
-  const saving = locked?.key === key && locked.busy;
-  // Keep the retry command mounted even if the write response and the follow-up read both fail.
-  const result = locked?.key === key && (saving || props.readFailed) ? locked.result : latest;
-  if (locked && (locked.key !== key || (!saving && !props.readFailed))) lock(undefined);
-  const setSaving = (busy: boolean) => lock(current => busy || current?.key === key ? { key, result, busy } : current);
+  const publication = [facts.businessId, slotId, active?.pub.id, active?.pub.revision].join(':');
+  const [locked, lock] = useState<{
+    publication: string; result?: ReviewResult; prior: typeof current; phase: 'saving' | Outcome['state'];
+  }>();
+  // Plan and evidence refresh independently. Keep the same dialog until both have settled.
+  const changedDecision = locked?.prior?.id !== current?.id || locked?.prior?.revision !== current?.revision ||
+    locked?.prior?.state !== current?.state;
+  const retain = locked?.publication === publication && (locked.phase === 'saving' ||
+    (locked.phase === 'uncertain' ? !changedDecision : props.readFailed && (!changedDecision || locked.phase === 'confirmed')));
+  if (locked && !retain) lock(undefined);
+  const saving = !!retain && (locked.phase === 'saving' || locked.phase === 'uncertain');
+  const prior = retain ? locked.prior : current;
+  const result = retain ? locked.result : latest;
+  const key = [publication, prior?.id, prior?.revision, prior?.state].join(':');
+  const setSaving: SaveLock['setSaving'] = phase => lock(previous =>
+    phase === 'saving' || previous?.publication === publication ? { publication, prior, result, phase } : previous);
   const [screen, show] = useState({ key, step: 'card' as Step });
   if (screen.key !== key) show({ key, step: 'card' });
   const pickingEmpty = screen.step === 'pick' && active && !nextSlots(facts, active.pub).length;
@@ -207,7 +216,7 @@ function ReviewDialog({ step, page, saving, title, children }: {
   </dialog>;
 }
 
-type SaveLock = { setSaving: (saving: boolean) => void };
+type SaveLock = { setSaving: (phase: 'saving' | Outcome['state']) => void };
 const namedTarget = (slot: Slot) => 'nameUnavailable' in slot ? '这条作品' : '「' + slotName(slot) + '」';
 
 function Suggestion({ publicationId, step, go, result, refresh, pub, source, facts, open, prior, readOnly, saving, setSaving }: LoopPageProps & SaveLock & {
@@ -346,7 +355,7 @@ function Suggestion({ publicationId, step, go, result, refresh, pub, source, fac
   const respond = async (slot: Slot | null) => {
     if (pending.current) return;
     pending.current = true;
-    setSaving(true);
+    setSaving('saving');
     setStatus('saving');
     setError(undefined);
     let conflict = false;
@@ -361,7 +370,7 @@ function Suggestion({ publicationId, step, go, result, refresh, pub, source, fac
     }, active && refresh ? refresh : () => utils.growth.summary.invalidate({ businessId: facts.businessId }),
       slot || command.current?.target ? 'adopt' : false);
     pending.current = false;
-    setSaving(outcome.state === 'uncertain');
+    setSaving(outcome.state);
     if (outcome.state === 'refused') {
       command.current = null;
       setPreview(null);
@@ -444,7 +453,8 @@ function Suggestion({ publicationId, step, go, result, refresh, pub, source, fac
   </div>;
 }
 
-function Withdraw({ businessId, attempt, setSaving, refresh }: SaveLock & { refresh?: () => Promise<unknown>; businessId: string; attempt: GrowthSummary['tries'][number] }) {
+function Withdraw({ businessId, attempt, setSaving, refresh }: SaveLock & {
+  refresh?: () => Promise<unknown>; businessId: string; attempt: GrowthSummary['tries'][number] }) {
   const settle = trpc.growth.settleTry.useMutation({ retry: false });
   const utils = trpc.useUtils();
   const pending = useRef(false);
@@ -454,7 +464,7 @@ function Withdraw({ businessId, attempt, setSaving, refresh }: SaveLock & { refr
   const submit = async () => {
     if (pending.current) return;
     pending.current = true;
-    setSaving(true);
+    setSaving('saving');
     setPhase('saving');
     request.current ??= crypto.randomUUID();
     const requestId = request.current;
@@ -462,7 +472,7 @@ function Withdraw({ businessId, attempt, setSaving, refresh }: SaveLock & { refr
       businessId, requestId, tryId: attempt.id, expectedRevision: attempt.revision, result: { kind: 'withdrawn' },
     }), refresh ?? (() => utils.growth.summary.invalidate({ businessId })));
     pending.current = false;
-    setSaving(result.state === 'uncertain');
+    setSaving(result.state);
     if (result.state === 'refused') setError(result.message);
     setPhase(result.state);
   };

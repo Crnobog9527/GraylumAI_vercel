@@ -21,7 +21,7 @@ const fixture = `
   const scenario = args.get('scenario');
   const channel = scenario === 'x' ? 'x' : 'instagram';
   let extra = false, revision = 1;
-  let offered, persisted;
+  let offered, persisted, renewed = false;
   trpc.growth.reviewResults = { useQuery: ({ publicationIds }) => {
     if (!scenario) return answer(null);
     if ((args.has('readFail') || args.has('offline') && !persisted) && log.includes('refetch'))
@@ -39,7 +39,7 @@ const fixture = `
       place: single || absent ? null : last ? 6 : 1, suggestion: 'opening',
       attempt: single ? null : { variable: 'opening', metric: x ? 'impressions' : last ? 'comments' : 'views', adopted: 2 } };
     if (args.has('advice')) {
-      original.digest = 'a'.repeat(64);
+      original.digest = (renewed ? 'b' : 'a').repeat(64);
       if (args.has('wait')) Object.assign(original, { day7: null, samples: 0, place: null });
       original.advice = [
         args.has('wait') ? { key:'wait', variable:null, reason:'还不到 7 天，数据稳定后再判断', facts:[] }
@@ -62,7 +62,15 @@ const fixture = `
     if (persisted) original.saved = persisted;
     const latest = { ...original, id: '${id(30)}', revision: 1, reach: 246, comments: 1, shares: 0,
       interactions: 12, rate: 12 / 246, day7: null, place: null, attempt: null };
-    return { refetch: async () => log.push('refetch'), ...answer(both ? [latest, original] : [original]) };
+    const refetch = async () => {
+      log.push('refetch');
+      if (args.has('again') && tries[0]?.state === 'withdrawn') {
+        if (args.has('delayAdvice')) await new Promise(resolve => setTimeout(resolve, 1500));
+        renewed = true;
+        refresh();
+      }
+    };
+    return { refetch, ...answer(both ? [latest, original] : [original]) };
   } };
   const alternate = args.has('race') ? { ...item, workItemId: '${id(12)}', title: '第三件作品',
     content: [{ ...item.content[0], id: '${id(13)}' }] } : null;
@@ -79,14 +87,14 @@ const fixture = `
   }
   if (args.has('noBody')) item.content = [];
   let tries = args.has('accepted') ? [attempt] : [];
-  let refresh;
+  let refresh, planTries;
   trpc.growth.summary.useQuery = input => {
     const [, setVersion] = useSummaryState(0);
     refresh = () => setVersion(v => v + 1);
     window.publishAnother = () => { extra = true; refresh(); };
     const moved = args.has('move') && localStorage.getItem('moved') === 'yes';
     const failed = args.has('failureAfter') && log.includes('check');
-    return answer({ ...readSummary(input).data, reviewAvailable: !!scenario, asOf: '2026-12-26T12:00:00Z', tries,
+    return answer({ ...readSummary(input).data, reviewAvailable: !!scenario, asOf: '2026-12-26T12:00:00Z', tries: planTries ?? tries,
       ...(args.has('fromGoals') ? {
         stage: { id: 'stage', number: 1, startsOn: '2026-12-25', revision: 1, planRevision: 1, timeZone: 'Asia/Shanghai' },
         goals: [{ platform: 'instagram', weeks: [100,200,300,400], positioningVersionId: 'v1' }],
@@ -126,15 +134,18 @@ const fixture = `
       throw new Error('GROWTH_VERSION_CONFLICT');
     }
     if (args.has('offline') && !log.includes('refetch')) throw new Error('response lost');
-    if (args.has('readFail')) return {};
+    if (args.has('readFail') && !args.has('commit')) return {};
     if (args.has('commit')) {
       const state = cmd.result?.kind || cmd.decision;
       if (cmd.adviceKey) {
+        if (args.has('again') && tries[0]?.state === 'withdrawn' && cmd.digest !== 'b'.repeat(64))
+          throw new Error('GROWTH_VERSION_CONFLICT');
         const chosen = offered.find(x => x.key === cmd.adviceKey);
         persisted = { tryId:attempt.id, item:chosen };
         tries = [{ ...attempt, ...cmd, ...chosen, state }];
         return { tryId:attempt.id };
       }
+      if (args.has('delayPlan') && state === 'withdrawn') planTries = tries;
       tries = [{ ...attempt, ...cmd, state }];
       if (args.has('again') && state === 'withdrawn') { persisted = undefined; return {}; }
     }
@@ -154,7 +165,11 @@ const fixture = `
         if (alternate && input.workItemId === nextWork?.workItemId) await new Promise(resolve => window.finishFirst = resolve);
         return { copy: null };
       } },
-      summary: { invalidate: async () => { log.push('check'); if (scenario === 'stale') revision = 2; refresh(); } }
+      summary: { invalidate: async () => { log.push('check');
+        if (args.has('delayPlan') && tries[0]?.state === 'withdrawn') await new Promise(resolve => setTimeout(resolve, 700));
+        planTries = undefined;
+        if (scenario === 'stale') revision = 2;
+        refresh(); } }
     }
   });
 `;
@@ -994,7 +1009,8 @@ it('desktop advice retains definitive outcomes on read failure and refreshes on 
     const url = ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&real&scenario=full&advice&slot=' + id(5);
     const dialog = page.getByRole('dialog');
     const click = (name: string) => dialog.getByRole('button', { name, exact: true }).click();
-    for (const suffix of ['&readFail', '&readFail&refuse', '&again&commit']) {
+    for (const suffix of ['&readFail', '&readFail&refuse', '&readFail&commit',
+      '&again&commit', '&again&commit&delayPlan', '&again&commit&delayAdvice']) {
       await page.goto(url + suffix);
       await click('下一条就试它');
       await click('确认采纳');
@@ -1006,11 +1022,16 @@ it('desktop advice retains definitive outcomes on read failure and refreshes on 
       } else {
         await click('撤回采纳');
         await click('确认撤回');
+        if (suffix.includes('delayAdvice')) {
+          await page.waitForTimeout(350);
+          await browserExpect(dialog.getByText('下一条就试它')).toHaveCount(0);
+        }
         await browserExpect(dialog).toContainText('已撤回');
         expect(await page.evaluate('window.deliveryLog.filter(x=>x==="refetch").length')).toBe(2);
         await click('下一条就试它');
         await click('确认采纳');
         await browserExpect(dialog).toContainText('已采纳');
+        expect(await page.evaluate('window.deliveryLog.filter(x=>x.adviceKey).at(-1).digest')).toBe('b'.repeat(64));
       }
     }
     expect(errors).toEqual([]);
