@@ -127,7 +127,7 @@ function ReceiptPage({ data, io, decide, readOnly, refreshing, focus, requested,
             <small>确认时附带 {current.assets.length} 份素材</small>
           </article> : <p>原稿来源不可用，仅显示结果。</p>}
           {!readOnly && pending && <fieldset disabled={busy} className={s.buttons}>
-            <legend>仅本机模拟结果 · 不会真实发布</legend>
+            <legend>仅模拟结果 · 不会真实发布</legend>
             <button onClick={() => decide(current, 'published')}>模拟成功</button>
             <button onClick={() => decide(current, 'failed')}>模拟失败</button>
             {current.state === 'pending' && <button onClick={() => decide(current, 'unknown')}>模拟结果未知</button>}

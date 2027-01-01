@@ -1,8 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { ScheduleWall } from '@repo/api/src/shared/growth';
-import { calendarDraftsEnabled } from '@/lib/site-config';
-
-export const calendarEnabled = calendarDraftsEnabled();
 
 export function offsetLabel(minutes: number) {
   const n = Math.abs(minutes);

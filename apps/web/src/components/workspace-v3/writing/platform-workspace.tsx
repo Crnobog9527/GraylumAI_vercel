@@ -175,7 +175,8 @@ export function PlatformWorkspace(props: Props) {
   const choose = (id: string) => open('works', 'work-' + id, 'all');
   if (slot.workItemId) {
     const fromWork = from && typeof from === 'object' && 'fromWork' in from && from.fromWork;
-    return <LoadCanvas focus={taskFocus(props)} day={slot.id.startsWith('work-') && !props.daySlot ? facts.today : slot.plannedOn}
+    return <LoadCanvas calendarReady={facts.calendarReady === true} focus={taskFocus(props)}
+      day={slot.id.startsWith('work-') && !props.daySlot ? facts.today : slot.plannedOn}
       io={io} workItemId={slot.workItemId} businessId={businessId} readOnly={!!readOnly}
       open={choose} back={() => fromWork ? workspaceHistory.back() : open('works')}/>;
   }
@@ -195,6 +196,7 @@ function taskFocus({ dayView, view, publicationId }: Props) {
 }
 
 type LoadProps = {
+  calendarReady: boolean;
   focus?: ReturnType<typeof taskFocus>; day: string; io: CanvasIO; businessId: string; workItemId: string; readOnly: boolean; back: () => void;
   open: (id: string) => void;
 };

@@ -41,7 +41,8 @@ const fixture = `
     ];
     const task = sessionStorage.dayTask;
     const daily = location.search.includes('daily');
-    const facts = () => ({businessId,dayActorId:daily||task?'u1':undefined,calendarReady:!sessionStorage.noPosition, independentWorks:sessionStorage.legacy ? undefined : sessionStorage.child ? [
+    const facts = () => ({businessId,dayActorId:daily||task?'u1':undefined,calendarReady:sessionStorage.scenario==='off' ? undefined : !sessionStorage.noPosition,
+      independentWorks:sessionStorage.legacy ? undefined : sessionStorage.child ? [
       {workItemId:'new',platforms:['x'],createdOn:'2026-12-26',title:'新作品',source:source()}
     ] : [], today:'2026-12-26',stage:{id:'stage',revision:1,planRevision:1,timeZone:'Asia/Shanghai',number:1,startsOn:'2026-12-26',endsOn:'2027-01-22'},
       goals:[{platform:'x',weeks:[100,200,300,400]}], primaryPlatform:'x', days:[],undated:[],waiting:[],lessons:[],
@@ -50,7 +51,8 @@ const fixture = `
     trpc.growth.summary.useQuery = () => {
       const [value, set] = useSummaryState(facts);
       update = () => set(facts());
-      return answer(value);
+      window.refreshCapabilities = patch => set({...facts(), ...patch});
+      return {...answer(value),dataUpdatedAt:value.stamp || 1};
     };
     const media = new URLSearchParams(location.search).get('media');
     const signed = 'https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/mock/library-documents/sample'
@@ -220,7 +222,7 @@ const fixture = `
     }};
   `;
 beforeAll(async () => {
-  html = await buildWorkspacePage(fixture, undefined, true);
+  html = await buildWorkspacePage(fixture);
   browser = await chromium.launch();
 }, 60000);
 afterAll(async () => { await browser?.close(); });
@@ -499,8 +501,7 @@ it('G5 uses the same active calendar draft and restores direct submission after 
 }, 20000);
 
 it.each(['other','error','off','race'])('G5 direct submit with %s calendar state', async scenario => {
-  const bundle = scenario === 'off' ? await buildWorkspacePage(fixture, undefined, false) : html;
-  const { page, close, errors } = await openTab(browser, bundle, { summary });
+  const { page, close, errors } = await openTab(browser, html, { summary });
   page.setDefaultTimeout(3500);
   try {
     await page.addInitScript(value => { sessionStorage.scenario = value; }, scenario);
@@ -524,7 +525,7 @@ it.each(['成功','失败','取消'])('drives simulated %s through the workspace
   const press = (name:string) => page.getByRole('button',{name,exact:true}).click();
   const check = async () => {
     await press('查回原结果');
-    await ui(page.getByText('仅本机模拟结果 · 不会真实发布')).toBeVisible();
+    await ui(page.getByText('仅模拟结果 · 不会真实发布')).toBeVisible();
   };
   try {
     await page.addInitScript(failure => {
@@ -558,7 +559,7 @@ it.each(['成功','失败','取消'])('drives simulated %s through the workspace
     await press('查看模拟回执');
     await ui(result).toBeVisible();
     await press('查回原结果');
-    await ui(page.getByText('仅本机模拟结果 · 不会真实发布')).toHaveCount(0);
+    await ui(page.getByText('仅模拟结果 · 不会真实发布')).toHaveCount(0);
     await ui(page.getByRole('button',{name:'查回原结果'})).toHaveCount(1);
     expect(errors).toEqual([]);
   } finally { await close(); }
@@ -978,3 +979,30 @@ it.each(['previous','hidden','outside'])('opens the platform canvas from a daily
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);
+
+it.each([true,false])('preserves the active platform draft until leaving the work (initial calendar %s)', async on => {
+  const { page, errors, close } = await openTab(browser, html, { summary });
+  page.setDefaultTimeout(4000);
+  try {
+    if (!on) await page.addInitScript(() => { sessionStorage.noPosition = '1'; });
+    await page.goto(base + 'works&slot=old' + (on ? '&daily' : ''));
+    const body = page.getByRole('textbox', {name:'正文',exact:true});
+    const button = page.getByRole('button',{name:'日历草案'});
+    await body.fill('留在原画布');
+    await ui(button).toHaveCount(on ? 1 : 0);
+    const original = await body.elementHandle();
+    for (const change of [on ? 'dayActorId:undefined' : 'dayActorId:"u1"', 'independentWorks:undefined', 'calendarReady:' + !on]) {
+      await page.evaluate('window.refreshCapabilities({' + change + ',stamp:2})');
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      expect(await original.evaluate(node => node.isConnected)).toBe(true);
+      await ui(body).toHaveValue('留在原画布');
+      await ui(button).toHaveCount(on ? 1 : 0);
+    }
+    page.on('dialog', dialog => void dialog.accept());
+    await page.getByRole('button',{name:'返回作品',exact:true}).click();
+    await page.getByRole('main').getByRole('button',{name:/旧作品/}).first().click();
+    await ui(body).toBeVisible();
+    await ui(button).toHaveCount(on ? 0 : 1);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 20000);

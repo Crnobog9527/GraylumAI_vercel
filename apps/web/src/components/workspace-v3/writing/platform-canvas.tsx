@@ -6,7 +6,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, LockKeyhole, RefreshCw } from 'lucide-react';
 import type { CanvasCommand, CanvasData, CanvasResult, PlatformHistory } from '@repo/api/src/shared/growth';
 import { DraftButton, useDraftQuery } from '../schedule/calendar';
-import { calendarEnabled } from '../schedule/time';
 import { useWorkspaceLeaveGuard } from '../workspace-history';
 import { PLATFORMS } from '../platforms';
 import { CanvasCompare } from './manuscript-compare';
@@ -28,6 +27,7 @@ const tabs = ['预览', '平台与版本', '同步', '回执'] as const;
 const locks = { historical: '已有发布记录，原稿只读', pending: '等待模拟结果', unknown: '结果待查',
   cancelling: '取消待确认', published: '模拟成功，原稿已锁定' };
 type Props = {
+  calendarReady: boolean;
   actor?: string;
   focus?: { panel: 'draft' | 'receipt'; platform: string; publicationId?: string };
   day: string; io: CanvasIO; initial: CanvasData; readOnly: boolean; back: () => void; open: (id: string) => void;
@@ -37,7 +37,7 @@ type Task = {
   send: () => Promise<CanvasResult | void>; message: string; clear?: string; mediaOnly?: boolean; command?: CanvasCommand; hashtags?: boolean };
 
 export function PlatformCanvas(props: Props) {
-  const Canvas = calendarEnabled ? CalendarEditor : Editor;
+  const Canvas = props.calendarReady ? CalendarEditor : Editor;
   return <Canvas key={(props.actor ?? '') + ':' + props.initial.businessId + ':' + props.initial.workItemId} {...props}/>;
 }
 
@@ -46,7 +46,8 @@ function CalendarEditor(props: Props) {
   return <Editor {...props} schedule={schedule}/>;
 }
 
-function Editor({ actor, day, initial, focus, io, readOnly, back, open, schedule }: Props & { schedule?: ReturnType<typeof useDraftQuery> }) {
+function Editor({ actor, day, initial, focus, io, readOnly, back, open, schedule, calendarReady }:
+  Props & { schedule?: ReturnType<typeof useDraftQuery> }) {
   const [data, setData] = useState(initial);
   const key = tripKey(actor, initial);
   const [trip] = useState(() => readTrip(key, initial));
@@ -307,7 +308,7 @@ function Editor({ actor, day, initial, focus, io, readOnly, back, open, schedule
         {row.name}{'version' in row && row.version ? ' · v' + row.version : ''}{drafts[row.targetId] && ' · 未存'}
       </button>)}
       <button onClick={() => showTool('平台与版本')}>调整平台</button>
-      <small>{readOnly ? '仅可查看' : '本机模拟 · 不会真实发布'}</small>
+      <small>{readOnly ? '仅可查看' : '模拟 · 不会真实发布'}</small>
     </nav>
     {notice && <div ref={resultNotice} tabIndex={-1} className={s.notice} role="status">{notice}
       {retry && <button disabled={busy || basisBusy || !checked} onClick={() => perform(retry)}>核对原请求</button>}
@@ -365,7 +366,7 @@ function Editor({ actor, day, initial, focus, io, readOnly, back, open, schedule
           {!disabled && <details className={s.block}><summary>看看其他标题</summary>
             <p>{suggestions[idea]}</p>
             <div className={s.buttons}>
-              <small>本机模板</small>
+              <small>模板</small>
               <button onClick={() => nextIdea((idea + 1) % suggestions.length)}>换一个建议</button>
               <button disabled={text('title') === suggestions[idea]} onClick={() => update({ title: suggestions[idea] })}>带入标题</button>
             </div>
@@ -457,14 +458,15 @@ function Editor({ actor, day, initial, focus, io, readOnly, back, open, schedule
             void perform({
               attempt: input,
               send: async () => { await (event ? io.resolve({ ...input, event }) : io.cancel(input)); },
-              message: event ? '已更新本机模拟结果，未真实发布。' : '已申请取消。结果确认前仍锁定。',
+              message: event ? '已更新模拟结果，未真实发布。' : '已申请取消。结果确认前仍锁定。',
             });
           }}/>}
         </div>
       </aside>
     </div>
     <footer className={c.footer}>
-      <DraftButton day={day} businessId={data.businessId} workItemId={data.workItemId} readOnly={readOnly} label="日历草案" />
+      <DraftButton ready={calendarReady} day={day} businessId={data.businessId} workItemId={data.workItemId}
+        readOnly={readOnly} label="日历草案" />
       <small>{draft ? name + ' 有未保存修改' : state}</small>
       {dirty && !draft && <small>其他位置有未保存的修改，离开前请保存。</small>}
       {draft && <button disabled={blocked} onClick={() => window.confirm('确定放弃本页对' + name + '的修改？') && discard(id)}>放弃修改</button>}
