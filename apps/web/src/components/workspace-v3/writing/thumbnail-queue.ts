@@ -24,3 +24,29 @@ export async function loadThumbnail<T>(read: () => Promise<T>, mounted: () => bo
     else active--;
   }
 }
+
+// One editor target, in memory only. Share both pending and completed reads across
+// two pages (50 each). Keep the queue responsible for cancellation and retries.
+export function createThumbnailCache() {
+  const images = new Map<string, Promise<string>>();
+  return {
+    clear: () => images.clear(),
+    forget: (key: string) => images.delete(key),
+    get(key: string, read: () => Promise<{ jpeg: string } | { url: string }>) {
+      const hit = images.get(key);
+      if (hit) return hit;
+      const pending = read().then(result => {
+        if (!('jpeg' in result) || !result.jpeg || result.jpeg.length >= 200_000 || !/^[A-Za-z0-9+/]+=*$/.test(result.jpeg)) {
+          throw new Error('LIBRARY_STORAGE_UNAVAILABLE');
+        }
+        return 'data:image/jpeg;base64,' + result.jpeg;
+      }).catch(error => {
+        if (images.get(key) === pending) images.delete(key);
+        throw error;
+      });
+      if (images.size >= 100) images.delete(images.keys().next().value!);
+      images.set(key, pending);
+      return pending;
+    },
+  };
+}

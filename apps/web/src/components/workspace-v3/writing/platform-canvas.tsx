@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, LockKeyhole, RefreshCw } from 'lucide-react';
 import type { CanvasCommand, CanvasData, CanvasResult, PlatformHistory } from '@repo/api/src/shared/growth';
 import { DraftButton, useDraftQuery } from '../schedule/calendar';
@@ -14,6 +14,7 @@ import { Node } from './canvas-parts';
 import { titleIdeas } from './model';
 import { reopenNotice, WorkBasis } from './work-basis';
 import { Platforms, Promote, Sync } from './platform-sync';
+import { createThumbnailCache } from './thumbnail-queue';
 import { MediaPicker, MediaPreview, prepareMedia } from './platform-media';
 import { Derive, Media, Receipts, Submit } from './platform-tools';
 import { command, keyOf, ref, editPatch, formats, labels, type Asset, type CanvasIO, type Field, type TextFields } from './platform-data';
@@ -72,6 +73,8 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
   const index = data.view.targets.findIndex(t => t.targetId === scope);
   const t = data.view.targets[index];
   const d = data.details[index];
+  // A new target or a freshly loaded canvas must not inherit previously authorized images.
+  const thumbnails = useMemo(() => t && createThumbnailCache(), [t]);
   const id = t?.targetId ?? 'shared';
   const name = t ? PLATFORMS[t.platform].name : '共用稿';
   const shared = data.shared;
@@ -246,8 +249,9 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
   }
   const canSave = draft && (!!draft.assets || Object.keys(changed).length > 0) && !disabled && (text('title').trim() || !Object.hasOwn(changed, 'title')) &&
     (text('body').trim() || (!t && !Object.hasOwn(changed, 'body')));
-  const picker = io.media && t && <MediaPicker key={id + basis} data={data} target={t} io={io.media}
-    assets={assets} update={next => update({}, next)} />;
+  const picker = io.media && t && thumbnails && <MediaPicker
+    key={[id, basis, video ? null : generation].join(':')} data={data} target={t} io={io.media}
+    thumbnails={thumbnails} assets={assets} update={next => update({}, next)} />;
   const badge = value?.simulated ? ' · 模拟生成' : '';
   const suggestions = titleIdeas(data.title);
   // Rows belong to this work, including drafts scheduled outside the visible day.
@@ -387,8 +391,9 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
               <p>{text('body') || hiddenDraft || '还没有稿件'}</p>
               {assets.map(v => {
                 const label = v.label || d.media.find(m => m.asset.id === v.id)?.name || '素材';
-                return <div key={id + ':' + v.id + ':' + v.version}>
-                  {io.media && !obsolete && <MediaPreview io={io.media} id={v.id} video={video} name={label} />}
+                return <div key={[id, v.id, v.version, v.accessRevision, v.grant?.revision, video ? null : generation].join(':')}>
+                  {io.media && thumbnails && !obsolete &&
+                    <MediaPreview io={io.media} thumbnails={thumbnails} asset={v} video={video} name={label} />}
                   <p>{v.order}. {label}</p>
                 </div>;
               })}</article>}

@@ -7,7 +7,7 @@ import type { GrantPage } from '@repo/api/src/shared/libraryGrants';
 import { isSignedStorageUrl } from '@/lib/library-documents/signed-url';
 import { PLATFORMS } from '../platforms';
 import { keyOf, type Asset, type CanvasIO, type Target } from './platform-data';
-import { loadThumbnail } from './thumbnail-queue';
+import { type createThumbnailCache, loadThumbnail } from './thumbnail-queue';
 import s from './platform.module.css';
 
 export function prepareMedia(input: Extract<CanvasCommand, {op:'save'}>) {
@@ -26,15 +26,20 @@ export function prepareMedia(input: Extract<CanvasCommand, {op:'save'}>) {
   return { command, claims, confirmed:true as const };
 }
 
-export function MediaPreview({ io, id, video, name }: {
-  io: NonNullable<CanvasIO['media']>; id: string; video: boolean; name: string;
+type Thumbnails = ReturnType<typeof createThumbnailCache>;
+
+export function MediaPreview({ io, thumbnails, asset, video, name }: {
+  io: NonNullable<CanvasIO['media']>; thumbnails: Thumbnails; asset: Asset; video: boolean; name: string;
 }) {
+  const { id, version, accessRevision, grant } = asset;
+  const key = [id, version, accessRevision, grant?.revision].join(':');
   const placeholder = useRef<HTMLSpanElement>(null);
   const [attempt, start] = useState(0);
   const [url, setUrl] = useState<string>();
   const playback = useRef({ time: 0, paused: false, rate: 1, muted: false, volume: 1, retriedAt: 0 });
   const [failed, fail] = useState(false);
-  const read = useEffectEvent(() => io.preview(id, video));
+  const play = useEffectEvent(() => io.preview(id, true));
+  const thumbnail = useEffectEvent(() => thumbnails.get(key, () => io.preview(id, false)));
   useEffect(() => {
     if (!attempt) {
       if (video || !placeholder.current) return;
@@ -45,25 +50,22 @@ export function MediaPreview({ io, id, video, name }: {
       return () => observer.disconnect();
     }
     let active = true;
-    const preview = video ? read() : loadThumbnail(() => read(), () => active);
+    const preview = video ? play().then(result => {
+      if (!('url' in result) || !isSignedStorageUrl(result.url)) throw new Error('LIBRARY_STORAGE_UNAVAILABLE');
+      return result.url;
+    }) : loadThumbnail(() => thumbnail(), () => active);
     preview.then(result => {
-      if (!active) return;
-      if (!result) throw new Error('LIBRARY_STORAGE_UNAVAILABLE');
-      if (!video && 'jpeg' in result && result.jpeg && result.jpeg.length < 200_000 && /^[A-Za-z0-9+/]+=*$/.test(result.jpeg)) {
-        setUrl('data:image/jpeg;base64,' + result.jpeg);
-        return;
-      }
-      if (!video || !('url' in result) || !isSignedStorageUrl(result.url)) throw new Error('LIBRARY_STORAGE_UNAVAILABLE');
-      setUrl(result.url);
+      if (active && result) setUrl(result);
     }).catch(() => {
       if (active) fail(true);
     });
     return () => { active = false; };
-  }, [attempt, id, video]);
+  }, [attempt, key, video]);
 
   if (!attempt && !video) return <span ref={placeholder} className={s.thumbnail} />;
   if (!attempt || failed) return <button type="button" onClick={() => {
     setUrl(undefined);
+    if (!video) thumbnails.forget(key);
     playback.current.retriedAt = 0;
     fail(false);
     start(n => n + 1);
@@ -101,7 +103,8 @@ export function MediaPreview({ io, id, video, name }: {
   return <img className={s.thumbnail} src={url} alt={name} referrerPolicy="no-referrer" onError={() => fail(true)} />;
 }
 
-export function MediaPicker({ data, target, io, assets, update }: {
+export function MediaPicker({ data, target, io, thumbnails, assets, update }: {
+  thumbnails: Thumbnails;
   data:CanvasData; target:Target; io:NonNullable<CanvasIO['media']>; assets:Asset[]; update:(next:Asset[])=>void;
 }) {
   const [page, show] = useState<GrantPage>();
@@ -119,6 +122,7 @@ export function MediaPicker({ data, target, io, assets, update }: {
       const next = await io.page({...keyOf(data),targetId:target.targetId,afterId});
       show(next);
     } catch {
+      thumbnails.clear();
       show(undefined);
       warn('暂时无法读取素材，请核对账号后重试。');
     } finally { wait(false); }
@@ -127,7 +131,10 @@ export function MediaPicker({ data, target, io, assets, update }: {
     <div className={s.buttons}>
       <button disabled={busy} onClick={() => void read()}>{busy ? '读取中…' : page ? '回到第一页' : '选' + kind}</button>
       {page?.more && <button disabled={busy} onClick={() => void read(page.items.at(-1)?.id)}>下一页</button>}
-      {page && <button disabled={busy} onClick={() => show(undefined)}>收起</button>}
+      {page && <button disabled={busy} onClick={() => {
+        thumbnails.clear();
+        show(undefined);
+      }}>收起</button>}
     </div>
     {error && <p role="alert">{error}</p>}
     {page && !destination && <p>平台账号已变化，请刷新后重新选择。</p>}
@@ -144,8 +151,8 @@ export function MediaPicker({ data, target, io, assets, update }: {
           accountId:target.accountId, platform:target.platform, label:name,
           ...(unclaimed && {grant:{name,destination,id:item.id,version:item.version,revision:item.revision}}),
         };
-        return <div className={s.list} key={item.id + ':' + item.version}>
-          <MediaPreview io={io} id={item.id} video={video} name={name} />
+        return <div className={s.list} key={[item.id, item.version, item.accessRevision, item.revision].join(':')}>
+          <MediaPreview io={io} thumbnails={thumbnails} asset={asset} video={video} name={name} />
           <button disabled={busy || assets.length >= 20 || assets.some(a => a.id === item.id)}
             onClick={() => update(video ? [asset] : [...assets,asset])}>
             {video && assets.length ? '替换为' : '选择'} {name} · {unclaimed ? '未归属' : '已授权'}

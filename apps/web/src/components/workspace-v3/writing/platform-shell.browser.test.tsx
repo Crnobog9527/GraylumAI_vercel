@@ -39,8 +39,10 @@ const fixture = `
     const media = new URLSearchParams(location.search).get('media');
     const signed = 'https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/mock/library-documents/sample'
       +'?X-Amz-SignedHeaders=host&X-Amz-Signature='+'a'.repeat(64);
+    const album = !!sessionStorage.album;
     const library = media ? {
       thumbnail:{mutate:async ({documentId}) => {
+        if(album && (window.thumbs=(window.thumbs||0)+1)>60) throw {data:{code:'TOO_MANY_REQUESTS'}};
         if(documentId==='泥' && !window.throttled) {
           window.throttled=true;
           throw {data:{code:'TOO_MANY_REQUESTS'}};
@@ -55,9 +57,10 @@ const fixture = `
         window.reads=(window.reads||0)+1;
         return {url:signed+'&request='+window.reads};
       }},
-      grantPage:{query:async () => ({
-        items:['泥','釉'].map(id=>({id,filename:id,version:1,revision:0,accessRevision:0,businessId:null})),
-        brands:[{id:businessId,name:'花园',accounts:[{id:'ac',name:'小花',platform:'x'}]}],more:false,
+      grantPage:{query:async ({afterId}) => ({
+        items:(album ? afterId ? ['图50'] : ['4K', ...Array.from({length:49},(_,i)=>'图'+(i+1))] : ['泥','釉'])
+          .map(id=>({id,filename:id,version:1,revision:0,accessRevision:0,businessId:null})),
+        brands:[{id:businessId,name:'花园',accounts:[{id:'ac',name:'小花',platform:'x'}]}],more:album && !afterId,
       })},
       mediaEdit:{mutate:async input=>{window.sent=input; throw Error('offline')}},
       grantReceipt:{query:async input=>{
@@ -586,6 +589,40 @@ const sample = Buffer.from([
   'GAAYWC/0AAgAAKOVgQTiALEBAAUQrAAYABhYL/QACAAAo5WBBdwAsQEABRCsABgAGFgv9AAIAACjlYEG1gCxAQAFEBAUYABh',
   'YL/QACAAABxTu2uRu4+zgQC3iveBAfGCAXfwgQM=',
 ].join(''), 'base64');
+
+it('shows the selected 4K thumbnail after browsing 50 more images within the minute limit', async () => {
+  const { page, errors, close } = await openTab(browser,html,{summary});
+  page.setDefaultTimeout(4500);
+  try {
+    await page.addInitScript(() => { sessionStorage.album = '1'; });
+    await page.goto(base+'works&slot=old&media=image_text');
+    const button = (name:string) => page.getByRole('button',{name,exact:true});
+    const choices = page.getByRole('button',{name:/^选择 (4K|图)/});
+    const scroll = () => choices.evaluateAll(async buttons => {
+      for (const el of buttons) {
+        el.scrollIntoView({block:'center',behavior:'instant'});
+        await new Promise(resolve => requestAnimationFrame(resolve));
+      }
+    });
+    await button('选图片').click();
+    await ui(choices).toHaveCount(50);
+    await scroll();
+    await ui(page.getByRole('img',{name:/^(4K|图)/})).toHaveCount(50);
+    await button('下一页').click();
+    await ui(page.getByRole('img',{name:'图50'})).toBeVisible();
+    await button('回到第一页').click();
+    await ui(choices).toHaveCount(50);
+    await scroll();
+    await button('选择 4K · 未归属').click();
+    const selected = page.locator('article img[alt="4K"]');
+    await page.locator('article').getByText('1. 4K',{exact:true}).scrollIntoViewIfNeeded();
+    await selected.evaluate((el:HTMLImageElement) => el.decode());
+    await ui(page.getByRole('img',{name:/^(4K|图)/})).toHaveCount(51);
+    expect(await page.evaluate('window.thumbs')).toBe(51);
+    expect(await page.evaluate('window.reads')).toBeUndefined();
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 20000);
 
 it.each(['image_text','video'])('orders %s and saves explicit claims once after a dropped response', async form => {
   const {page,errors,close} = await openTab(browser,html,{summary});
