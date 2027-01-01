@@ -25,7 +25,10 @@ const stubs: Array<[(id: string) => boolean, string]> = [
     const query = data => ({ data, error: null, isPending: false, isSuccess: true, isError: false, refetch: async () => ({}) });
     const mutation = () => ({ isPending: false, mutate() {}, mutateAsync: async () => ({}) });
     const deep = () => new Proxy(() => {}, { get: (_, key) => key === 'then' ? undefined : deep(), apply: () => undefined });
-    const node = path => new Proxy({}, { get: (_, key) => key === 'useQuery' ? () => query(answers()[path])
+    const node = path => new Proxy({}, { get: (_, key) => key === 'useQuery' ? (_, options) => {
+      if (options?.enabled !== false) (window.reads ??= []).push(path);
+      return query(answers()[path]);
+    }
       : key === 'useMutation' ? mutation : node(path + '.' + String(key)) });
     export const trpc = new Proxy({}, { get: (_, key) => key === 'useUtils' ? () => deep() : node(String(key)) });`],
   [id => id.endsWith('/hooks/use-credits'), 'export const useCreditsBalance=()=>({data:undefined});'],
@@ -108,6 +111,16 @@ async function open(width: number, query = '', compare: Compare = { enabled: tru
   await page.getByRole('textbox', { name: '消息' }).waitFor();
   return { page, errors };
 }
+it('skips the composer-only model lookup in the library and keeps it in chat', async () => {
+  for (const area of ['library', 'chat']) {
+    const { page, errors } = await open(1440, '?area=' + area);
+    try {
+      expect(await page.evaluate('window.reads.includes("fusionCompare.options")')).toBe(area === 'chat');
+      expect(errors).toEqual([]);
+    } finally { await page.close(); }
+  }
+});
+
 const box = async (page: Page, selector: string) => page.locator(selector).first().evaluate(element => {
   const rect = element.getBoundingClientRect();
   return { top: Math.round(rect.top), bottom: Math.round(rect.bottom), left: Math.round(rect.left), width: Math.round(rect.width) };

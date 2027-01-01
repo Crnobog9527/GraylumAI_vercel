@@ -15,7 +15,17 @@ beforeAll(async () => {
   const entry = src + 'library-fixture.tsx';
   const stubs: Record<string,string> = {
     'next/link': 'import {createElement} from "react"; export default function Link({href,children}){return createElement("a",{href},children)}',
-    'next/dynamic': 'export default () => () => null',
+    'next/dynamic': `
+      import { createElement, lazy, Suspense } from 'react';
+      export default load => {
+        const Loaded = lazy(async () => ({default: await load()}));
+        return props => createElement(Suspense, {}, createElement(Loaded, props));
+      }`,
+    '@/components/opc/strategy-overview-dialog': 'export const StrategyOverviewDialog=()=>null',
+    '@/components/library/my-documents': 'export const MyDocuments=()=>null',
+    '@/components/voice/my-voice': 'export const MyVoice=()=>null',
+    '@/components/research/library-evidence': 'export const LibraryEvidence=()=>null',
+    '../publish-monitor/publish/publish-entry': 'export const PublishEntry=()=>null',
     '@/components/opc/workspace-frame': 'export const WorkspaceFrame=({children})=>children',
     '@/lib/session-user': 'export const readSessionUserIdSync=()=>window.actor||"user-a"',
     '@/hooks/use-scan-recognition': 'export const useScanRecognition=()=>({})',
@@ -23,13 +33,16 @@ beforeAll(async () => {
       import { useState } from 'react';
       const read=data=>({data,isSuccess:true,refetch:async()=>({data})});
       window.writes=[];
-      const write={useMutation:()=>({mutateAsync:async input=>{window.writes.push(input);
+      import { useMutation } from '@tanstack/react-query';
+      const write={useMutation:options=>useMutation({...options,mutationFn:async input=>{
+        window.writes.push(input);
+        if(input.patch && location.search.includes('lost') && window.writes.length===1) throw new Error('offline');
         const failure=new URLSearchParams(location.search).get('failure');
         if(failure==='FORBIDDEN')throw Object.assign(new Error('拒绝'),{data:{code:failure,httpStatus:403,path:'opc.editLibrary'}});
         if(failure)throw new Error(failure);
-        return {revision:3}}})};
+        return {revision:3,id:'v2',version:2,status:input.status}}})};
       const item={workItemId:'a',revision:1,title:'旧题',brief:'旧简报',day:'2025-02-01',sourceAvailable:true,
-        contentType:'article',content:[{kind:'brief',id:'v',version:1,status:'final',body:'正文',contentAvailable:true}]};
+        contentType:'article',content:[{kind:'brief',id:'v',version:1,status:location.search.includes('draft')?'draft':'final',body:'正文',contentAvailable:true}]};
       const id='e09b7908-9c3d-4009-a393-cdccf4f31515';
       export const trpc={
         useUtils:()=>({}), useQueries:()=>[read({items:[]})],
@@ -114,6 +127,145 @@ it('explains a save started offline and sends the frozen request only on manual 
     await ui(page.getByText('选题方向已保存')).toBeVisible();
     expect(await page.evaluate('window.writes')).toEqual([frozen]);
     expect(await page.evaluate(() => localStorage.getItem('opc-library-edit:a'))).toBeNull();
+  } finally { await page.close(); }
+});
+
+it.each(['final', 'publication', 'editor', 'autosave'])(
+  'keeps an offline %s for explicit recovery only, including after reconnect', async action => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(3500);
+    try {
+      await page.route('**/*', route => route.fulfill({ contentType:'text/html', body:'<div id="root"></div>' }));
+      await page.goto('https://library.test/app/library?draft');
+      await page.addScriptTag({ content:code });
+      const button = (name:string) => page.getByRole('button',{ name, exact:true });
+      await page.locator('#item-a button').first().click();
+      const publication = action === 'publication', editor = action === 'editor' || action === 'autosave';
+      const key = publication ? 'opc-publication:a' : editor ? 'opc-content-save:a:brief' : 'opc-library-final:a';
+      const stored = () => page.evaluate(k => (k.startsWith('opc-publication') ? sessionStorage : localStorage).getItem(k), key);
+      if (publication) await page.getByLabel('预计发布日期').fill('2026-02-01');
+      if (editor) await button('编辑稿件').click();
+      await page.context().setOffline(true);
+      await page.waitForFunction(() => !navigator.onLine);
+      if (editor) await page.getByLabel('稿件标题',{exact:true}).fill('编辑后的稿件');
+      if (action !== 'autosave') await button(publication ? '保存发布信息' : editor ? '确认定稿文章' : '确认定稿当前稿件').click();
+      await ui(page.getByRole('alert')).toContainText('网络已断开', { timeout:action === 'autosave' ? 3500 : 1200 });
+      const frozen = JSON.parse((await stored())!);
+      expect(frozen.requestId).toBeTruthy();
+      if (editor) expect(frozen.title).toBe('编辑后的稿件');
+      if (publication) expect(frozen.plannedDate).toBe('2026-02-01');
+      else expect(frozen.status).toBe(action === 'autosave' ? 'draft' : 'final');
+      await page.context().setOffline(false);
+      await page.waitForFunction(() => navigator.onLine);
+      expect(await page.evaluate('window.writes')).toEqual([]);
+      await page.evaluate('window.visit(false)');
+      await ui(page.locator('#item-a')).toHaveCount(0);
+      await page.evaluate('window.visit(true)');
+      await page.locator('#item-a button').first().click();
+      if (editor) await button('编辑稿件').click();
+      if (publication) await ui(page.getByLabel('预计发布日期')).toHaveValue(frozen.plannedDate);
+      if (editor) await ui(page.getByLabel('稿件标题',{exact:true})).toHaveValue(frozen.title);
+      const recover = button(publication ? '恢复原保存' : action === 'autosave' ? '恢复草稿同步' : '恢复原定稿');
+      await recover.evaluate((el:HTMLButtonElement) => { el.click(); el.click(); });
+      await ui.poll(stored).toBeNull();
+      await ui(recover).toHaveCount(0);
+      await page.evaluate(k => navigator.locks.request(k, () => {}),key);
+      expect(await page.evaluate('window.writes')).toEqual([expect.objectContaining({
+        requestId:frozen.requestId, status:frozen.status, ...(editor ? {title:frozen.title,body:frozen.body} : {}),
+      })]);
+    } finally { await page.close(); }
+  }, 15000);
+
+it.each(['final', 'publication'])('a %s cannot consume a lost topic save or replace the next title', async action => {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(3500);
+  try {
+    await page.route('**/*', route => route.fulfill({ contentType:'text/html', body:'<div id="root"></div>' }));
+    await page.goto('https://library.test/app/library?draft&lost');
+    await page.addScriptTag({ content:code });
+    const button = (name:string) => page.getByRole('button',{ name, exact:true });
+    const open = () => page.locator('#item-a button').first().click();
+    const topic = () => page.getByRole('button',{ name:/选题方向/ }).click();
+    const field = page.getByLabel('方向名称',{exact:true});
+    await open();
+    await button('编辑稿件').click();
+    await topic();
+    await field.fill('第一次标题');
+    await button('保存选题方向').click();
+    await ui(page.getByRole('alert')).toContainText('还不确定');
+    await button('← 返回稿件').click();
+    await button('← 返回详情').click();
+    await ui(button('恢复原定稿')).toHaveCount(0);
+    await ui(button('恢复原保存')).toHaveCount(0);
+    if (action === 'final') {
+      await button('确认定稿当前稿件').click();
+      await ui(page.getByRole('dialog')).toHaveCount(0);
+      await open();
+    } else {
+      await button('保存发布信息').click();
+      await ui.poll(() => page.evaluate('window.writes.length')).toBe(2);
+    }
+    await button('编辑稿件').click();
+    await topic();
+    await ui(field).toBeDisabled();
+    await ui(field).toHaveValue('第一次标题');
+    await button('恢复原保存').evaluate((el:HTMLButtonElement) => { el.click(); el.click(); });
+    await ui(page.getByText('选题方向已保存')).toBeVisible();
+    await topic();
+    await field.fill('第二次标题');
+    await button('保存选题方向').click();
+    await ui(page.getByText('选题方向已保存')).toBeVisible();
+    const writes = await page.evaluate('window.writes') as {requestId:string;patch?:{title:string}}[];
+    expect(writes.map(w => w.patch?.title)).toEqual(['第一次标题',undefined,'第一次标题','第二次标题']);
+    expect(writes[2]).toEqual(writes[0]);
+    expect(writes[3]!.requestId).not.toBe(writes[0]!.requestId);
+  } finally { await page.close(); }
+}, 15000);
+
+it('does not create another final from details while the unchanged editor final is unconfirmed', async () => {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(3500);
+  try {
+    await page.route('**/*', route => route.fulfill({ contentType:'text/html', body:'<div id="root"></div>' }));
+    await page.goto('https://library.test/app/library?draft');
+    await page.addScriptTag({ content:code });
+    const click = (name:string) => page.getByRole('button',{ name, exact:true }).click();
+    await page.locator('#item-a button').first().click();
+    await click('编辑稿件');
+    await page.context().setOffline(true);
+    await page.waitForFunction(() => !navigator.onLine);
+    await click('确认定稿文章');
+    await ui(page.getByRole('alert')).toContainText('网络已断开');
+    const frozen = await page.evaluate(() => JSON.parse(localStorage.getItem('opc-content-save:a:brief')!));
+    await click('← 返回详情');
+    await page.context().setOffline(false);
+    await page.waitForFunction(() => navigator.onLine);
+    await click('确认定稿当前稿件');
+    await ui(page.getByRole('alert')).toContainText('稿件编辑');
+    expect(await page.evaluate('window.writes')).toEqual([]);
+    await click('编辑稿件');
+    await click('恢复原定稿');
+    await ui(page.getByRole('dialog')).toHaveCount(0);
+    expect(await page.evaluate('window.writes')).toEqual([expect.objectContaining({requestId:frozen.requestId,status:'final'})]);
+  } finally { await page.close(); }
+}, 15000);
+
+it.each(['final','publication','editor'])('a refused %s clears only its own recovery', async action => {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(3500);
+  try {
+    await page.route('**/*', route => route.fulfill({ contentType:'text/html', body:'<div id="root"></div>' }));
+    await page.goto('https://library.test/app/library?draft&failure=OPC_CONTENT_BINDING');
+    await page.addScriptTag({ content:code });
+    const button = (name:string) => page.getByRole('button',{ name, exact:true });
+    await page.locator('#item-a button').first().click();
+    if (action === 'editor') await button('编辑稿件').click();
+    const submit = button(action === 'editor' ? '确认定稿文章' : action === 'final' ? '确认定稿当前稿件' : '保存发布信息');
+    await submit.click();
+    await ui(page.getByRole('alert')).toContainText(action === 'publication' ? '没有保存成功' : '没有定稿成功');
+    await ui(submit).toBeEnabled();
+    await ui(page.getByRole('button',{name:/恢复原|恢复草稿/})).toHaveCount(0);
+    expect(await page.evaluate('window.writes.length')).toBe(1);
   } finally { await page.close(); }
 });
 
