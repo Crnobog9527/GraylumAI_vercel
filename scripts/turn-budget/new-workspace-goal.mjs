@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { activeGoal } from '../../packages/db/tests/goal-coach/active.mjs';
 import { chatScenario } from './lib/chat.mjs';
 
+// Scenarios share one database. Keep these populated fixtures after the existing empty-account
+// probes so their data and cached plans cannot change those probes' lock measurements.
 const goal = chatScenario(true);
 export default {
   ...goal,

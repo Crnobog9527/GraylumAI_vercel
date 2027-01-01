@@ -81,6 +81,7 @@ function LiveAccount({ view, origin, goalCoachActor }: { view: WorkspaceView; or
   const { membership, memberDelayed, profile, brands } = useGoalReads();
   const { query, facts, retryNames } = useContext(Plan)!;
   const planDelayed = useDelayedRefresh(query);
+  const profileDelayed = useDelayedRefresh(profile);
   if ((query.isError && !planDelayed) || (query.data && query.data.businessId !== businessId)) {
     return <main className={styles.pane}><p role="alert">暂时读不到当前账号的计划。
       <button type="button" onClick={() => void query.refetch()}>重试</button></p></main>;
@@ -96,8 +97,8 @@ function LiveAccount({ view, origin, goalCoachActor }: { view: WorkspaceView; or
     {memberDelayed && <p role="alert">会员资格暂时未能更新。<button onClick={() => void membership.refetch()}>重试</button></p>}
     {planDelayed && <p role="alert">计划暂时未能更新，显示上次读取的内容。<button onClick={() => void query.refetch()}>重试</button></p>}
   </>;
-  const coach = goalCoachActor && view.tab === 'goals' && !query.isError &&
-    profile.isFetchedAfterMount && !profile.isError && profile.data?.id === goalCoachActor &&
+  const coach = goalCoachActor && view.tab === 'goals' &&
+    profile.isFetchedAfterMount && (!profile.isError || profileDelayed) && profile.data?.id === goalCoachActor &&
     brands.isFetchedAfterMount && !brands.isError && brands.data?.some(b => b.businessId === businessId && !b.isArchived && b.currentSourceVersionId)
     ? <Suspense fallback={null}><GoalCoach key={goalCoachActor + businessId} businessId={businessId} platform={view.platform} /></Suspense> : null;
   const area = <AccountArea coach={coach} view={view} origin={origin} paid={paid} facts={facts} retryNames={retryNames} notice={notice} />;

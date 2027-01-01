@@ -1,31 +1,67 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import type { TurnView } from '@repo/api/src/services/turn/view';
 import { trpc } from '@/trpc/client';
 import { statusOf } from '@/trpc/read-retry';
 import { runTurn } from '@/lib/turn-stream';
 import { BALANCE_CUT, CONTINUE_TEXT, unsavedBalanceText } from '@/lib/balance-cut';
 import { trimmedToolNotices, turnCodeNotice } from '@/lib/turn-notices';
-import { liveAfter, neverOpened, STALL_MS, withResearchRow, type LiveTurn } from '@/app/(zh-hans)/app/runtime/use-turn-chat';
+import { droppedCode, liveAfter, neverOpened, pauseMark, STALL_MS, withResearchRow, type LiveTurn } from '@/app/(zh-hans)/app/runtime/use-turn-chat';
 import { announceTurnClosed, onTurnClosed } from '@/app/(zh-hans)/app/runtime/turn-closed-channel';
 import { type GoalView, AccessLost, catchUp, PAGE, readPage, mergePages } from './history';
 
 type Send = { kind: 'question' } | { kind: 'resume'; turn: number } | { kind: 'cut'; turn: number };
-type Pending = { question: string; live: LiveTurn };
-export type Draft = { text: string; active?: boolean; sending?: Promise<void> };
+type Attempt = {
+  requestId: string; action: Send; question: string; live: LiveTurn; controller: AbortController;
+  before: number | null; pause: string | null; sessionId: string | null; turnId?: number;
+  checking?: boolean; lost?: boolean; retryable?: boolean;
+};
+// Lives only for this mounted account and brand. The stream writes to its original scope,
+// even when the user is looking at a different platform.
+export type Draft = {
+  text: string; active?: boolean; notice?: string; attempt?: Attempt;
+  creating?: Promise<{ sessionId: string | null }>;
+  redraw?: () => void; refresh?: () => void; refuse?: (error: unknown) => void;
+};
 const denied = (code: string) => ['TURN_ACCOUNT_DENIED', 'TURN_SESSION_DENIED', 'TURN_UNAUTHENTICATED', 'TURN_TOMBSTONED',
   'TURN_SESSION_ERASED', 'TURN_ACCOUNT_ERASING', 'OPC_BUSINESS_ARCHIVED'].includes(code);
-const empty = (): LiveTurn => ({ text: '', rows: [], trimmed: [], steps: [] });
 
-// Keyed by the mounted actor, brand and view. Only the unsent draft and first-send barrier
-// span platform switches. Never read or populate the ordinary chat's persistent cache.
+function finish(draft: Draft, code: string | null, notice?: string | null) {
+  const sent = draft.attempt!;
+  draft.attempt = undefined;
+  if (sent.question && draft.text.trim() === sent.question && (!code || code === BALANCE_CUT ||
+    code === 'TURN_REPLY_CUT' || code === 'TURN_PAUSED_FOR_CREDITS')) draft.text = '';
+  draft.notice = notice ?? (code && code !== BALANCE_CUT && code !== 'TURN_PAUSED_FOR_CREDITS' ? turnCodeNotice(code).text : '');
+  sent.controller.abort();
+}
+
+function reconcile(draft: Draft, view: TurnView) {
+  const sent = draft.attempt;
+  if (!sent) return;
+  const last = view.lastTurn;
+  const recorded = view.messages.find(m => m.role === 'assistant' && (m.requestId === sent.requestId || m.rootRequestId === sent.requestId));
+  // Another device can close a different turn during a lost POST. Its reply cannot confirm this request.
+  const lastMessage = last && view.messages.find(m => m.turnId === last.turnId && m.requestId);
+  const closed = last && last.turnId !== sent.before && (sent.turnId === last.turnId ||
+    (sent.turnId === undefined && (!lastMessage || lastMessage.requestId === sent.requestId) &&
+      (!last.rootRequestId || last.rootRequestId === sent.requestId)));
+  const paused = pauseMark(view);
+  if (recorded || closed) {
+    const code = closed && (!recorded || recorded.turnId === last.turnId) ? droppedCode(view, sent.before) : null;
+    const unsaved = code === BALANCE_CUT && !view.messages.some(m => m.role === 'assistant' && m.turnId === last?.turnId);
+    finish(draft, unsaved ? 'TURN_INSUFFICIENT_CREDITS' : code, unsaved ? unsavedBalanceText(BALANCE_CUT) : null);
+  } else if (paused && paused !== sent.pause) {
+    finish(draft, 'TURN_PAUSED_FOR_CREDITS');
+  } else if (sent.lost) {
+    sent.retryable = !view.activeTurn || !!paused;
+    draft.notice = sent.retryable ? '暂时无法确认是否已送达。请检查网络后重试。' : '';
+  }
+}
+
 export function useGoalChat(goal: GoalView, draft: Draft, revoke: () => void) {
   const utils = trpc.useUtils();
   const { client } = utils;
-  const [text, setText] = useState(draft.text);
-  const [pending, setPending] = useState<Pending>();
-  const [notice, setNotice] = useState('');
-  const uncertain = useRef<string | null>(null);
+  const [, redraw] = useReducer(n => n + 1, 0);
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
   const [paging, setPaging] = useState(false);
@@ -35,13 +71,11 @@ export function useGoalChat(goal: GoalView, draft: Draft, revoke: () => void) {
   const session = useRef<string | null>(null);
   const reads = useRef(0);
   const mounted = useRef(false);
-  const sending = useRef(false);
   const reading = useRef(false);
-  useLayoutEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
+  const invalidateRead = useCallback(() => {
+    reads.current++;
+    reading.current = false;
   }, []);
-  const write = (value: string) => { draft.text = value; setText(value); };
   const refuse = useCallback((error: unknown) => {
     const code = (error as { data?: { code?: string } })?.data?.code;
     if (error instanceof AccessLost || [401, 403, 404].includes(statusOf(error) ?? 0)
@@ -52,18 +86,18 @@ export function useGoalChat(goal: GoalView, draft: Draft, revoke: () => void) {
   }, [revoke]);
 
   const read = useCallback(async (mode: 'open' | 'refresh' | 'older' = 'refresh') => {
-    if (!mounted.current || sending.current || reading.current) return;
+    if (!mounted.current || (reading.current && mode !== 'older')) return;
     const version = ++reads.current;
     reading.current = true;
     const current = () => mounted.current && version === reads.current;
     if (mode === 'older') setPaging(true);
     try {
-      // Another mount may still be creating this view's very first conversation.
-      const previous = draft.sending;
-      if (previous) await previous;
+      // Block only on initial creation. History can load while the model is still answering.
+      if (draft.creating) await draft.creating;
       if (!current()) return;
       const id = mode === 'open' || !session.current ? (await client.runtime.goalConversation.query(goal)).sessionId : session.current;
       if (!current()) return;
+      if (draft.attempt?.sessionId && draft.attempt.sessionId !== id) throw new AccessLost();
       const prior = id === session.current ? saved.current : null;
       let data: TurnView | null = null;
       let more: boolean | undefined;
@@ -78,13 +112,9 @@ export function useGoalChat(goal: GoalView, draft: Draft, revoke: () => void) {
         }
       }
       if (!current()) return;
-      if (prior?.activeTurn && !data?.activeTurn) void utils.credits.getBalance.invalidate();
-      if (previous) setText(draft.text);
-      if (uncertain.current && data && (data.activeTurn || data.messages.some(m =>
-        m.requestId === uncertain.current || m.rootRequestId === uncertain.current))) {
-        uncertain.current = null;
-        setNotice('');
-      }
+      const sent = draft.attempt;
+      if (data) reconcile(draft, data);
+      if ((prior?.activeTurn && !data?.activeTurn) || (sent && !draft.attempt)) void utils.credits.getBalance.invalidate();
       session.current = id;
       saved.current = data;
       setView(data);
@@ -98,6 +128,23 @@ export function useGoalChat(goal: GoalView, draft: Draft, revoke: () => void) {
     }
   }, [draft, goal, refuse, client, utils]);
 
+  useLayoutEffect(() => {
+    mounted.current = true;
+    draft.redraw = redraw;
+    draft.refuse = refuse;
+    draft.refresh = () => {
+      reading.current = false;
+      void read();
+      redraw();
+    };
+    return () => {
+      mounted.current = false;
+      invalidateRead();
+      delete draft.redraw;
+      delete draft.refuse;
+      delete draft.refresh;
+    };
+  }, [draft, read, refuse, invalidateRead]);
   useEffect(() => {
     const refresh = () => { if (!document.hidden) void read('open'); };
     void read('open');
@@ -110,90 +157,96 @@ export function useGoalChat(goal: GoalView, draft: Draft, revoke: () => void) {
       window.removeEventListener('online', refresh);
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
-      reading.current = false;
     };
   }, [read]);
   const paused = view?.activeTurn?.pauseReason === 'waiting_credits';
+  const checking = draft.attempt?.checking;
   useEffect(() => {
-    if (!failed && (!view?.activeTurn || paused)) return;
+    if (!failed && !checking && (!view?.activeTurn || paused)) return;
     const timer = setInterval(() => void read(), 3000);
     return () => clearInterval(timer);
-  }, [read, failed, view, paused]);
+  }, [read, failed, view, paused, checking]);
 
-  async function submit(action: Send, question: string, refusedCut?: (code: string, turn: number) => void) {
-    const requestId = crypto.randomUUID();
-    const controller = new AbortController();
+  async function submit(action: Send, sent: Attempt, refusedCut?: (code: string, turn: number) => void) {
+    const { requestId, question, controller } = sent;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
-      const id = session.current ?? (await client.runtime.startGoalConversation.mutate({ goal, requestId })).sessionId;
-      // A platform switch keeps the original request. Leaving the brand or losing access cancels a not-yet-started turn.
-      if (!draft.active) return;
-      if (!id) throw new AccessLost();
-      session.current = id;
+      if (!sent.sessionId) {
+        draft.creating = client.runtime.startGoalConversation.mutate({ goal, requestId });
+        try { sent.sessionId = (await draft.creating).sessionId; } finally { delete draft.creating; }
+      }
+      if (!draft.active || draft.attempt !== sent) return;
+      if (!sent.sessionId) throw new AccessLost();
+      session.current = sent.sessionId;
       const body = action.kind === 'resume' ? { kind: 'resume', resumeOf: action.turn } :
         { kind: 'chat', goal, text: action.kind === 'cut' ? CONTINUE_TEXT : question,
           ...(action.kind === 'cut' && { continueOf: action.turn }) };
-      const reset = () => {
+      // Silence is not a failure. Check the server without cutting a healthy stream.
+      const watch = () => {
         clearTimeout(timeout);
-        timeout = setTimeout(() => controller.abort(), STALL_MS);
+        sent.checking = false;
+        timeout = setTimeout(() => {
+          if (draft.attempt !== sent) return;
+          sent.checking = true;
+          draft.refresh?.();
+        }, STALL_MS);
       };
-      reset();
-      const result = await runTurn({ ...body, sessionId: id, requestId }, event => {
-        reset();
-        if (!mounted.current) return;
-        setPending(old => {
-          if (!old) return old;
-          const live = old.live;
-          switch (event.type) {
-            case 'text': case 'step': return { question, live: liveAfter(live, event) };
-            case 'opened': return { question, live: { ...live, trimmed: trimmedToolNotices(event.tools) } };
-            case 'research_call': return { question, live: { ...live, rows: withResearchRow(live.rows, event) } };
-            default: return old;
-          }
-        });
+      watch();
+      const result = await runTurn({ ...body, sessionId: sent.sessionId, requestId }, event => {
+        if (!draft.active || draft.attempt !== sent) return;
+        watch();
+        const live = sent.live;
+        switch (event.type) {
+          case 'text': case 'step': sent.live = liveAfter(live, event); break;
+          case 'opened': sent.turnId = event.turnId; live.trimmed = trimmedToolNotices(event.tools); break;
+          case 'research_call': live.rows = withResearchRow(live.rows, event); break;
+        }
+        draft.redraw?.();
       }, { fetch: window.fetch.bind(window), signal: controller.signal });
+      if (!draft.active || draft.attempt !== sent) return;
       const code = result.state === 'refused' ? result.code
         : result.state === 'finished' && result.last.type === 'error' ? result.last.code : null;
       if (code && (denied(code) || (result.state === 'refused' && [401,403].includes(result.status)))) throw new AccessLost();
       if (code && action.kind === 'cut') refusedCut?.(code, action.turn);
-      const kept = code && code !== 'TURN_REQUEST_REPLAYED' && (turnCodeNotice(code).kept ||
-        (result.state === 'refused' && result.status < 500) || (result.state === 'finished' && neverOpened(result)));
-      if (action.kind === 'question' && !kept) write('');
-      if (code && code !== 'TURN_REQUEST_REPLAYED' && code !== BALANCE_CUT) {
-        setNotice((action.kind === 'cut' && unsavedBalanceText(code)) || turnCodeNotice(code).text);
+      if (result.state === 'lost' || code === 'TURN_REQUEST_REPLAYED' || (result.state === 'refused' && result.status >= 500)
+        || (code && result.state === 'finished' && !result.last.turnId && !neverOpened(result))) {
+        sent.lost = true;
+      } else {
+        finish(draft, code, code && action.kind === 'cut' ? unsavedBalanceText(code) : null);
       }
-      if (result.state === 'lost') {
-        uncertain.current = requestId;
-        setNotice('请刷新后查看结果，不要重复发送相同内容。');
-      }
+      draft.refresh?.();
       void utils.credits.getBalance.invalidate();
       announceTurnClosed();
     } catch (error) {
-      if (mounted.current) refuse(error);
+      if (draft.attempt !== sent) return;
+      draft.attempt = undefined;
+      if (draft.refuse) draft.refuse(error);
       else if (error instanceof AccessLost) draft.text = '';
     } finally {
       clearTimeout(timeout);
-      sending.current = false;
-      setPending(undefined);
     }
   }
 
+  const pending = draft.attempt?.retryable ? undefined : draft.attempt;
   const busy = !!pending || !!view?.activeTurn;
   function send(action: Send, refusedCut?: (code: string, turn: number) => void) {
-    if (!mounted.current || !ready || failed || draft.sending || paging || pending || (busy && action.kind !== 'resume')) return;
-    const question = action.kind === 'question' ? text.trim() : '';
+    if (!mounted.current || !ready || failed || paging || (draft.attempt && !draft.attempt.retryable) || (busy && action.kind !== 'resume')) return;
+    const question = action.kind === 'question' ? draft.text.trim() : '';
     if (action.kind === 'question' && !question) return;
-    if (!navigator.onLine) { setNotice('网络不可用。'); return; }
-    reads.current++;
-    reading.current = false;
-    sending.current = true;
-    setPending({ question, live: empty() });
-    setNotice('');
-    uncertain.current = null;
-    draft.sending = submit(action, question, refusedCut).finally(() => {
-      delete draft.sending;
-      if (mounted.current) void read();
-    });
+    if (!navigator.onLine) { draft.notice = '网络不可用。'; redraw(); return; }
+    invalidateRead();
+    const retry = draft.attempt;
+    const sameAction = retry?.action.kind === action.kind && (action.kind === 'question'
+      ? retry.question === question : retry.action.kind !== 'question' && retry.action.turn === action.turn);
+    const requestId = retry?.retryable && sameAction ? retry.requestId : crypto.randomUUID();
+    const sent: Attempt = { requestId, action, question, controller: new AbortController(), sessionId: session.current,
+      before: view?.lastTurn?.turnId ?? null, pause: pauseMark(view), live: { text: '', rows: [], trimmed: [], steps: [] } };
+    draft.notice = '';
+    draft.attempt = sent;
+    redraw();
+    void submit(action, sent, refusedCut);
   }
-  return { ready, failed, view, busy, paused, pending, paging, older, notice, text, write, read, send };
+  const write = (value: string) => { draft.text = value; redraw(); };
+  return { ready, failed, view, busy, paused, pending: ready ? pending : undefined, paging, older, notice: draft.notice,
+    text: pending?.question ? '' : draft.text, write, read, send };
 }

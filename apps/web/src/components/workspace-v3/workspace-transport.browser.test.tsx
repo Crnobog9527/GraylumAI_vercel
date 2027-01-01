@@ -386,3 +386,173 @@ it('recovers a lost stream by reading, and resumes and continues only on explici
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 20000);
+
+async function coachTab() {
+  const tab = await open(false);
+  const { page, results, release } = tab;
+  const brand = { id: businessId, name: '手作', asOf: today, works: [],
+    platforms: ['youtube','tiktok'].map(platform => ({ platform, name: '手作', fans: 1 })) };
+  results['workspaceV3.summary'] = { source: 'live', goalCoachActor: 'new', brands: [brand] };
+  results['runtime.goalConversation'] = { sessionId: '00000000-0000-4000-8000-000000000007' };
+  release();
+  const panel = page.getByLabel('目标教练', { exact: true });
+  const input = panel.getByRole('textbox'), send = panel.getByRole('button', { name: '发送', exact: true });
+  const pick = (key: string) => page.getByRole('group', { name: '看哪个平台' }).locator('[data-platform=' + key + ']').click();
+  const posts: string[] = [];
+  const state = { running: false, failed: false };
+  await page.route('**/api/turn*', route => {
+    if (route.request().method() === 'POST') {
+      posts.push(route.request().postDataJSON().requestId);
+      return route.abort('failed');
+    }
+    const url = new URL(route.request().url());
+    const messages = url.searchParams.has('afterSeq') ? [] : [{ seq: 1, turnId: 1, role: 'assistant', content: '旧回答' }];
+    return route.fulfill({ json: { messages, calls: [], activeTurn: state.running ? { turnId: 7, state: 'running' } : null,
+      lastTurn: state.failed ? { turnId: 7, failureCode: 'turn_provider_busy' } : null } });
+  });
+  await page.goto(ORIGIN + '/app/workspace');
+  await ui(panel).toContainText('旧回答');
+  return { ...tab, panel, input, send, pick, posts, state };
+}
+
+it('preserves the draft on a transient plan, profile or brand refresh, but discards it on account change', async () => {
+  const { page, panel, input, results, close } = await coachTab();
+  const focus = () => page.evaluate(() => {
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('visibilitychange'));
+  });
+  try {
+    await input.fill('还没发送');
+    for (const path of ['growth.summary','user.getUserProfile','opc.businesses']) {
+      let bad = true;
+      await page.route('**/api/trpc/**', r => bad && r.request().url().includes(path) ? r.fulfill({ status: 503, json: {} }) : r.fallback());
+      for (const status of [503,200]) {
+        const reply = page.waitForResponse(r => r.url().includes(path) && r.status() === status, { timeout: 3500 });
+        await focus(); await reply;
+        await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        await ui(input).toHaveValue('还没发送');
+        bad = false;
+      }
+    }
+    results['user.getUserProfile'] = { id: 'other' };
+    await focus();
+    await ui(panel).toHaveCount(0);
+  } finally { await close(); }
+}, 25000);
+
+it('retains undelivered text across a switch and reuses its id only for the same explicit retry', async () => {
+  const { input, send, pick, posts, close } = await coachTab();
+  try {
+    await input.fill('请分析'); await send.click();
+    await ui(send).toBeEnabled();
+    await pick('tiktok'); await ui(input).toHaveValue('');
+    await pick('all'); await ui(input).toHaveValue('请分析');
+    expect(posts).toHaveLength(1);
+    await send.click(); await ui(send).toBeEnabled();
+    await input.fill('不同问题'); await send.click();
+    await expect.poll(() => posts.length).toBe(3);
+    expect(posts[0]).toBeTruthy();
+    expect(posts[0]).toBe(posts[1]);
+    expect(posts[2]).not.toBe(posts[0]);
+  } finally { await close(); }
+}, 20000);
+
+it('reads history mid-stream and restores a failed question even when the error was delivered while away', async () => {
+  const { page, panel, input, send, pick, close } = await coachTab();
+  const gate = Promise.withResolvers<void>();
+  try {
+    await page.route('**/api/turn', async r => {
+      await gate.promise;
+      return r.fulfill({ contentType: 'text/event-stream', body: 'data: {"type":"error","turnId":7,"code":"TURN_PROVIDER_BUSY"}\n\n' });
+    });
+    await pick('youtube'); await ui(panel).toContainText('旧回答');
+    await input.fill('原问题'); await send.click();
+    await pick('tiktok'); await ui(panel).not.toContainText('原问题');
+    await pick('youtube'); await ui(panel).toContainText('旧回答', { timeout: 2000 });
+    await ui(panel).toContainText('原问题'); await ui(send).toBeDisabled();
+    await pick('tiktok'); gate.resolve(); await ui(panel).not.toContainText('模型服务繁忙');
+    await pick('youtube'); await ui(panel).toContainText('模型服务繁忙');
+    await ui(input).toHaveValue('原问题');
+  } finally { gate.resolve(); await close(); }
+}, 20000);
+
+for (const opened of [true, false]) it('checks a silent stream before dropping it and restores a failed turn, opened=' + opened, async () => {
+  const { state, page, panel, send, input, close } = await coachTab();
+  try {
+    await page.evaluate(opened => {
+      const original = window.fetch.bind(window);
+      window.fetch = (url, options) => {
+        if (options?.method !== 'POST' || !String(url).endsWith('/api/turn')) return original(url, options);
+        return Promise.resolve(new Response(new ReadableStream({ start(controller) {
+          if (opened) controller.enqueue(new TextEncoder().encode(
+            'data: {"type":"opened","turnId":7}\n\ndata: {"type":"text","delta":"已经写出的前半段"}\n\n'));
+          options.signal?.addEventListener('abort', () => {
+            document.body.dataset.interrupted = 'true';
+            controller.error(new DOMException('stop', 'AbortError'));
+          });
+        } })));
+      };
+    }, opened);
+    await input.fill('我的长问题');
+    state.running = true;
+    await send.click();
+    await ui(panel).toContainText('我的长问题');
+    await page.waitForTimeout(11000);
+    await ui(page.locator('body')).not.toHaveAttribute('data-interrupted', 'true');
+    if (opened) await ui(panel).toContainText('已经写出的前半段');
+    await ui(panel).toContainText('我的长问题');
+    state.running = false;
+    state.failed = true;
+    await ui(panel).toContainText('模型服务繁忙');
+    await ui(input).toHaveValue('我的长问题');
+    await ui(send).toBeEnabled();
+    await ui(page.locator('body')).toHaveAttribute('data-interrupted','true');
+  } finally { await close(); }
+}, 30000);
+
+it('keeps a dropped question while running and shows a later failure without another POST', async () => {
+  const { page, panel, input, send, posts, state, close } = await coachTab();
+  try {
+    await input.fill('断线前的提问');
+    state.running = true;
+    const reread = page.waitForResponse(r => r.url().includes('/api/turn?') && r.url().includes('afterSeq'));
+    await send.click(); await reread;
+    await ui(panel).toContainText('断线前的提问');
+    await ui(send).toBeDisabled();
+    state.running = false;
+    state.failed = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await ui(panel).toContainText('模型服务繁忙');
+    await ui(input).toHaveValue('断线前的提问');
+    await ui(send).toBeEnabled();
+    expect(posts).toHaveLength(1);
+  } finally { await close(); }
+}, 20000);
+
+it('prepends earlier goal messages on scroll without losing the reading position or sending a turn', async () => {
+  const { page, panel, posts, close } = await coachTab();
+  const cursors: number[] = [];
+  try {
+    await page.route('**/api/turn?*', r => {
+      if (r.request().method() !== 'GET') return r.fallback();
+      const before = Number(new URL(r.request().url()).searchParams.get('beforeSeq') ?? 121);
+      cursors.push(before);
+      const count = Math.min(50, before - 1);
+      const messages = Array.from({ length: count }, (_, i) => ({ seq: before - count + i,
+        role: 'assistant', content: '历史 ' + (before - count + i), turnId: before - count + i }));
+      return r.fulfill({ json: { messages, calls: [], activeTurn: null, lastTurn: null } });
+    });
+    await page.reload();
+    const log = panel.getByRole('log');
+    await ui(log.locator('p')).toHaveCount(50);
+    for (const n of [100,120]) {
+      await log.evaluate(el => { el.scrollTop = 0; });
+      await ui(log.locator('p')).toHaveCount(n);
+      expect(await log.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    }
+    expect(await log.locator('p').allTextContents()).toEqual(Array.from({ length: 120 }, (_, i) => '历史 ' + (i + 1)));
+    expect(cursors).toEqual([121,71,21]);
+    expect(posts).toEqual([]);
+  } finally { await close(); }
+}, 20000);

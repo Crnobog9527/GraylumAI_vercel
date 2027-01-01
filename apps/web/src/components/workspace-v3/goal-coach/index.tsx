@@ -28,7 +28,12 @@ export function GoalCoach(props: Props) {
   const [lost, setLost] = useState<PlatformScope>();
   useLayoutEffect(() => {
     for (const draft of Object.values(drafts)) draft.active = true;
-    return () => { for (const draft of Object.values(drafts)) draft.active = false; };
+    return () => {
+      for (const draft of Object.values(drafts)) {
+        draft.active = false;
+        draft.attempt?.controller.abort();
+      }
+    };
   }, [drafts]);
   const revoke = useCallback(() => {
     // Discard all drafts on denial. A different scope must authorize from scratch.
@@ -59,19 +64,19 @@ function Thread({ businessId, platform, draft, revoke }: Props & { draft: Draft;
       el.scrollTop = el.scrollHeight - anchor.current;
       anchor.current = null;
     } else el.scrollTop = el.scrollHeight;
-  }, [lastSeq, live, paging, chat.notice, failed, paused]);
+  }, [lastSeq, live, paging, chat.notice, failed, paused, pending?.requestId]);
   const cutNotice = cut.notice(blocked, turn => send({ kind: 'cut', turn }, cut.refused));
   function submit() {
     if (!blocked && !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) send({ kind: 'question' });
   }
   return <aside className={s.panel + ' ' + styles.dock} data-goal-coach="" aria-label="目标教练">
     <header><Feather size={18} /><strong>AI 教练</strong><span>{platform === 'all' ? '全部平台' : PLATFORMS[platform].name}</span></header>
-    <div className={s.log} ref={list} role="log" aria-label="目标对话">
-      {chat.older && <div className={s.actions}><button disabled={paging || !!pending} onClick={() => {
-        const el = list.current!;
-        anchor.current = el.scrollHeight - el.scrollTop;
-        void read('older');
-      }}>查看更早的消息</button></div>}
+    <div className={s.log} ref={list} role="log" aria-label="目标对话" tabIndex={0} onScroll={event => {
+      const el = event.currentTarget;
+      if (!chat.older || failed || paging || pending || el.scrollTop > 1 || anchor.current !== null) return;
+      anchor.current = el.scrollHeight - el.scrollTop;
+      void read('older');
+    }}>
       {messages?.map(m => <Fragment key={m.seq}>
         {m.role === 'assistant' && <>
           <TurnStepList steps={m.steps ?? []} />
@@ -96,10 +101,9 @@ function Thread({ businessId, platform, draft, revoke }: Props & { draft: Draft;
       {!ready && !failed && <p role="status">正在读取对话…</p>}
       {failed && <div role="alert" className={s.actions}>暂时读取不到对话记录，页面会继续重试。
         <button onClick={() => void read('open')}>重试</button></div>}
-      {ready && !failed && !busy && !messages?.length && !chat.notice && <p>这周先做什么？可以和我聊聊你的目标和进度。</p>}
     </div>
     <div className={s.composer}>
-      <textarea aria-label="给目标教练发消息" placeholder="问问教练…" rows={2} value={text} disabled={!!pending || !!draft.sending}
+      <textarea aria-label="给目标教练发消息" placeholder="问问教练…" rows={2} value={text} disabled={!!pending || (!ready && busy)}
         onChange={event => write(event.target.value)} onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();
