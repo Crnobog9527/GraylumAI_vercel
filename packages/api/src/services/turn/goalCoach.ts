@@ -41,7 +41,7 @@ function fitExchange(pair: Exchange, budget: number) {
   const question = Array.from(pair.question), answer = Array.from(pair.answer);
   const clip = (text: string[], n: number) => text.length <= n ? text.join('')
     : text.slice(0, Math.ceil(n / 2)).join('') + '…' + text.slice(-Math.floor(n / 2)).join('');
-  let low = 8, high = Math.max(question.length, answer.length);
+  let low = 8, high = Math.max(question.length, answer.length) - 1;
   let best: Exchange | undefined;
   while (low <= high) {
     const n = Math.floor((low + high) / 2);

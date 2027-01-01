@@ -180,3 +180,13 @@ it('shares spare space among long replies without discarding an original interru
   memory[0]!.recent[0]!.excerpt = true;
   expect(inPrompt(memory.slice(0,1)).platformDiscussions).toEqual(memory.slice(0,1));
 });
+
+it('does not mark unchanged text as an excerpt when the full payload is one byte too large', () => {
+  const pair = exchange('结论？', '');
+  const memory = [{ platform:'x', recent:[exchange('一', '甲'.repeat(1000)), exchange('二', '乙'.repeat(1000)), pair] }];
+  const space = 8193 - Buffer.byteLength(JSON.stringify({platformDiscussions:memory}));
+  pair.answer = 'a'.repeat(space % 3) + '结'.repeat(Math.floor(space / 3));
+  const kept = inPrompt(memory).platformDiscussions[0].recent[2];
+  expect(kept.excerpt).toBe(true);
+  expect(kept.answer).toContain('…');
+});
