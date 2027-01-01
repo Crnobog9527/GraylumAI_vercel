@@ -17,6 +17,7 @@ import { useScanRecognition } from '@/hooks/use-scan-recognition';
 import { libraryTabFromParam, libraryTabParam, type LibraryTab } from './library-tab';
 import { LibraryDirectory } from './library-directory';
 import styles from './library.module.css';
+import { statusOf } from '@/trpc/read-retry';
 import { WorkspaceReturn } from './workspace-return';
 import { previousWorkspace } from '@/components/workspace-v3/library-route';
 import { WORKSPACE_PATH } from '@/components/workspace-v3/workspace-url';
@@ -182,7 +183,8 @@ export default function LibraryPage(){
  async function updateStage(account:Account,stage:Account['stage']){setError('');try{await edit.mutateAsync({requestId:crypto.randomUUID(),target:'account',targetId:account.projectId,expectedRevision:account.revision,patch:{stage}});await library.refetch();}catch{setError('账号阶段已有新版本。已停止覆盖，请刷新后重试。');}}
  const libraryReady=library.isSuccess&&!library.error;
  const count=(value:number)=>libraryReady?value:'—';
- const businesses=library.data?.businesses as Business[] | undefined;
+ const refused=[401,403,404].includes(statusOf(library.error)??0);
+ const businesses=refused?undefined:library.data?.businesses as Business[] | undefined;
  // An account with nothing left under it (its positioning deleted, no work) is not listed (live-positioning.ts).
  const accounts=useMemo(()=>(businesses??[]).flatMap(business=>business.accounts).filter(accountHasContent),[businesses]);
  // "返回当前工作" never leads to a positioning the user no longer has; with no work to return to it offers to start one.

@@ -15,7 +15,7 @@ export function WorkspaceReturn({ target, previous }: { target: string; previous
   const pending = !query.isFetchedAfterMount && !query.isError;
   return <header className={`${styles.header} ${styles.fromWorkspace}`}>
     {pending ? <span role="status">正在确认来处…</span> :
-      <Link prefetch={false} replace href={from?.href ?? '/app'} onNavigate={event => {
+      <Link prefetch={!!from} replace href={from?.href ?? '/app'} onNavigate={event => {
         if (from && isPreviousReview(from.href)) {
           event.preventDefault();
           window.history.back();

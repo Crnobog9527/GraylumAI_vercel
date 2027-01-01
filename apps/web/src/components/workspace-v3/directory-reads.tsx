@@ -121,14 +121,15 @@ function WarmCatalog({ visit, ready }: WarmProps) {
   return null;
 }
 
-export function DirectoryReads({ facts, view, visit, children }: {
-  facts?: GrowthSummary; view: WorkspaceView; visit: string; children: ReactNode;
+export function DirectoryReads({ facts, businessId, view, speculative, visit, children }: {
+  facts?: GrowthSummary; businessId: string; view?: WorkspaceView; speculative: boolean; visit: string; children: ReactNode;
 }) {
   const { search } = useWorkspaceHistory();
-  const businessId = view.brand.id;
   const { brands, membership } = useGoalReads();
   const paid = ['pro', 'gold'].includes(membership.data?.level ?? '');
-  const brand = brands.isFetchedAfterMount && !brands.isError
+  // On an explicit return the account's last directory can identify the draft
+  // while its refresh is in flight. Only the fresh brand and version can display it.
+  const brand = !speculative && !brands.isError && !membership.isError
     ? brands.data?.find(b => b.businessId === businessId && !b.isArchived) : undefined;
   const version = brand?.currentSourceVersionId;
   const [preloading] = useState(() => new Set<string>());
@@ -142,11 +143,11 @@ export function DirectoryReads({ facts, view, visit, children }: {
     });
   }, []);
   // Leave an open review's pinned publication list and retry command alone.
-  const ids = facts && liveReviewEnabled(facts) && !(view.tab === 'review' && new URLSearchParams(search).has('slot'))
+  const ids = view && facts && liveReviewEnabled(facts) && !(view.tab === 'review' && new URLSearchParams(search).has('slot'))
     ? reviewSources(facts, view.platform).filter(x => !x.pub.simulated).map(x => x.pub.id) : [];
   return <Preloading.Provider value={preloading}><Verified.Provider value={verified}><RememberReview.Provider value={ready}>
-    {brand && !version && !brand.drafts.length && facts && !facts.stage && <WarmCatalog visit={visit} ready={ready} />}
-    {brand && (version ? paid : facts && !facts.stage) && brand.drafts.length > 0 &&
+    {view && brand && !version && !brand.drafts.length && facts && !facts.stage && <WarmCatalog visit={visit} ready={ready} />}
+    {brand && (version ? paid : view && facts && !facts.stage) && brand.drafts.length > 0 &&
       <WarmDraft first key={draftKey(brand.drafts[0].draftId, version ?? '')}
         drafts={version ? brand.drafts : brand.drafts.slice(0, 1)} version={version ?? ''} visit={visit} ready={ready} />}
     {!!ids.length && <WarmReview key={reviewKey(ids)} businessId={businessId} publicationIds={ids} visit={visit} />}

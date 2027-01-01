@@ -1,6 +1,6 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { useContext, useEffect, useRef } from 'react';
+import { lazy, Suspense, useContext, useEffect, useRef } from 'react';
 import { independentRows } from './writing/directory-model';
 import Link from 'next/link';
 import { Wallet } from 'lucide-react';
@@ -20,12 +20,11 @@ import { AccountSheets } from './account-sheets';
 import { BottomTabs } from './bottom-tabs';
 import { libraryHrefForView } from './library-route';
 import { GlobalMenu } from './global-menu';
+import { WritingCanvas } from './writing';
 import { GoalsPage } from './goals-page';
 import { PositionStart } from './position-start';
 import { GoalCanvas } from './goal-canvas';
-import { WritingCanvas } from './writing';
 import { DayContext, DayProvider } from './goal-canvas/today';
-import { DeliveryCanvas } from './delivery';
 import type { LoopPageProps } from './loop-page';
 import { PageBody } from './page-body';
 import type { GrowthSummary } from '@repo/api/src/shared/growth';
@@ -109,6 +108,8 @@ function DayWorkspace({ children, ...props }: {
   }}>{children}</DayProvider>;
 }
 
+const DeliveryCanvas = lazy(() => import('./delivery').then(m => ({ default: m.DeliveryCanvas })));
+
 function LoopPage(props: LoopPageProps) {
   switch (props.view.tab) {
     case 'goals': return props.readOnly && !props.facts.stage
@@ -119,7 +120,7 @@ function LoopPage(props: LoopPageProps) {
     case 'review': {
       const { daySlot, facts } = props;
       const detail = props.view.tab === 'review' && daySlot ? { ...facts, slots: [...facts.slots, daySlot] } : facts;
-      return <DeliveryCanvas {...props} facts={detail} />;
+      return <Suspense fallback={null}><DeliveryCanvas {...props} facts={detail} /></Suspense>;
     }
   }
 }

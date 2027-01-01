@@ -58,7 +58,8 @@ export function PlanReads({ businessId, view, admitted, speculative, children }:
     ? <WorkspaceLoading label="正在读取目标和计划…" /> : children;
   return <Plan.Provider value={plan}>
     <WorkLibrary.Provider value={library}>
-      {view && admitted ? <DirectoryReads facts={facts} view={view} visit={visit}>{content}</DirectoryReads> : children}
+      <DirectoryReads facts={facts} businessId={businessId} view={admitted ? view : undefined} visit={visit}
+        speculative={speculative}>{view && admitted ? content : children}</DirectoryReads>
     </WorkLibrary.Provider>
   </Plan.Provider>;
 }

@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { dehydrate, hydrate, type DehydratedState, type QueryClient } from '@tanstack/react-query';
+import { dehydrate, hydrate, type DehydratedState, type Query, type QueryClient } from '@tanstack/react-query';
+import { statusOf } from '@/trpc/read-retry';
 import { cacheBuild } from '@/lib/site-config';
 
 /*
@@ -139,4 +140,27 @@ export function restoreQueryCache(client: QueryClient, userId: string | null, op
     clearPersistedCache(options);
     return false;
   }
+}
+
+const directoryReads = new Set(['opc.library', 'opc.businesses', 'publishMonitor.data', 'publishMonitor.connections', 'publishMonitor.trend']);
+
+// A deletion while away must not paint the old directory on the next mount.
+// Active readers keep their normal invalidation/refetch behavior.
+export function forgetInvalidatedRead<TError>(query: Query<unknown, TError>) {
+  forgetPending(query.queryHash);
+  if (!query.getObserversCount() && directoryReads.has(queryPath(query.queryKey) ?? '')) {
+    void query.cancel({ silent: true });
+    query.setState({ data: undefined, dataUpdatedAt: 0, status: 'pending', fetchStatus: 'idle', isInvalidated: true });
+  }
+}
+
+// Query errors normally retain the last successful data. An explicit refusal must
+// also evict the previously persisted copy, even on the first read after hydration.
+export function forgetRefusedRead<TError>(query: Query<unknown, TError>, error: unknown) {
+  const path = queryPath(query.queryKey);
+  if (!path || !directoryReads.has(path)) return;
+  const code = (error as { data?: { code?: string } } | null)?.data?.code;
+  if (![401, 403, 404].includes(statusOf(error) ?? 0) && !['UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND'].includes(code ?? '')) return;
+  forgetPending(query.queryHash);
+  query.setState({ data: undefined, dataUpdatedAt: 0, isInvalidated: true });
 }

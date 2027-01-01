@@ -1,6 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, FileText, Folder, Search } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { readSessionUserIdSync } from '@/lib/session-user';
 import { trpc } from '@/trpc/client';
 import { accountHasContent } from '@/lib/live-positioning';
 import { platformName } from '@/components/publish-monitor/labels';
@@ -35,10 +37,16 @@ function Preview({ row, close }: { row: Row; close: () => void }) {
   </dialog>;
 }
 
-export function LibraryDirectory({ businesses, choose, report, target, worksPending, worksFailed }: Props) {
+export function LibraryDirectory(props: Props) {
+  const current = props.target && new URL(props.target, 'https://local.invalid').searchParams.get('business');
+  const actor = readSessionUserIdSync();
+  const scope = actor && current && props.businesses.some(b => b.businessId === current) ? actor + '/' + current : '';
+  return <Directory key={scope} {...props} owner={scope} />;
+}
+
+function Directory({ businesses, choose, report, target, worksPending, worksFailed, owner }: Props & { owner: string }) {
   const [category, select] = useState<Category>('全部');
-  const [query, search] = useState('');
-  const [platform, scope] = useState('');
+
   const [direction, filter] = useState('');
   const [status, setStatus] = useState('');
   const [grid, setGrid] = useState(false);
@@ -56,8 +64,16 @@ export function LibraryDirectory({ businesses, choose, report, target, worksPend
   // Only look up plan directions for the workspace business already present in this user's library.
   const current = target && new URL(target, 'https://local.invalid').searchParams.get('business');
   const businessId = businesses.find(b => b.businessId === current)?.businessId;
+  // Keep search terms in this signed-in tab only, outside the persisted query allowlist.
+  const client = useQueryClient();
+  const [last] = useState(() => owner ? client.getQueryData<{ query: string; platform: string }>(['libraryFilters', owner]) : undefined);
+  const [query, search] = useState(last?.query ?? '');
+  const [platform, scope] = useState(last?.platform ?? '');
+  useEffect(() => {
+    if (owner) client.setQueryData(['libraryFilters', owner], { query, platform });
+  }, [client, owner, query, platform]);
   const plan = trpc.growth.summary.useQuery({ businessId: businessId ?? '' }, { enabled: !!businessId, retry: false });
-  const facts = businessId && plan.data?.businessId === businessId ? plan.data : undefined;
+  const facts = businessId && !plan.error && plan.data?.businessId === businessId ? plan.data : undefined;
   const slots = facts?.slots ?? [];
   const directions = new Map(slots.map(slot => [slot.workItemId, slot.direction?.trim()]));
   const targets = new Map<string, Set<string>>();

@@ -39,3 +39,19 @@ it('discards an unclaimed read after ten seconds', async () => {
   vi.advanceTimersByTime(10000);
   expect(await claim()).toBeNull();
 });
+
+it.each(['?platform=all&tab=goals', '?business=30000000-0000-4000-a000-000000000000&tab=topics'])(
+  'starts the validated workspace address before hydration and discards it on navigation %s', async search => {
+    vi.useFakeTimers();
+    const request = vi.fn<(url: string) => Promise<Response>>().mockResolvedValue(new Response());
+    const window: Pick<Window, '__takeWorkspaceOpening'> = {};
+    const location = { pathname: '/app/workspace', search };
+    const events = new EventTarget();
+    new Function('window', 'location', 'document', 'fetch', 'addEventListener', 'removeEventListener', WORKSPACE_OPENING_SCRIPT)(
+      window, location, { cookie: 'sb-test-auth-token=one' }, request,
+      events.addEventListener.bind(events), events.removeEventListener.bind(events),
+    );
+    expect(request.mock.calls[0]?.[0]).toContain('workspaceV3.access');
+    location.search = '?tab=works';
+    expect(await window.__takeWorkspaceOpening!(request.mock.calls[0][0])).toBeNull();
+  });

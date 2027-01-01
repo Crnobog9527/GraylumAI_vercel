@@ -17,6 +17,7 @@ beforeAll(async () => {
     'next/link': 'import {createElement} from "react"; export default function Link({href,children}){return createElement("a",{href},children)}',
     'next/dynamic': 'export default () => () => null',
     '@/components/opc/workspace-frame': 'export const WorkspaceFrame=({children})=>children',
+    '@/lib/session-user': 'export const readSessionUserIdSync=()=>window.actor||"user-a"',
     '@/hooks/use-scan-recognition': 'export const useScanRecognition=()=>({})',
     '@/trpc/client': `
       import { useState } from 'react';
@@ -39,14 +40,14 @@ beforeAll(async () => {
         window.refresh=()=>set({...item,revision:2,title:'新题',brief:'新简报',day:'2025-02-02',contentType:'image_text',
           publication:{revision:2,status:'published',publishedDate:'2025-02-03',plannedDate:'2025-02-02',publishedVersion:1}});
         const [failed,fail]=useState(false);
-        window.failRead=()=>fail(true);
+        window.failRead=()=>fail(true); window.denyRead=()=>fail('deny');
         if(location.search.includes('pendingWorks'))return {isPending:true};
         if(location.search.includes('failedWorks'))return {isPending:false,error:{message:'network'}};
         const view=location.search.includes('returnTo');
         const data=read({businesses:[{businessId:id,accounts:[{projectId:'p',account:'陶艺',platform:'x',
           items:[view?{...value,sourceAvailable:false,lastActivityAt:'2026-12-29T17:30:00Z'}:value]}]},
           ...(view?[{businessId:'other',accounts:[{projectId:'q',account:'烘焙',platform:'x',items:[{...value,title:'别的品牌'}]}]}]:[])]});
-        return failed?{...data,isSuccess:false,error:{message:'server unavailable'}}:data;
+        return failed?{...data,isSuccess:false,error:{message:'server unavailable',data:{httpStatus:failed==='deny'?403:503}}}:data;
       }},list:{useQuery:()=>read({drafts:[]})},editLibrary:write,publicationUiChange:write,saveContentManual:write},
       fusionReview:{versionMarks:{useQuery:()=>read({})}}};`,
   };
@@ -62,7 +63,12 @@ beforeAll(async () => {
       load(id:string){
         if(id===entry)return `import {createRoot} from 'react-dom/client';
           import Library from '@/app/(zh-hans)/app/library/page';
-          createRoot(document.getElementById('root')).render(<Library/>);`;
+          import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
+          const root=createRoot(document.getElementById('root'));
+          const client=new QueryClient();
+          window.visit=on=>root.render(<QueryClientProvider client={client}>{on&&<Library/>}</QueryClientProvider>);
+          window.logout=()=>client.clear();
+          window.visit(true);`;
         if(id.startsWith('\0'))return stubs[id.slice(1)];
       },
     }],build:{write:false,lib:{entry,name:'LibraryTest',formats:['iife']}}});
@@ -193,3 +199,36 @@ it.each(['oldStage','pendingWorks','failedWorks'])('keeps accurate platform resu
     }
   }finally{await page.close();}
 },20000);
+
+it('remembers filters within a workspace visit only and drops deleted and refused items', async()=>{
+  const page=await browser.newPage();
+  try {
+    await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><div id="root"></div>'}));
+    const target='/app/workspace?business=e09b7908-9c3d-4009-a393-cdccf4f31515&tab=review&platform=tiktok';
+    await page.goto('https://library.test/app/library?'+new URLSearchParams({returnTo:target}));
+    await page.addScriptTag({content:code});
+    const dir=page.getByRole('region',{name:'全部资料'});
+    const field=dir.getByLabel('搜索资料');
+    const platform=dir.getByRole('button',{name:/^TikTok/});
+    await platform.click();
+    await field.fill('旧题');
+    const leave=async()=>{await page.evaluate('window.visit(false)');await ui(dir).toHaveCount(0);};
+    await leave();
+    await page.evaluate('window.visit(true)');
+    await ui(field).toHaveValue('旧题',{timeout:1200});
+    await ui(platform).toHaveAttribute('aria-pressed','true');
+    await ui(dir).toContainText('旧题');
+    await page.evaluate('window.refresh()');
+    await ui(dir.getByRole('button',{name:/旧题/})).toHaveCount(0);
+    await leave();
+    await page.evaluate('window.actor="user-b";window.visit(true)');
+    await ui(field).toHaveValue('');
+    await ui(dir).toContainText('旧题');
+    await page.evaluate('window.denyRead()');
+    await ui(dir).not.toContainText('旧题');
+    await leave();
+    await page.evaluate('window.actor="user-a";window.logout();window.visit(true)');
+    await ui(field).toHaveValue('');
+    await ui(platform).toHaveAttribute('aria-pressed','false');
+  }finally{await page.close();}
+},15000);

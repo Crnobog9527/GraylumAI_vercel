@@ -39,12 +39,12 @@ export function GlobalHeader({ area, onOpenNav, end, dataReview = false, library
     <button type="button" className={styles.mobileGlobalMenu} aria-label="打开导航" onClick={onOpenNav}><Grid2X2 size={17}/></button>
     <nav aria-label="全局导航" className={studio ? styles.studioNav : undefined}><Link prefetch={false} href="/app" aria-current={at('home')}>首页</Link>
       <Link prefetch={false} href={chatHref} aria-current={at('chat', 'topics', 'start', 'search', 'history')}>对话</Link>
-      <Link prefetch={false} href={libraryHref} className={studio ? undefined : styles.wideOnly} aria-current={at('library')}>
+      <Link prefetch={area !== 'library'} href={libraryHref} className={studio ? undefined : styles.wideOnly} aria-current={at('library')}>
         资料库</Link>
       {studio && <a href="/app/avatar-video" aria-current={at('avatar-video')}>数字分身</a>}
       {dataReview && <Link prefetch={false} href="/app/publish-schedule" className={styles.wideOnly} aria-current={at('schedule')}>
         发布排期</Link>}
-      {dataReview && <Link prefetch={false} href="/app/publish-monitor" className={styles.wideOnly} aria-current={at('review')}>
+      {dataReview && <Link prefetch={area !== 'review'} href="/app/publish-monitor" className={styles.wideOnly} aria-current={at('review')}>
         数据复盘</Link>}
       <Link prefetch={false} href="/app/workbench/marketplace" className={styles.wideOnly} aria-current={at('marketplace')}>
         功能广场</Link>

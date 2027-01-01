@@ -20,6 +20,11 @@ beforeAll(async () => {
     import { WorkspaceGate } from '@/components/workspace-v3/workspace-gate';
     const client = trpc.createClient({links:[transportLink({url:'/api/trpc',maxItems:10,headers:()=>({})})]});
     const queryClient = new QueryClient({defaultOptions:{queries:{retry:false}}});
+    if (window.warmDirectory) {
+      queryClient.setQueryData([['opc','businesses'], {type:'query'}],
+        [{businessId:'${businessId}', currentSourceVersionId:'v1',drafts:[{ draftId:'d' }]}]);
+      queryClient.setQueryData([['user','getEntitlements'], {type:'query'}], {level:'pro'});
+    }
     createRoot(document.getElementById('root')).render(h(trpc.Provider,{client,queryClient},
       h(QueryClientProvider,{client:queryClient},h(AppLayout,null,h(WorkspaceGate)))));
   `);
@@ -102,7 +107,7 @@ for (const tab of ['topics', 'works', 'goals']) it('shares the first report when
   }
 }, 30000);
 
-it.each(['same', 'changed', 'left', 'failed'])('opens before the app script and checks the session (%s)', async scenario => {
+it.each(['same', 'changed', 'left', 'failed', 'explicit'])('opens before the app script and checks the session (%s)', async scenario => {
   const index = html.indexOf('<script>');
   const app = html.slice(index + '<script>'.length, html.lastIndexOf('</script>'));
   const head = `<link rel="stylesheet" href="/delay.css"><script type="module" async>${WORKSPACE_OPENING_SCRIPT}</script>`;
@@ -124,9 +129,12 @@ it.each(['same', 'changed', 'left', 'failed'])('opens before the app script and 
       await page.route('**/api/trpc/**', route => route.abort(), { times: 1 });
     }
     const early = page.waitForRequest(request => request.url().includes('workspaceV3.access'), { timeout: 5000 });
-    await page.goto(ORIGIN + '/app/workspace', { waitUntil: 'commit' });
+    const explicit = scenario === 'explicit';
+    await page.goto(ORIGIN + '/app/workspace' + (explicit ? '?business=' + businessId : ''), { waitUntil: 'commit' });
     await early;
-    expect(batches.flat()).not.toContain('growth.summary');
+    if (explicit) {
+      await expect.poll(() => batches.flat()).toEqual(expect.arrayContaining(['growth.summary', 'opc.library']));
+    } else expect(batches.flat()).not.toContain('growth.summary');
     if (scenario === 'changed') await cookie('second');
     if (scenario === 'left') await page.evaluate(() => dispatchEvent(new Event('pagehide')));
     start.resolve();
@@ -135,6 +143,7 @@ it.each(['same', 'changed', 'left', 'failed'])('opens before the app script and 
     const count = scenario === 'changed' || scenario === 'left' ? 2 : 1;
     expect(batches.flat().filter(name => name === 'workspaceV3.access')).toHaveLength(count);
     expect(batches.flat().filter(name => name === 'growth.summary')).toHaveLength(1);
+    if (explicit) expect(batches.flat().filter(name => name === 'opc.library')).toHaveLength(1);
     expect(await page.evaluate(() => '__takeWorkspaceOpening' in window)).toBe(false);
     expect(errors).toEqual([]);
   } finally { start.resolve(); release(); await close(); }
@@ -151,4 +160,24 @@ it('does not preload again when the app has already started', async () => {
     expect(await page.evaluate(() => '__takeWorkspaceOpening' in window)).toBe(false);
     expect(batches.flat().filter(name => name === 'workspaceV3.access')).toHaveLength(1);
   } finally { await close(); }
+}, 20000);
+
+it('uses a cached draft ID in parallel but waits for fresh access to display anything', async () => {
+  const {page, batches, close, release, errors} = await open(false);
+  const gate = Promise.withResolvers<void>();
+  try {
+    await page.addInitScript('window.warmDirectory = true');
+    await page.route('**/api/trpc/**', async route => {
+      if (route.request().url().includes('workspaceV3.access')) await gate.promise;
+      await route.fallback();
+    });
+    release();
+    await page.goto(ORIGIN + '/app/workspace?business=' + businessId);
+    await expect.poll(() => batches.flat()).toContain('opc.read');
+    await ui(page.getByText(/这一段的目标/)).toHaveCount(0);
+    gate.resolve();
+    await ui(page.getByText(/这一段的目标/)).toBeVisible();
+    expect(batches.flat().filter(name => name === 'opc.read')).toHaveLength(1);
+    expect(errors).toEqual([]);
+  } finally { gate.resolve(); await close(); }
 }, 20000);
