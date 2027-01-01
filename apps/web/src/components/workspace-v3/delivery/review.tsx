@@ -229,7 +229,9 @@ function Suggestion({ publicationId, step, go, result, refresh, pub, source, fac
   const trigger = useRef<HTMLButtonElement>(null);
   const adopt = useRef<HTMLButtonElement>(null);
   const read = useRef(0);
-  const slots = nextSlots(facts, pub);
+  // The plan removes an adopted slot before the evidence query necessarily succeeds.
+  const [submittedSlots, rememberSlots] = useState<ReturnType<typeof nextSlots>>();
+  const slots = submittedSlots ?? nextSlots(facts, pub);
   const [selected, setSelected] = useState<string>();
   const [choice, chooseKey] = useState<string>();
   const options = !pub.simulated && prior?.state !== 'accepted' && (!slots.length || slots.some(slot => !slot.workItemId))
@@ -356,6 +358,7 @@ function Suggestion({ publicationId, step, go, result, refresh, pub, source, fac
     if (pending.current) return;
     pending.current = true;
     setSaving('saving');
+    if (!command.current) rememberSlots(slots);
     setStatus('saving');
     setError(undefined);
     let conflict = false;
@@ -372,6 +375,7 @@ function Suggestion({ publicationId, step, go, result, refresh, pub, source, fac
     pending.current = false;
     setSaving(outcome.state);
     if (outcome.state === 'refused') {
+      rememberSlots(undefined);
       command.current = null;
       setPreview(null);
       if (active) {
@@ -406,7 +410,7 @@ function Suggestion({ publicationId, step, go, result, refresh, pub, source, fac
   const locked = status !== 'ready';
   const next = target ?? candidates[0];
   return <div className={s.suggestion}>
-    {step === 'preview' && <label>用在哪一条
+    {step === 'preview' && status !== 'confirmed' && <label>用在哪一条
       <select value={target?.id ?? ''} disabled={locked} onChange={e => {
         const row = candidates.find(item => item.id === e.target.value);
         if (row) void showPreview(row);
@@ -416,7 +420,7 @@ function Suggestion({ publicationId, step, go, result, refresh, pub, source, fac
       </select>
     </label>}
     {basis}
-    {prior?.state === 'withdrawn' && <p role="status">已撤回，下一条不再关联这条建议。已存稿件保留。</p>}
+    {!locked && prior?.state === 'withdrawn' && <p role="status">已撤回，下一条不再关联这条建议。已存稿件保留。</p>}
     {error && <p role="alert" className={s.warning}>未保存。{error}</p>}
     {changed && !locked && <p role="alert" className={s.warning}>{active ? '数据或安排' : '下一条的安排'}有变化，请重新预览。</p>}
     {!next && <p>当前平台没有可用的下一条安排。</p>}

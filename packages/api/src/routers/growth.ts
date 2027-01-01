@@ -19,7 +19,7 @@ import { applyDay, readDayReceipt, readToday } from '../services/growth/store';
 import { planKey, planIntent, planConfirmation, planLookup } from '../shared/growth/planChanges';
 import { readPlan, previewPlan, confirmPlan, readPlanReceipt } from '../services/growth/store';
 import { intakeAllowed, reviewOn, platformAccess, simulationAccountHost, planChangesOn, dayTasksOn, workVersionsOn, positionsOn,
-  scheduleDraftsOn, scheduleSimulationOn } from '../services/firstLoopAccess';
+  adviceOn, scheduleDraftsOn, scheduleSimulationOn } from '../services/firstLoopAccess';
 import { decideReview, reviewCommand, readReviewResults, reviewResultsInput } from '../services/growth/reviewResults';
 import { firstLoopHost } from './firstLoop';
 import { startWorkInput, simulatePublicationInput, simulationReceiptInput, simulateScriptInput } from '../shared/growth/contract';
@@ -77,7 +77,6 @@ const positionMember = memberProcedure.use(async ({ ctx, next }) => {
   return next();
 });
 // These two finalize existing work with its pinned inputs. Neither accepts account edits.
-const adviceOn = () => reviewOn() && process.env.WORKSPACE_REVIEW_ADVICE === '1';
 const existingDraft = (action: string) => action === 'review' || action === 'workflow';
 function requireCalendar() {
   if (!scheduleDraftsOn()) throw toTrpc(new GrowthRefused('GROWTH_OFF'));

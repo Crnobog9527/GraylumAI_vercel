@@ -946,13 +946,14 @@ it('desktop advice retains saved evidence and never substitutes a draft-incompat
     const url = ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&real&scenario=full&advice&slot=' + id(5);
     const dialog = page.getByRole('dialog');
     const button = (name: string) => dialog.getByRole('button', { name, exact: true });
-    for (const [suffix, title, evidence] of [
+    for (const mode of ['&commit', '&readFail&commit']) for (const [suffix, title, evidence] of [
+      ['&race&format', '改形式', '互动率 2%，以往 5 条的中位数 5%'],
       ['', '改形式', '互动率 2%，以往 5 条的中位数 5%'],
       ['&direction', '按计划换方向', '下一条还在试方向'],
       ['&direction&same', '按计划换一个例子', '下一条还在试方向'],
       ['&race', '改长度', '只是猜想'],
     ] as const) {
-      await page.goto(url + '&commit' + suffix);
+      await page.goto(url + mode + suffix);
       if (suffix === '&race') {
         await button('换一处试').click();
         await dialog.getByText('长度', { exact: true }).click();
@@ -961,7 +962,9 @@ it('desktop advice retains saved evidence and never substitutes a draft-incompat
       await button('下一条就试它').click();
       await browserExpect(dialog.locator('option')).toHaveCount(1);
       await button('确认采纳').click();
-      await browserExpect(dialog).toContainText('已采纳');
+      await browserExpect(dialog).toContainText(mode === '&commit' ? '已采纳' : '决定已保存');
+      await browserExpect(dialog).toContainText('周日手作');
+      await browserExpect(dialog).not.toContainText(/请重新选择下一条|没有可用的下一条安排/);
       await browserExpect(dialog).toContainText(title);
       await browserExpect(dialog).toContainText(evidence);
     }
