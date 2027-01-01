@@ -4,7 +4,7 @@ import { addDays, STAGE_DAYS, stageWeek } from './calendar';
 import type { GrowthSummary } from './contract';
 import { goalProgress, type GoalWeeks, type GoalProgress } from './goals';
 import { lessonGrade, lessonInUse } from './lessons';
-import type { GrowthPlatform } from './platforms';
+import { GROWTH_PLATFORMS, type GrowthPlatform } from './platforms';
 import { countPublished } from './publications';
 
 /** Why the coach may not conclude something. A page or a prompt shows these instead of filling the gap with a guess. */
@@ -66,6 +66,19 @@ export function coachFacts(summary: GrowthSummary, scope: GrowthPlatform | 'all'
   const testing = summary.lessons.filter(row => !row.sourceDeleted && inScope(row.platform) && row.choice === 'auto' && lessonGrade(row) === 'testing').length;
   return {
     asOf: summary.asOf, today, scope,
+    // Keep platform activity comparable even without a goal or when the detailed slot list is trimmed.
+    ...(scope === 'all' ? { platformActivity: GROWTH_PLATFORMS.flatMap(platform => {
+      const accounts = summary.connections.filter(row => row.platform === platform);
+      const connected = accounts.filter(row => row.status === 'connected');
+      const publications = sent.filter(row => row.platform === platform);
+      const remaining = ahead.filter(slot => left(slot).includes(platform));
+      if (!accounts.length && !publications.length && !remaining.length && !summary.goals.some(row => row.platform === platform)) return [];
+      return [{ platform, connections: accounts.length, connected: connected.length,
+        neverRead: connected.filter(row => row.lastSuccessAt === null).length,
+        published: { ...countPublished(publications), atLeast },
+        late: remaining.filter(slot => slot.plannedOn < today).length,
+        next7Days: remaining.filter(slot => slot.plannedOn >= today && slot.plannedOn < addDays(today, 7)).length }];
+    }) } : {}),
     stage: stage && { number: stage.number, startsOn: stage.startsOn, endsOn: addDays(stage.startsOn, STAGE_DAYS - 1), week: stageWeek(stage.startsOn, today),
       timeZone: stage.timeZone },
     goal: progress && { state: progress.state, met: progress.met, total: progress.total, platforms: progress.platforms.map(row => ({ ...row,

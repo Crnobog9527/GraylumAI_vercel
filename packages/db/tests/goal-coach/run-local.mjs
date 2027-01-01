@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import { localDb, read } from '../runtime-view-perf/local-db.mjs';
 import { rpc } from '../erasure-b2a/cases.mjs';
+import { erase } from '../content-erasure/cases.mjs';
 import { brand } from '../platform-position/delivery.mjs';
 
 async function run(db) {
@@ -172,6 +173,49 @@ async function run(db) {
     await rpc(db,'opc_free_conversations',actor),await rpc(db,'opc_chat_history',actor,'')]) {
     assert.doesNotMatch(JSON.stringify(data),new RegExp(id+'|unique_scope_question'));
   }
+  // Only the global model sees delivered goal exchanges. No text is copied into policy or display history.
+  await db.query('begin');
+  const global = async () => {
+    const opened = await next(all,{...policy,goalCoach:{...goal,view:'all'}});
+    await rpc(db,'turn_close',actor,opened.turnId,'failed','[]',false,true,'test',null);
+    return opened;
+  };
+  const saved = await global();
+  assert.deepEqual(saved.history, []);
+  assert.match(JSON.stringify(saved.kindContext), /unique_scope_question/);
+  assert.match(JSON.stringify(saved.kindContext), /scope_answer/);
+  const stored = (await db.query('select policy from turns where actor_id=$1 and id=$2',[actor,saved.turnId])).rows[0].policy;
+  assert.doesNotMatch(JSON.stringify(stored), /unique_scope_question|scope_answer/);
+  const affected = await rpc(db,'content_erasure_scope',actor,'session',id);
+  assert.ok(affected.turns.includes(saved.turnId));
+  assert.ok(!affected.turns.includes(globalTurn.turnId));
+  const ytOnly = await next(youtube,{...policy,goalCoach:{...goal,view:'youtube'}});
+  assert.equal(ytOnly.kindContext,null);
+  await rpc(db,'turn_close',actor,ytOnly.turnId,'failed','[]',false,true,'test',null);
+  for (const query of [
+    "update session_messages set visible=false where role='user' and session_id=$1",
+    "update session_messages set deleted_at=now() where role='assistant' and session_id=$1",
+    'update runtime_sessions set content_deleted_at=now() where id=$1',
+    "update bill2_drafts set revoked=true where id=(select (scope->>'draftId')::uuid from runtime_sessions where id=$1)",
+    "update artifact_projects set content_deleted_at=now() where id=(select chat_account_id from runtime_sessions where id=$1)",
+  ]) {
+    await db.query('savepoint removed');
+    await db.query(query,[id]);
+    assert.doesNotMatch(JSON.stringify((await global()).kindContext), /unique_scope_question|scope_answer/);
+    await db.query('rollback to removed');
+  }
+  const strategy = await next(all,{...policy,goalCoach:{...goal,view:'all'}});
+  await rpc(db,'turn_close',actor,strategy.turnId,'completed',JSON.stringify([
+    {role:'user',content:'What next?'},{role:'assistant',content:'Derived from scope_answer'},
+  ]),true,false,null);
+  assert.match(JSON.stringify((await global()).history),/Derived from scope_answer/);
+  await erase(db,{actor},'session',id);
+  const afterErase = await global();
+  assert.deepEqual(afterErase.history,[]);
+  assert.equal(afterErase.kindContext,null);
+  assert.deepEqual((await rpc(db,'turn_session_view',actor,all)).messages,[]);
+  await db.query('rollback');
+  console.log('PASS global-only model memory, paired visibility, revocation and erasure dependencies');
   await db.query('begin');
   await db.query('update artifact_projects set content_deleted_at=now() where id=$1',[ig]);
   assert.equal((await rpc(db,'posts_turn_read',actor,id,90,true,true)).kind,'unavailable');

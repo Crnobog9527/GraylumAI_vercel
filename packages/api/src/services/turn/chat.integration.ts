@@ -1252,7 +1252,10 @@ it('RUNTIME: goal coach uses real summary, isolates brand and view histories and
     expect(bodies[1]).not.toContain('BRAND_A_ALL');
     expect(bodies[2]).not.toMatch(/BRAND_[AB]_ALL/);
     expect(bodies[3]).toContain('BRAND_A_ALL');
-    expect(bodies[3]).not.toMatch(/BRAND_B_ALL|BRAND_A_YOUTUBE|graylum:plan/);
+    expect(bodies[3]).not.toMatch(/BRAND_B_|graylum:plan/);
+    expect(bodies[3]).toContain('BRAND_A_YOUTUBE');
+    expect(bodies[3]).toContain('platformDiscussions');
+    expect(bodies[2]).not.toContain('platformDiscussions');
     expect(bodies[3]).toContain('no_stage');
     const view = (await db.query('select turn_session_view($1,$2) v',[actor,initial.session])).rows[0].v;
     expect(JSON.stringify(view.messages)).not.toMatch(/no_stage|BRAND_B_ALL|BRAND_A_YOUTUBE/);
@@ -1262,6 +1265,11 @@ it('RUNTIME: goal coach uses real summary, isolates brand and view histories and
     expect(bodies[4]).not.toMatch(/BRAND_[AB]|BACK_TO_ALL/);
     await send(first.business, 'all', 'RETURN');
     expect(bodies[5]).not.toContain('OTHER_PERSON');
+    await send(outside.business, 'youtube', 'OTHER_YOUTUBE', randomUUID(), other.actor);
+    await send(second.business, 'youtube', 'BRAND_B_YOUTUBE');
+    await send(first.business, 'all', 'STRATEGY');
+    expect(bodies[8]).toContain('BRAND_A_YOUTUBE');
+    expect(bodies[8]).not.toMatch(/OTHER_YOUTUBE|BRAND_B_YOUTUBE/);
   } finally { vi.unstubAllEnvs(); }
 });
 
@@ -1399,14 +1407,14 @@ it('RUNTIME: one base read supplies exactly the page facts across all summary va
   const { coachFacts } = await import('../../shared/growth/coachFacts');
   const { readGrowthSummary } = await import('../growth/store');
   await setup();
-  const { actor, business, item, id } = await activeGoal(db);
+  const { actor, business, item, id } = await activeGoal(db, true);
   const other = await workItem(actor);
   await db.query("update opc_accounts set platform='youtube' where business_id=$1", [other.business]);
   await db.query("insert into system_settings(key,value) values('workspace_v3',$1) on conflict(key) do update set value=excluded.value",
     [JSON.stringify({ version: 1, enabled: true, userIds: [actor] })]);
   const { admin } = countingAdmin();
   let count = 0;
-  const send = async (businessId: string, view: 'all' | 'tiktok', session: string) => {
+  const send = async (businessId: string, view: import('../../shared/coachScope').GoalView['view'], session: string) => {
     let payload = '';
     const transport: typeof fetch = async (_, init) => {
       JSON.parse(String(init?.body), (_key, value) => {
@@ -1417,7 +1425,7 @@ it('RUNTIME: one base read supplies exactly the page facts across all summary va
       });
       return sse('gen-goal-active-' + (++count), ['Synthetic answer']);
     };
-    const result = await turn({ actor, session, goal: { businessId, view }, text: 'Progress?', transport });
+    const result = await turn({ actor, session, goal: { businessId, view }, text: 'Progress? ' + view, transport });
     expect(result.events.at(-1), JSON.stringify(result.events)).toMatchObject({ type: 'result' });
     expect(result.calls.filter(x => x.startsWith('rpc/growth_'))).toEqual(['rpc/growth_summary']);
     expect(payload).not.toMatch(/legacyWorks|independentWorks|"legacy"|PRIVATE_POST/);
@@ -1436,7 +1444,13 @@ it('RUNTIME: one base read supplies exactly the page facts across all summary va
       if (works === '1') expect(page.slots.find(s => s.workItemId === item)).toMatchObject({ legacy: true });
       for (const view of ['all', 'tiktok'] as const) {
         const facts = await send(business, view, view === 'all' ? id : await entry(business, view));
-        expect(facts).toEqual({ ...coachFacts(page, view), asOf: expect.any(String) });
+        const { platformDiscussions, ...base } = facts;
+        expect(base).toEqual({ ...coachFacts(page, view), asOf: expect.any(String) });
+        if (view === 'all' && count > 1) {
+          expect(platformDiscussions).toEqual([{ platform:'tiktok', recent:expect.arrayContaining([
+            expect.objectContaining({ question:'Progress? tiktok', answer:'Synthetic answer' }),
+          ]) }]);
+        } else expect(platformDiscussions).toBeUndefined();
         expect(facts.goal.platforms).toContainEqual(expect.objectContaining({
           platform: 'tiktok', weeks: [1,2,3,4], target: 10, value: 7, missing: 3, state: 'not_met',
         }));
@@ -1444,7 +1458,15 @@ it('RUNTIME: one base read supplies exactly the page facts across all summary va
         expect(facts.plan.slots.map((s: { title: string }) => s.title).sort()).toEqual(view === 'all' ? ['OLD_TITLE','ONLY_IG'] : ['OLD_TITLE']);
       }
     }
+    for (const platform of ['instagram','youtube','x'] as const) {
+      const single = await send(business, platform, await entry(business, platform));
+      expect(single.platformDiscussions).toBeUndefined();
+    }
+    const combined = await send(business, 'all', id);
+    expect(combined.platformDiscussions.map((d: {platform:string;recent:{question:string}[]}) =>
+      [d.platform, d.recent[0]!.question])).toEqual(['instagram','tiktok','x','youtube'].map(p=>[p,'Progress? '+p]));
     const separate = await send(other.business, 'all', await entry(other.business, 'all'));
+    expect(separate.platformDiscussions).toBeUndefined();
     expect(separate.goal).toBeNull();
     expect(separate.plan.slots).toEqual([]);
     expect(JSON.stringify(separate)).not.toMatch(/ONLY_|OLD_TITLE/);

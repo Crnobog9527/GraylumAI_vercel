@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { GoalView } from '../../shared/coachScope';
-import { goalContext, goalRule } from './goalCoach';
+import { globalGoalRule, goalContext, goalMaterial, goalRule } from './goalCoach';
 import { quoteTurn } from './quoteChatTurn';
 import { DIAG_MARK, extractScreenshots, visibleLength } from '../publishMonitor/coach/screenshots';
 import { createHash } from 'node:crypto';
@@ -174,7 +174,7 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
   // checked again before sending, with everything in them).
   const guard = settings.ok ? settings.identityGuard ?? true : true;
   // A topic window's turn also carries its host rule (CONTENT-CONVERSATION-2), in the site-wide segment.
-  const workRule = goal ? goalRule : work ? WORK_ITEM_INSTRUCTIONS : '';
+  const workRule = goal ? goalRule + (input.goal?.view === 'all' ? globalGoalRule : '') : work ? WORK_ITEM_INSTRUCTIONS : '';
   const requiredBytes = Buffer.byteLength(text) + Buffer.byteLength(material) + Buffer.byteLength(withBrandIdentity(freeChatInstructions(false), guard))
     + Buffer.byteLength(workRule);
   // With tools the research ceiling may hold the message; it is checked again below against what the plan allows.
@@ -354,7 +354,12 @@ export async function runChatTurn(deps: ChatDeps, input: ChatInput, emit: (event
       inputLimit, automaticRetry: false, hiddenTools: false, lookupSupported: true };
     // 5. History: newest that fits what the input budget leaves after the instructions and the current message.
     // The tool definitions and the room kept for tool results are part of what the history may not take (V2-6).
-    const current = material + text + chosen.note + (tools?.plan.note ?? '');
+    const question = text + chosen.note + (tools?.plan.note ?? '');
+    if (goal && input.goal?.view === 'all' && opened.kindContext) {
+      const room = historyRoom({ inputLimit, instructionBytes: Buffer.byteLength(instructions), currentBytes: Buffer.byteLength(question), tools });
+      material = goalMaterial(goal.facts, opened.kindContext, Math.min(16384, Math.max(Buffer.byteLength(material), Math.floor(room / 2))));
+    }
+    const current = material + question;
     const left = historyRoom({ inputLimit, instructionBytes: Buffer.byteLength(instructions), currentBytes: Buffer.byteLength(current), tools });
     // A continuation always sends the end of the reply it goes on from (cut to its ending when it is longer than the room).
     const history = continuing ? continuationHistory(projectHistory(opened.history), left) : trimHistory(projectHistory(opened.history), left);

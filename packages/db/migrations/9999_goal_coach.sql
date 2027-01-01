@@ -69,6 +69,7 @@ DECLARE
   s runtime_sessions; t turns; prof profiles; existing turns;
   v_day date := (now() AT TIME ZONE 'UTC')::date; v_bucket smallint; total numeric; band numeric;
   u_turn numeric; g integer; h integer; available integer; hold uuid; frozen jsonb; history jsonb;
+  goal_context jsonb; goal_sources jsonb;
   slot_no integer; cap integer; earmark integer;
   carried integer := 0; account_archived boolean;
 BEGIN
@@ -129,6 +130,7 @@ BEGIN
     -- Goal coaches are never general chats. Scope comes from the saved session, also on replay.
     IF s.start_payload?'goal' OR p_policy?'goalCoach' THEN
       IF p_kind IS DISTINCT FROM 'chat' OR s.chat_account_id IS NULL OR NOT s.start_payload?'goal'
+        OR NOT EXISTS (SELECT FROM bill2_drafts gd WHERE gd.actor_id=p_actor_id AND gd.id=(s.scope->>'draftId')::uuid AND NOT gd.revoked)
         OR s.start_payload->'goal' IS DISTINCT FROM p_policy->'goalCoach'
       THEN RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501'; END IF;
       PERFORM 1 FROM opc_accounts ac JOIN opc_businesses b ON b.id=ac.business_id
@@ -300,6 +302,42 @@ BEGIN
 
     frozen := (p_policy - 'reportEarmark') || CASE WHEN earmark IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('reportEarmark',earmark) END || jsonb_build_object('day', v_day, 'bucket', v_bucket, 'holdId', hold, 'heldCredits', h)
       || CASE WHEN carried > 0 THEN jsonb_build_object('carriedCredits', carried) ELSE '{}'::jsonb END;
+    -- Keep platform history out of the global transcript. Only this new turn gets the text.
+    -- Check both halves before taking the newest pairs from each live platform session.
+    IF p_kind='chat' AND s.start_payload#>>'{goal,view}'='all' AND (p_policy->>'historyItems')::int>0 THEN
+      SELECT jsonb_agg(jsonb_build_object('platform',ac.platform,'recent',pairs.items) ORDER BY ac.platform),
+             jsonb_agg(gs.id ORDER BY gs.id)
+      INTO goal_context, goal_sources
+      FROM runtime_sessions gs
+      JOIN opc_accounts ac ON ac.actor_id=p_actor_id AND ac.project_id=gs.chat_account_id AND ac.erased_at IS NULL
+      JOIN artifact_projects cp ON cp.actor_id=p_actor_id AND cp.id=ac.project_id AND cp.erased_at IS NULL AND cp.content_deleted_at IS NULL
+      CROSS JOIN LATERAL (
+        SELECT jsonb_agg(x.item ORDER BY x.seq DESC) AS items FROM (
+          SELECT q.seq,jsonb_build_object('at',r.created_at,'question',left(q.content,1024),'answer',left(r.content,1024),
+            'excerpt',length(q.content)>1024 OR length(r.content)>1024 OR coalesce(h.failure_code='turn_balance_cut',false)) AS item
+          FROM session_messages q JOIN session_messages r ON r.session_id=gs.id AND r.turn_id=q.turn_id AND r.seq=q.seq+1
+          JOIN turns h ON h.actor_id=p_actor_id AND h.id=q.turn_id AND h.session_id=gs.id
+          WHERE q.session_id=gs.id AND q.role='user' AND r.role='assistant'
+            AND q.visible AND r.visible AND q.deleted_at IS NULL AND r.deleted_at IS NULL
+            AND btrim(q.content)<>'' AND btrim(r.content)<>''
+            AND h.kind='chat' AND h.state='closed' AND h.delivered AND h.close_kind='completed'
+            AND h.policy->'goalCoach'=gs.start_payload->'goal'
+          ORDER BY q.seq DESC LIMIT least(12,(p_policy->>'historyItems')::int/2)
+        ) x
+      ) pairs
+      WHERE gs.actor_id=p_actor_id AND gs.content_deleted_at IS NULL AND gs.erased_at IS NULL
+        AND ac.business_id=(s.start_payload#>>'{goal,businessId}')::uuid
+        AND ac.platform IN ('instagram','tiktok','youtube','x')
+        AND gs.start_payload->'goal'=jsonb_build_object('businessId',ac.business_id,'view',ac.platform)
+        -- Goal drafts are standalone. Strategy and positioning drafts always have an opc_drafts row.
+        AND gs.scope->>'kind'='positioning_draft'
+        AND EXISTS (SELECT FROM bill2_drafts gd WHERE gd.actor_id=p_actor_id AND gd.id=(gs.scope->>'draftId')::uuid AND NOT gd.revoked)
+        AND NOT EXISTS (SELECT FROM opc_drafts od WHERE od.actor_id=p_actor_id AND od.draft_id=(gs.scope->>'draftId')::uuid)
+        AND pairs.items IS NOT NULL;
+      IF goal_sources IS NOT NULL THEN
+        frozen:=frozen||jsonb_build_object('goalSources',goal_sources);
+      END IF;
+    END IF;
     INSERT INTO turns (actor_id, session_id, request_id, kind, state, resume_of, policy, reserved_credits, reserved_usd, input_bytes)
       -- reserved_credits is the freeze this turn's calls may use (turn_call_begin pauses on it); the carried part is added back
       -- at the close (turn_close), and the hold itself is the whole H (policy.heldCredits).
@@ -326,7 +364,7 @@ BEGIN
         AND r.closed_at > now() - interval '24 hours')) END,
     -- Per-kind context for the prompt (2.7). Each kind reads its input from p_policy->'<kind>' and adds its own branch here
     -- (CASE p_kind WHEN '<kind>' THEN public.turn_<kind>_context(...) END); no kind has one yet.
-    'kindContext', CASE p_kind WHEN 'mentor' THEN public.turn_mentor_context(p_actor_id, p_session_id, p_policy->'mentor')
+    'kindContext', CASE p_kind WHEN 'chat' THEN goal_context WHEN 'mentor' THEN public.turn_mentor_context(p_actor_id, p_session_id, p_policy->'mentor')
       WHEN 'plan' THEN public.turn_plan_context(p_actor_id, p_session_id, p_policy)
       WHEN 'voice' THEN public.turn_voice_context(p_actor_id, p_policy) END);
 END $function$;
@@ -974,6 +1012,229 @@ BEGIN
  VALUES(draft,a,request,v.id,coalesce(v.report_hash,''),ap.module_id,ap.skill_id,r.revision_id,r.package_hash,sid,(mat->>'revision')::bigint);
  INSERT INTO opc_topic_openings(session_id,draft_id,input) VALUES(sid,draft,prompt);
  RETURN sid;
+END $function$;
+
+CREATE OR REPLACE FUNCTION public.content_erasure_scope(a uuid, k text, target uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+-- R9 erasure preview
+
+DECLARE sessions uuid[]:='{}'; executions uuid[]:='{}'; projects uuid[]:='{}'; versions uuid[]:='{}';
+ content_ids uuid[]:='{}'; refs uuid[]:='{}'; turn_ids bigint[]:='{}';
+ root_s runtime_sessions;root_p artifact_projects;root_c opc_content_versions;
+ plan_deps uuid[]; deleted boolean:=false;more uuid[];n integer;preserved bigint;dependents jsonb;
+BEGIN
+ IF a IS NULL OR target IS NULL THEN RAISE EXCEPTION 'CONTENT_NOT_FOUND' USING ERRCODE='42501'; END IF;
+ IF k='answer' THEN
+  -- CORE-PATH-V2 V2-12 F: an answer was one old execution; none exists any more.
+  RAISE EXCEPTION 'CONTENT_NOT_FOUND' USING ERRCODE='42501';
+ ELSIF k='session' THEN
+  SELECT * INTO root_s FROM runtime_sessions WHERE id=target AND actor_id=a;
+  IF NOT FOUND THEN RAISE EXCEPTION 'CONTENT_NOT_FOUND' USING ERRCODE='42501'; END IF;
+  sessions:=ARRAY[root_s.id];deleted:=root_s.content_deleted_at IS NOT NULL OR root_s.erased_at IS NOT NULL;
+ ELSIF k='artifact' THEN
+  SELECT * INTO root_p FROM artifact_projects WHERE id=target AND actor_id=a;
+  IF NOT FOUND THEN RAISE EXCEPTION 'CONTENT_NOT_FOUND' USING ERRCODE='42501'; END IF;
+  projects:=ARRAY[root_p.id];deleted:=root_p.content_deleted_at IS NOT NULL OR root_p.erased_at IS NOT NULL;
+  -- Account-specific strategy drafts are private copies in separate projects.
+  projects:=projects||ARRAY(SELECT d.project_id FROM opc_account_strategy_drafts b
+   JOIN opc_drafts d ON d.draft_id=b.draft_id JOIN artifact_projects p ON p.id=d.project_id
+   WHERE b.account_project_id=root_p.id AND b.actor_id=a AND d.actor_id=a AND p.actor_id=a
+    AND (b.ownership='revision' OR (b.ownership='unresolved' AND EXISTS(
+      SELECT FROM opc_accounts ac JOIN opc_businesses o ON o.id=ac.business_id AND o.actor_id=a
+      JOIN opc_draft_businesses m ON m.draft_id=d.draft_id AND m.business_id=o.id
+      JOIN artifact_versions v ON v.id=b.root_source_version_id AND v.project_id<>d.project_id
+      JOIN opc_drafts origin ON origin.project_id=v.project_id AND origin.actor_id=a
+      JOIN opc_draft_businesses om ON om.draft_id=origin.draft_id AND om.business_id=o.id
+      WHERE ac.project_id=b.account_project_id AND ac.actor_id=a
+       AND NOT EXISTS(SELECT FROM artifact_versions cv WHERE cv.project_id=d.project_id AND cv.id=o.current_source_version_id)
+       AND EXISTS(SELECT FROM artifact_requests h WHERE h.project_id=d.project_id AND h.action='opc_account_inherit' AND h.erased_at IS NOT NULL)
+       AND NOT EXISTS(SELECT FROM artifact_requests h WHERE h.project_id=d.project_id AND h.action='report_account' AND h.erased_at IS NULL AND h.response->>'destinationId' IS DISTINCT FROM b.account_project_id::text)
+    ))));
+  versions:=ARRAY(SELECT id FROM artifact_versions WHERE project_id=ANY(projects) ORDER BY id);
+  sessions:=ARRAY(SELECT w.session_id FROM opc_topic_workspaces w WHERE w.actor_id=a AND w.source_version_id=ANY(versions));
+  content_ids:=ARRAY(SELECT id FROM opc_content_versions WHERE actor_id=a AND work_item_id=ANY(projects) ORDER BY id);
+ ELSIF k='content' THEN
+  SELECT * INTO root_c FROM opc_content_versions WHERE id=target AND actor_id=a;
+  IF NOT FOUND THEN RAISE EXCEPTION 'CONTENT_NOT_FOUND' USING ERRCODE='42501'; END IF;
+  content_ids:=ARRAY(SELECT id FROM opc_content_versions WHERE actor_id=a AND work_item_id=root_c.work_item_id AND kind=root_c.kind);
+  deleted:=NOT EXISTS(SELECT 1 FROM opc_content_versions WHERE id=ANY(content_ids) AND erased_at IS NULL);
+ ELSE RAISE EXCEPTION 'CONTENT_TARGET_INVALID' USING ERRCODE='22023'; END IF;
+ -- Include the exact sessions before discovering turns, raw responses and frozen materials.
+ IF k='artifact' THEN
+  -- Explicitly approved derivatives are tied to the selected account. Erase only their actual descendants.
+  content_ids:=content_ids||ARRAY(
+   WITH RECURSIVE linked(id) AS (
+    SELECT c.id FROM opc_content_versions c JOIN growth_platform_versions v ON v.id=c.derived_platform_id
+    JOIN growth_strategy_bindings l ON l.actor_id=a AND l.id=v.binding_id
+    WHERE c.actor_id=a AND v.actor_id=a AND (v.account_project_id=ANY(projects) OR l.effective_version_id=ANY(versions)
+     OR l.brand_version_id=ANY(versions) OR l.base_version_id=ANY(versions) OR l.root_version_id=ANY(versions))
+    UNION SELECT c.id FROM opc_content_versions c WHERE c.actor_id=a AND c.shared_brand_id=ANY(versions)
+    UNION
+    SELECT c.id FROM opc_content_versions c JOIN linked ON linked.id=c.source_content_id
+     WHERE c.actor_id=a AND c.shared_brand_id IS NOT NULL
+   ) SELECT id FROM linked);
+  sessions:=sessions||ARRAY(
+   SELECT o.shared_session_id FROM growth_work_origins o JOIN growth_strategy_bindings l ON l.id=o.binding_id
+   WHERE o.actor_id=a AND (o.work_item_id=ANY(projects) OR o.account_project_id=ANY(projects)
+    OR o.brand_version_id=ANY(versions) OR o.working_brand_id=ANY(versions) OR l.effective_version_id=ANY(versions)
+    OR EXISTS(SELECT FROM artifact_versions v JOIN opc_drafts d ON d.project_id=v.project_id
+      WHERE v.id IN (o.brand_version_id,l.effective_version_id) AND d.actor_id=a AND d.session_id=ANY(sessions)))
+   UNION
+   SELECT t.target_session_id FROM growth_work_targets t JOIN growth_work_origins o USING(work_item_id)
+   JOIN growth_strategy_bindings l ON l.id=t.binding_id JOIN growth_strategy_bindings m ON m.id=o.binding_id
+   WHERE t.actor_id=a AND (o.work_item_id=ANY(projects) OR o.account_project_id=ANY(projects)
+    OR t.account_project_id=ANY(projects) OR o.brand_version_id=ANY(versions) OR l.effective_version_id=ANY(versions)
+    OR m.effective_version_id=ANY(versions) OR EXISTS(SELECT FROM artifact_versions v JOIN opc_drafts d ON d.project_id=v.project_id
+      WHERE v.id IN (o.brand_version_id,l.effective_version_id,m.effective_version_id) AND d.actor_id=a AND d.session_id=ANY(sessions)))
+  );
+ END IF;
+ -- The original producing execution predates the saved content UUID. Follow its
+ -- persisted identity for the selected family only, not independent descendants.
+ executions:=executions||ARRAY(SELECT execution_id FROM opc_content_versions
+  WHERE actor_id=a AND id=ANY(content_ids) AND execution_id IS NOT NULL);
+ -- Independent saved descendants stay intact, while their copied source contexts are invalidated.
+ WITH RECURSIVE descendants(id) AS (
+  SELECT id FROM opc_content_versions WHERE id=ANY(content_ids)
+  UNION SELECT c.id FROM opc_content_versions c JOIN descendants d ON c.source_content_id=d.id WHERE c.actor_id=a
+ ) SELECT coalesce(array_agg(id ORDER BY id),'{}') INTO refs FROM descendants;
+ refs:=refs||executions||sessions||projects||versions||content_ids||
+  ARRAY(SELECT id FROM artifact_evidence WHERE project_id=ANY(projects))||
+  ARRAY(SELECT operation_id FROM artifact_evidence WHERE project_id=ANY(projects) AND operation_id IS NOT NULL)||
+  ARRAY(SELECT draft_id FROM opc_drafts WHERE actor_id=a AND project_id=ANY(projects))||
+  ARRAY(SELECT conversation_id FROM artifact_chats WHERE project_id=ANY(projects))||
+  ARRAY(SELECT work_item_id FROM opc_items WHERE source_version_id=ANY(versions))||
+  ARRAY(SELECT session_id FROM opc_topic_workspaces WHERE actor_id=a AND source_version_id=ANY(versions))||ARRAY(SELECT id FROM artifact_rounds WHERE project_id=ANY(projects));
+ -- CORE-PATH-V2 V2-12 F: the executions are only the ids a saved version still names (rows of other tables keep them as plain values).
+ -- CORE-PATH-V2 V2-10b C2: the turns of the same dependency, by what a turn can hold: the producing turn of a selected version, a turn
+ -- given a script as material (any turn that read a claimed revision) or as source, every turn of a conversation in scope; then
+ -- every later turn of those conversations, whose history held the reply.
+ turn_ids:=ARRAY(SELECT t.id FROM turns t WHERE t.actor_id=a AND (t.session_id=ANY(sessions)
+   -- A global goal reply can quote a platform exchange. The normal history cascade also covers its later replies.
+   OR (t.policy#>>'{goalCoach,view}'='all' AND t.policy->'goalSources' ?| sessions::text[])
+   OR t.id IN (SELECT c.turn_id FROM opc_content_versions c WHERE c.actor_id=a AND c.id=ANY(content_ids) AND c.turn_id IS NOT NULL)
+   OR t.request_id IN (SELECT b.request_id FROM opc_video_material_bindings b WHERE b.actor_id=a AND b.source_script_id=ANY(refs))
+   OR EXISTS(SELECT 1 FROM opc_video_material_bindings b WHERE b.actor_id=a AND b.session_id=t.session_id AND b.source_script_id=ANY(refs)
+    AND b.material_revision::text=t.policy#>>'{workMaterial,revision}')
+   OR t.policy#>>'{workSource,contentId}'=ANY(refs::text[])
+   -- CONTENT-CONVERSATION-2 (0541): a topic-window turn given a script or storyboard among its sources.
+   OR EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(t.policy->'workSources')='array' THEN t.policy->'workSources' ELSE '[]'::jsonb END) e WHERE e->>'contentId'=ANY(refs::text[]))
+   OR t.session_id IN (SELECT rs.id FROM runtime_sessions rs WHERE rs.actor_id=a AND content_erasure_references(rs.scope,refs)))
+  ORDER BY t.id);
+ -- A resumed turn's raw responses before the pause are on the turns it continues.
+ -- BILL-ACTUAL PR-2b (0555): so is the text before the cut of a reply continued after a top-up (policy.continueOf, a reply of
+ -- the same conversation): a version saved from any part of the chain holds the whole chain's text.
+ WITH RECURSIVE chain(id,resume_of,continue_of,session_id) AS (SELECT t.id,t.resume_of,
+    CASE WHEN jsonb_typeof(t.policy->'continueOf')='number' THEN (t.policy->>'continueOf')::bigint END,t.session_id
+   FROM turns t WHERE t.actor_id=a AND t.id=ANY(turn_ids)
+   UNION SELECT p.id,p.resume_of,CASE WHEN jsonb_typeof(p.policy->'continueOf')='number' THEN (p.policy->>'continueOf')::bigint END,p.session_id
+   FROM chain c JOIN turns p ON p.actor_id=a AND (p.id=c.resume_of OR (p.id=c.continue_of AND p.session_id=c.session_id)))
+ SELECT coalesce(array_agg(id ORDER BY id),'{}') INTO turn_ids FROM chain;
+ turn_ids:=ARRAY(SELECT t.id FROM turns t WHERE t.actor_id=a AND EXISTS(SELECT 1 FROM turns src
+   WHERE src.actor_id=a AND src.id=ANY(turn_ids) AND src.session_id=t.session_id AND src.id<=t.id) ORDER BY t.id);
+ SELECT count(*) INTO preserved FROM opc_content_versions c0 WHERE c0.actor_id=a AND c0.erased_at IS NULL
+  AND NOT c0.id=ANY(content_ids) AND (c0.execution_id=ANY(executions) OR c0.turn_id=ANY(turn_ids) OR c0.source_content_id=ANY(content_ids));
+ preserved:=preserved+(SELECT count(*) FROM artifact_versions v WHERE NOT v.project_id=ANY(projects)
+  AND EXISTS(SELECT 1 FROM artifact_projects p0 WHERE p0.id=v.project_id AND p0.actor_id=a)
+  AND (EXISTS(SELECT 1 FROM artifact_work_references r WHERE r.project_id=v.project_id AND r.source_version_id=ANY(versions))
+   OR EXISTS(SELECT 1 FROM opc_result_links l WHERE l.round_id=v.round_id AND l.execution_id=ANY(executions))
+   -- CORE-PATH-V2 V2-7a2: the same for a report finalized from a turn of these conversations.
+   OR EXISTS(SELECT 1 FROM opc_result_links l JOIN turns t ON t.actor_id=l.turn_actor_id AND t.id=l.turn_id
+    WHERE l.round_id=v.round_id AND t.actor_id=a AND t.session_id=ANY(sessions))));
+ SELECT coalesce(jsonb_agg(jsonb_build_object('kind',kind,'id',id) ORDER BY kind,id),'[]') INTO dependents FROM (
+  SELECT 'account' kind,p.project_id id FROM opc_accounts p WHERE p.actor_id=a AND p.source_version_id=ANY(versions)
+  UNION SELECT 'work_item',i.work_item_id FROM opc_items i JOIN artifact_projects p ON p.id=i.work_item_id
+   WHERE p.actor_id=a AND i.source_version_id=ANY(versions)
+  UNION SELECT 'work_item',i.work_item_id FROM opc_items i WHERE i.account_project_id=target AND k='artifact'
+  UNION SELECT 'work_item',t.work_item_id FROM growth_work_targets t JOIN growth_strategy_bindings l ON l.id=t.binding_id
+   WHERE t.actor_id=a AND (t.account_project_id=ANY(projects) OR l.effective_version_id=ANY(versions) OR l.brand_version_id=ANY(versions))
+  UNION SELECT 'reference',d.project_id FROM opc_account_strategy_drafts l JOIN opc_drafts d USING(draft_id)
+   WHERE k='artifact' AND l.actor_id=a AND d.actor_id=a AND l.account_project_id=target
+   AND l.ownership='unresolved' AND NOT d.project_id=ANY(projects)
+  UNION SELECT 'reference',r.project_id FROM artifact_work_references r JOIN artifact_projects p ON p.id=r.project_id
+   WHERE p.actor_id=a AND r.source_version_id=ANY(versions)
+  UNION SELECT 'content',c.id FROM opc_content_versions c WHERE c.actor_id=a AND NOT c.id=ANY(content_ids)
+   AND (c.execution_id=ANY(executions) OR c.turn_id=ANY(turn_ids) OR c.id=ANY(refs))
+ ) affected;
+ -- Use the same field-level provenance for preview and erasure. Keep these details in the confirmation hash.
+ IF k IN ('content','artifact') THEN
+  WITH removed AS (
+   SELECT t.id,t.work_item_id,t.platform FROM growth_work_targets t
+   JOIN growth_work_origins o ON o.work_item_id=t.work_item_id
+   JOIN growth_strategy_bindings l ON l.id IN (o.binding_id,t.binding_id)
+   WHERE t.actor_id=a AND (t.account_project_id=ANY(projects) OR t.work_item_id=ANY(projects)
+    OR o.account_project_id=ANY(projects) OR l.brand_version_id=ANY(versions) OR l.effective_version_id=ANY(versions)
+    OR l.root_version_id=ANY(versions) OR l.base_version_id=ANY(versions))
+  ), lost AS (
+   SELECT id FROM growth_strategy_bindings WHERE actor_id=a AND
+    (brand_version_id=ANY(versions) OR effective_version_id=ANY(versions)
+      OR root_version_id=ANY(versions) OR base_version_id=ANY(versions))
+  ), affected AS (
+   SELECT v.id,jsonb_build_object('kind','platform_version','id',v.id,'workItemId',v.work_item_id,
+    'platform',v.platform,'version',v.version,'published',EXISTS(
+     SELECT FROM growth_target_snapshots snap JOIN growth_publications g ON g.id=snap.publication_id
+      WHERE snap.platform_version_id=v.id AND g.state='published')) AS item
+   FROM growth_platform_versions v WHERE v.actor_id=a AND v.erased_at IS NULL
+    AND (v.target_id IN (SELECT id FROM removed) OR v.binding_id IN (SELECT id FROM lost) OR EXISTS(
+     SELECT FROM jsonb_each_text(v.dependencies->'sources') d WHERE d.value::uuid=ANY(content_ids)))
+   UNION ALL
+   SELECT v.id,jsonb_build_object('kind',CASE WHEN carry.kept THEN 'retained_basis'
+     WHEN v.dependencies->'priorBindings' ?| ARRAY(SELECT id::text FROM lost) THEN 'retained_revision' ELSE 'retained_rewrite' END,'id',v.id,'workItemId',v.work_item_id,
+    'platform',v.platform,'version',v.version)
+   FROM growth_platform_versions v
+   CROSS JOIN LATERAL (SELECT EXISTS(
+    SELECT FROM growth_platform_versions old WHERE old.actor_id=a AND old.target_id=v.target_id AND old.version<v.version
+     AND old.binding_id IN (SELECT id FROM lost) AND old.erased_at IS NULL
+     AND (old.body=v.body OR (old.description<>'' AND old.description=v.description)
+       OR (old.title=v.title AND 'title'=ANY(old.manual)))) AS kept) carry
+   WHERE v.actor_id=a AND v.erased_at IS NULL
+    AND NOT EXISTS(SELECT FROM removed WHERE id=v.target_id) AND v.binding_id NOT IN (SELECT id FROM lost)
+    AND (carry.kept OR v.dependencies->'priorBindings' ?| ARRAY(SELECT id::text FROM lost)
+      OR EXISTS(SELECT FROM jsonb_array_elements_text(v.dependencies->'rewritten') d WHERE d::uuid=ANY(content_ids)))
+    AND NOT EXISTS(SELECT FROM jsonb_each_text(v.dependencies->'sources') d WHERE d.value::uuid=ANY(content_ids))
+   UNION ALL
+   SELECT c.id,jsonb_build_object('kind','shared_version','id',c.id,'workItemId',c.work_item_id,
+     'part',c.kind,'version',c.version)
+   FROM opc_content_versions c WHERE k='artifact' AND c.actor_id=a AND c.erased_at IS NULL
+    AND c.shared_brand_id IS NOT NULL AND c.id=ANY(content_ids)
+   UNION ALL
+   SELECT tr.id,jsonb_build_object('kind','trial','id',tr.id,'workItemId',tr.target_work_item_id,
+    'platform',tr.platform,'revision',tr.revision) FROM growth_tries tr
+    WHERE tr.actor_id=a AND tr.state='accepted' AND EXISTS(
+     SELECT FROM removed t WHERE t.work_item_id=tr.target_work_item_id AND t.platform=tr.platform)
+  ) SELECT dependents||coalesce(jsonb_agg(affected.item||CASE WHEN title.value IS NULL THEN '{}'::jsonb
+     ELSE jsonb_build_object('workTitle',title.value) END ORDER BY affected.id),'[]'::jsonb)
+    INTO dependents FROM affected LEFT JOIN LATERAL (
+     SELECT nullif(btrim(coalesce(e.title,pr.work_title)),'') AS value
+     FROM artifact_projects pr JOIN opc_items i ON i.work_item_id=pr.id
+     LEFT JOIN opc_item_edits e ON e.work_item_id=pr.id
+     WHERE pr.id=(affected.item->>'workItemId')::uuid AND pr.actor_id=a AND pr.erased_at IS NULL
+      AND pr.content_deleted_at IS NULL AND i.erased_at IS NULL AND opc_source_allowed(a,i.source_version_id)
+      AND NOT EXISTS(SELECT FROM opc_work_ui ui WHERE ui.actor_id=a AND ui.work_item_id=pr.id AND ui.deleted)
+    ) title ON true;
+ END IF;
+ -- Canonical sets make the preview hash independent of query plans and physical row order.
+ SELECT coalesce(array_agg(DISTINCT id ORDER BY id),'{}') INTO sessions FROM unnest(sessions) id WHERE id IS NOT NULL;
+ SELECT coalesce(array_agg(DISTINCT id ORDER BY id),'{}') INTO executions FROM unnest(executions) id WHERE id IS NOT NULL;
+ SELECT coalesce(array_agg(DISTINCT id ORDER BY id),'{}') INTO projects FROM unnest(projects) id WHERE id IS NOT NULL;
+ SELECT coalesce(array_agg(DISTINCT id ORDER BY id),'{}') INTO versions FROM unnest(versions) id WHERE id IS NOT NULL;
+ SELECT coalesce(array_agg(DISTINCT id ORDER BY id),'{}') INTO content_ids FROM unnest(content_ids) id WHERE id IS NOT NULL;
+ SELECT coalesce(array_agg(DISTINCT id ORDER BY id),'{}') INTO refs FROM unnest(refs) id WHERE id IS NOT NULL;
+ plan_deps:=growth_plan_sources(a,projects,versions||ARRAY(
+   SELECT v.id FROM artifact_versions v JOIN opc_drafts d ON d.project_id=v.project_id WHERE d.actor_id=a AND d.session_id=ANY(sessions)));
+ RETURN jsonb_build_object('planChanges',ARRAY(SELECT change_id FROM growth_plan_changes c WHERE actor_id=a
+    AND (slots||works||trials||publications||accounts||c.versions) && plan_deps ORDER BY change_id),
+'kind',k,'id',target,'alreadyDeleted',deleted,
+  'sessions',to_jsonb(sessions),'executions',to_jsonb(executions),'turns',to_jsonb(turn_ids),'projects',to_jsonb(projects),
+  'versions',to_jsonb(versions),'contents',to_jsonb(content_ids),'references',to_jsonb(refs),
+  'affectedSources',dependents,'preservedSavedVersions',preserved,
+  'dataEvents',coalesce((SELECT jsonb_agg(jsonb_build_array(request_id,item_key,created_at) ORDER BY request_id,item_key)
+   FROM opc_data_events WHERE actor_id=a AND (execution_id=ANY(executions) OR project_id=ANY(projects)
+    OR turn_id IN (SELECT t.id FROM turns t WHERE t.actor_id=a AND t.session_id=ANY(sessions))
+    OR target_project_id=ANY(projects) OR source_version_id=ANY(versions))),'[]'::jsonb));
 END $function$;
 
 COMMIT;

@@ -204,3 +204,17 @@ it('excludes deleted sources even for explicit choices and ongoing trials', () =
   summary.tries = summary.tries.map(row => ({ ...row, sourceDeleted: true }));
   expect(coachFacts(summary)).toMatchObject({ tries: [], lessons: [], lessonsStillTested: 0 });
 });
+
+it('keeps per-platform activity without a stage, without double counting cross-posts or reporting simulated sends', () => {
+  const data = account('zh');
+  data.stage = null;
+  data.goals = [];
+  data.connections.push(connection('x',3,{status:'disconnected'}),connection('youtube',4,{lastSuccessAt:null}));
+  data.publications.push(sent(7,'instagram',{simulated:true}));
+  expect(coachFacts(data).platformActivity).toMatchObject([
+    {platform:'tiktok',connected:1,published:{works:2,publications:2},late:1,next7Days:1},
+    {platform:'youtube',connected:1,neverRead:1,published:{works:0,publications:0}},
+    {platform:'x',connections:2,connected:1,published:{works:1,publications:1},late:1,next7Days:1},
+  ]);
+  expect(coachFacts(data,'tiktok')).not.toHaveProperty('platformActivity');
+});
