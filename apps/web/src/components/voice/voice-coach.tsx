@@ -37,6 +37,7 @@ function intensify(proposal:Values, previous:Values) {
 }
 
 function suggest(text:string, current:Values) {
+  if (/^不用(太|那么|这么)?长[。！! ]*$/.test(text)) text='句子再短一点';
   const changes: Values = {};
   const platform=text.match(/TikTok|Instagram|YouTube|小红书|抖音|微博|微信|\bX\b/i);
   const word=text.match(/(别说|不用|别用|不要用|禁用|常说|多用|多说|喜欢说)[「“" ]*([^」”"，。,！!]+)/);
@@ -74,13 +75,18 @@ export function VoiceCoach({actor,brand,source,profile}:{actor:string;brand:stri
   const previous: Values = {...(profile && {tone:profile.tone,sentenceLength:profile.sentenceLength,openings:profile.openings,
     stance:profile.stance,phrases:profile.phrases.join('、'),avoid:profile.avoid.join('、'),platforms:profile.platforms}), ...values};
   function answer(text:string) {
-    if (/^(不用了|不像|不改了|退回)/.test(text)) return {reply:'保留原样。',verdict:'decline' as const};
-    if (/^(就用这版|就这样|可以了|好的|存下来)[。！! ]*$/.test(text)) return {reply:'只处理当前预览。',verdict:'accept' as const};
+    const correction=text.match(/^不像[^，,。]*[，,。]\s*(.+)/)?.[1];
+    const decline=/^(不用改了?|不用了|不改了?|退回)/;
+    if(!asking && correction && !decline.test(correction)) return suggest(correction,previous);
+    if(step===2 && /^(不用了|没有特别的|没有|无)[。！! ]*$/.test(text)) text='没有特别的';
+    if (decline.test(text) || text.startsWith('不像')) return {reply:'保留原样。',verdict:'decline' as const};
+    if (/^(就用这版|就这样|可以了?|好的|存下来)[。！! ]*$/.test(text)) return {reply:'只处理当前预览。',verdict:'accept' as const};
     if (proposed && /再明显一点|再多一点|还不够/.test(text)) return intensify(proposed,previous);
-    const correction=!profile && text.match(/^(语气|句长|禁用词)(?:改成|改为|换成|[：:])(.+)/);
-    if(correction) {
-      const field=correction[1]==='语气'?'tone':correction[1]==='句长'?'sentenceLength':'avoid';
-      return {values:{...values,[field]:field==='avoid' && correction[2]==='没有特别的'?'':correction[2]},reply:'已更新这项预览。'};
+    if (/^不用(那么|这么|太)?正式/.test(text)) return suggest('更轻松一点',previous);
+    const edit=!profile && text.match(/^(语气|句长|禁用词)(?:改成|改为|换成|[：:])(.+)/);
+    if(edit) {
+      const field=edit[1]==='语气'?'tone':edit[1]==='句长'?'sentenceLength':'avoid';
+      return {values:{...values,[field]:field==='avoid' && edit[2]==='没有特别的'?'':edit[2]},reply:'已更新这项预览。'};
     }
     if (!asking) return suggest(text,proposed ?? previous);
     const key=questions[step].key;

@@ -41,7 +41,7 @@ const fixture = `
   function ScopeTest() {
     const [scope,swap]=useState({});
     window.swap=swap;
-    const chat=useThread({actor,brand:'A',work:'cup',platform:'X',node:'draft',field:'title',source:'v1',...scope});
+    const chat=useThread({actor,brand:'A',work:'cup',platform:'X',node:'draft',field:'title',source:'v1',selection:q.has('multi')?'multiple':'single',...scope});
     window.chat=chat;
     return h(CoachPanel,{chat,role:'编剧',subject:'标题',intro:'模拟',quick:[],answer:async text=>{
       if(text==='等待') await new Promise(resolve=>window.release=resolve);
