@@ -155,3 +155,33 @@ it.each(['history','revision','target','failure','confirm'])('follows prototype 
     expect(errors).toEqual([]);
   }finally{await close();}
 },20000);
+
+it('does not confirm a previous weekly choice after the new cap is refused', async () => {
+  const occupied = await buildWorkspacePage('', entry, false, false, {
+    './samples/calendar': `import {calendar as sample} from '@/components/assistant-preview/decisions/samples/calendar';
+      export function calendar(late) {
+        const base = sample(late);
+        base.slots[0].reason = base.slots[3].reason = 'protected';
+        return base;
+      }`,
+  }, true);
+  const {page, errors, close} = await openTab(browser, occupied, {width:1280});
+  const button = (name:string) => page.getByRole('button', {name, exact:true});
+  try {
+    await page.goto(ORIGIN);
+    await button('按剩下的时间重排').click();
+    await button('无漏发').click();
+    const two = page.getByRole('button', {name:/每周 2 条/});
+    await two.click();
+    await ui(button('确认想法')).toBeEnabled();
+    const box = page.getByLabel('给教练发消息');
+    await box.fill('每周一条');
+    await box.press('Enter');
+    await ui(page.getByRole('button', {name:/每周 1 条 新/})).toBeDisabled();
+    await ui(button('确认想法')).toBeDisabled();
+    await ui(page.getByRole('log')).toContainText('本阶段空位不足或与保留项冲突');
+    await two.click();
+    await ui(button('确认想法')).toBeEnabled();
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);

@@ -5,17 +5,14 @@ import { pacedMonth, type Pace } from '../../workspace-v3/goal-canvas/plan-pace'
 import type { Values } from '../panel';
 
 function card({name,hint,dates,issue,skipped}:Pace):Values {
+  // Keep blocked options disabled without showing the API batch limit in the preview.
   return {id:name,label:name,reason:hint,detail:'保留 '+dates.length+' 条，减少 '+skipped+' 条\n'+dates.join('、'),
-    disabled:issue.includes('100 条')?'':issue,limit:name.match(/\d+/)?.[0]??''};
+    disabled:issue.replace('超过单次 100 条上限，',''),limit:name.match(/\d+/)?.[0]??''};
 }
 
 export function replanOptions(base:PlanCalendar) {
   const {late,options}=monthOptions(base);
-  const initial=options.map(option=>{
-    const limit=option.name.match(/^每周 (\d+) 条$/);
-    return limit ? card(pacedMonth(base,false,Number(limit[1]),option)) : card(option);
-  });
-  return {late,initial};
+  return {late,initial:options.map(card)};
 }
 
 export function customPlan(base:PlanCalendar,weekend:boolean,limit:number):Values {

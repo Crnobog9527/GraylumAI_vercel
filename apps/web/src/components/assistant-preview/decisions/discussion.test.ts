@@ -186,3 +186,51 @@ it('counts protected weekdays on weekend plans, preserves blocked and out-of-sta
   late.today='2026-12-25';
   expect(replan(late).initial.find(v=>v.label==='整体顺延')?.disabled).toContain('跨阶段');
 });
+
+it.each(['2026-12-16', '2026-12-22'])('checks unchanged dates after reserving the fixed week for %s', async day => {
+  const base = calendar();
+  base.slots = base.slots.slice(0, 2);
+  base.slots[0].plannedOn = day;
+  base.slots[1].state = 'taken';
+  const scene = replan(base);
+  const card = scene.initial.find(v => v.limit === '1')!;
+  const typed = (await scene.respond('一周最多 1 条', scene.initial, [])).add![0];
+  for (const choice of [card, typed]) {
+    expect(choice.detail).toContain('2026-12-22');
+    expect(choice.disabled).toBe(day === '2026-12-22' ? '与现有安排相同' : '');
+  }
+});
+
+it('keeps the calendar refusal and skip count when both weeks are occupied', async () => {
+  const base = calendar();
+  base.slots[0].reason = base.slots[3].reason = 'protected';
+  const scene = replan(base);
+  const typed = (await scene.respond('每周一条', scene.initial, [])).add![0];
+  for (const choice of [scene.initial[1], typed]) {
+    expect(choice.disabled).toBe('本阶段空位不足或与保留项冲突');
+    expect(choice.detail).toContain('减少 2 条');
+  }
+});
+
+it('refuses an oversized suggestion without exposing the transaction limit', async () => {
+  const base = calendar();
+  base.slots = Array.from({length: 110}, (_, i) => ({...base.slots[0], slotId: String(i)}));
+  const scene = replan(base);
+  for (const q of ['每周 1 条', '每周 3 条', '只排周末']) {
+    const typed = (await scene.respond(q, scene.initial, [])).add![0];
+    expect(typed.disabled).toBe('无法整组应用');
+  }
+  expect(scene.initial.every(v => v.disabled === '无法整组应用')).toBe(true);
+});
+
+it('counts a protected day today in a custom weekly cap and detects unchanged weekend dates', async () => {
+  const base = calendar();
+  base.slots[0].reason = 'protected';
+  base.slots[0].plannedOn = base.today;
+  const scene = replan(base);
+  const typed = (await scene.respond('每周三条', scene.initial, [])).add![0];
+  expect(typed.detail.match(/2026-12-(1[6-9]|2[01])/g)).toHaveLength(2);
+  base.slots = [{...base.slots[1], plannedOn:'2026-12-19'}];
+  const weekend = replan(base);
+  expect((await weekend.respond('只排周末', weekend.initial, [])).add![0].disabled).toBe('与现有安排相同');
+});

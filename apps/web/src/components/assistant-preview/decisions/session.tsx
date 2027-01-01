@@ -37,7 +37,8 @@ export function Session({scope,scene,role,onBack,children,extra,onAnswer}:Props)
     const extra:Values[]|undefined=result.add?.map(v=>({...v,fresh:'新'}));
     const choices=result.replace ?? (extra && [...extra,...all.filter(v=>!extra.some(e=>e.id===v.id)).map(v=>({...v,fresh:''}))]);
     return {reply:result.reply,options:choices,highlight:result.highlight??extra?.[0]?.id,
-      auto:extra?.length===1 ? extra[0].id : undefined,clear:result.split};
+      auto:extra?.length===1 ? extra[0].id : undefined,
+      clear:result.split || (extra?.length===1 && !!extra[0].disabled)};
   }
   function confirm() {
     if(!ready) return;

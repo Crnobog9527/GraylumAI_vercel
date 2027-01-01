@@ -29,7 +29,7 @@ export function replan(base:PlanCalendar):Scene {
       const weekend=/不限周末|取消周末/.test(q)?false:q.includes('周末')||prior.weekend==='true';
       if(!n && !q.includes('周末')) return {reply:'可以说只排周末，或者每周最多几条。'};
       const next=customPlan(base,weekend,limit);
-      return add(next,next.reason);
+      return add(next,next.disabled || next.reason);
     }};
 }
 
