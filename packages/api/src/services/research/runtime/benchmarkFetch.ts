@@ -17,14 +17,14 @@ import { executeResearchCall, socialRequest, stableResearchId, type ResearchTool
 /** A subcall this attempt already finished before a balance pause: its saved result, never a second claim or request. */
 async function savedSubcall(ctx: ResearchToolContext, operationId: string): Promise<SubcallOutcome | null> {
   const prior = await ctx.store.readOperation(operationId);
-  if (!prior || prior.state === 'prepared') return null;
+  if (!prior || prior.state === 'prepared' || prior.state === 'cancelled' || prior.result?.outcome === 'not_sent') return null;
   const saved = prior.result ?? {};
   const outcome = prior.state === 'succeeded' && (saved.outcome === 'ok' || saved.outcome === 'partial') ? saved.outcome
-    : prior.state === 'succeeded' || prior.state === 'failed' ? 'failed' : prior.state === 'cancelled' ? 'not_sent' : 'unknown';
+    : prior.state === 'succeeded' || prior.state === 'failed' ? 'failed' : 'unknown';
   // callId is not read for a saved subcall; its BILL2 row was settled by the run that sent it.
   return { sent: true, operationId, callId: operationId, result: { vendor: 'tikhub', route: String(saved.route ?? ''), outcome,
     reason: typeof saved.reason === 'string' ? saved.reason : null, httpStatus: null,
-    supplierMayCharge: outcome !== 'not_sent' && saved.supplierMayCharge !== false,
+    supplierMayCharge: saved.supplierMayCharge !== false,
     usage: { unit: 'call', units: null }, items: Array.isArray(saved.items) ? saved.items as ResearchItem[] : [],
     truncated: saved.truncated === true, fetchedAt: String(saved.fetchedAt ?? ''),
     ...(typeof saved.nextCursor === 'string' ? { nextCursor: saved.nextCursor } : {}) } };
@@ -40,12 +40,16 @@ async function youtubeChannel(ctx: ResearchToolContext, budget: ToolAllowance, r
   args: ResearchToolArgs<'benchmark_fetch'>, canPay: () => boolean): Promise<ChannelLookup> {
   const cached = (await ctx.profileCache?.read('youtube', 'channel_id', [handle]))?.get(handle)?.profile.fields.id;
   if (typeof cached === 'string') return { id: cached };
-  const operationId = stableResearchId(ctx.executionId, 'youtube_channel_id', handle);
-  const saved = await savedSubcall(ctx, operationId);
+  const attempt = args.source.kind === 'refresh' ? args.source.refreshId : 'first';
+  const operationId = stableResearchId(ctx.scope.userId, ctx.scope.sessionId, 'youtube_channel_id', handle, attempt);
+  // Pre-upgrade checkpoints used the original execution id. Never resend a lookup already in that checkpoint.
+  const saved = await savedSubcall(ctx, operationId) ??
+    await savedSubcall(ctx, stableResearchId(ctx.executionId, 'youtube_channel_id', handle));
   // Never pay for the lookup when the fetch behind it cannot run.
   if (!saved && !canPay()) return { stop: 'ROUND_LIMIT', budget: true };
   const outcome = saved ?? await executeResearchCall(ctx, budget, request, operationId, 'benchmark_fetch', args);
   if (!outcome.sent) return { stop: outcome.stop, budget: outcome.budget };
+  ctx.store.reuseOperation?.(outcome.operationId);
   const item = ['ok', 'partial'].includes(outcome.result.outcome) ? outcome.result.items[0] : undefined;
   if (typeof item?.fields.id !== 'string') {
     return { missing: outcome.result.reason === 'EMPTY_OR_UNRECOGNIZED' ? 'channel_not_found' : 'lookup_unavailable' };
@@ -151,7 +155,16 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
       continue;
     }
     // Cached evidence is free. Only a newly claimed attempt needs a full account allowance.
-    if (budget.left < routes.kinds.length + extraPages || ctx.lookupTime?.() === false) {
+    let needed = routes.kinds.length + extraPages;
+    if (claim.resumed) {
+      for (const kind of routes.kinds) {
+        if (await savedSubcall(ctx, stableResearchId(claim.fetchId, claim.attempt, kind))) needed--;
+      }
+      for (let page = 2; page <= 1 + extraPages; page++) {
+        if (await savedSubcall(ctx, stableResearchId(claim.fetchId, claim.attempt, 'account_posts', String(page)))) needed--;
+      }
+    }
+    if (budget.left < needed || ctx.lookupTime?.() === false) {
       partial = true;
       stopReason = 'ROUND_LIMIT';
       stopBudget = true;
@@ -169,6 +182,7 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
       },
       onSupplierDispatch: () => { ctx.subcall.onSupplierDispatch?.(); supplierStarted = true; },
     } };
+    const consumed: string[] = [];
     const results: Partial<Record<SocialKind, EvidenceItem[]>> = {};
     let charged = false;
     let unknown = false;
@@ -191,6 +205,7 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
         charged ||= outcome.result.supplierMayCharge;
         unknown ||= outcome.result.outcome === 'unknown';
         if (!['ok', 'partial'].includes(outcome.result.outcome)) { failed = true; break; }
+        consumed.push(outcome.operationId);
         results[kind] = outcome.result.items.map((item, i) => {
           // Keep the original receipt, but never count a different channel's subscribers or upload time.
           const foreign = account.platform === 'youtube' && kind === 'post_detail'
@@ -210,6 +225,7 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
           charged ||= next.result.supplierMayCharge;
           unknown ||= next.result.outcome === 'unknown';
           if (!['ok', 'partial'].includes(next.result.outcome)) { failed = true; break; }
+          consumed.push(next.operationId);
           const known = new Set((results.account_posts ?? []).map(post => post.fields.id));
           results.account_posts = [...(results.account_posts ?? []), ...next.result.items
             .map((item, i) => ({ ...item, ref: `${next.operationId}#${i + 1}` })).filter(item => !known.has(item.fields.id))];
@@ -245,6 +261,7 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
       const evidence = { ...account, metrics, classification, ...(relevance ? { relevance } : {}), relevanceBasis: basis,
         fetchedAt: ctx.now().toISOString() };
       await ctx.store.fetchFinish(claim.fetchId, claim.attempt, 'succeeded', evidence);
+      for (const id of consumed) ctx.store.reuseOperation?.(id);
       // What the coach judges the account by (pay4 2026-11-28, I): its name and newest post titles, for this reply only (not saved).
       rows.push({ fields: { ...account, ...accountView(profile, posts),
         ...(account.platform === 'youtube' && fetchContext.channelNames?.has(account.account) ? { name: fetchContext.channelNames.get(account.account)! } : {}),
@@ -253,7 +270,8 @@ export async function benchmarkFetch(ctx: ResearchToolContext, args: ResearchToo
       // A failure after dispatch can conceal a supplier response. Never make this attempt retryable.
       // Keep an unsent prepared attempt recoverable (including its original refresh grant). A balance pause keeps the
       // attempt in progress: the resumed answer continues it, reusing what it already paid for (BILL-PAYG).
-      if (dispatchedHere && !(error instanceof ResearchPause)) {
+      const paused = error instanceof ResearchPause || (error instanceof Error && 'code' in error && error.code === 'TURN_PAUSED_FOR_CREDITS');
+      if (dispatchedHere && !paused) {
         await ctx.store.fetchFinish(claim.fetchId, claim.attempt, supplierStarted ? 'unknown' : 'failed', null);
       }
       throw error;

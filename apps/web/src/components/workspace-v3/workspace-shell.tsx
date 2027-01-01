@@ -22,6 +22,7 @@ import { libraryHrefForView } from './library-route';
 import { GlobalMenu } from './global-menu';
 import { WritingCanvas } from './writing';
 import { GoalsPage } from './goals-page';
+import { OpeningGoals } from './position-start/simulation-panel';
 import { PositionStart } from './position-start';
 import { GoalCanvas } from './goal-canvas';
 import { DayContext, DayProvider } from './goal-canvas/today';
@@ -112,8 +113,8 @@ const DeliveryCanvas = lazy(() => import('./delivery').then(m => ({ default: m.D
 
 function LoopPage(props: LoopPageProps) {
   switch (props.view.tab) {
-    case 'goals': return props.readOnly && !props.facts.stage
-      ? <PositionStart businessId={props.view.brand.id} /> : <GoalCanvas {...props} />;
+    case 'goals': return <OpeningGoals>{props.readOnly && !props.facts.stage
+      ? <PositionStart businessId={props.view.brand.id} /> : <GoalCanvas {...props} />}</OpeningGoals>;
     case 'topics':
     case 'works': return <Suspense fallback={<p role="status">正在读取作品…</p>}>
       <WritingCanvas {...props} />
@@ -154,6 +155,7 @@ function AccountArea({ view, origin, facts, paid, retryNames, notice }: {
     t.workId && (publicationId === undefined || publicationId === t.publicationId)
     && (t.slotId ?? 'work-' + t.workId) === selected && (platform === 'all' || t.platforms.includes(platform)));
   const fallback = item && selected && facts ? { id: selected, workItemId: item.workId, title: item.label,
+    legacy: item.workId && facts.legacyWorks?.includes(item.workId) ? true as const : undefined,
     platforms: item.platforms, plannedOn: facts.today, state: 'taken' as const, revision: 1, direction: null } : undefined;
   const slot = direct ?? planned ?? fallback;
   const daySlot = detailPage ? direct ?? fallback : fallback;
@@ -231,7 +233,8 @@ export function WorkspaceShell({ summary }: { summary: WorkspaceSummary }) {
       {view
         ? <Account key={view.brand.id} view={{ ...view, canSwitch: summary.brands.length > 1 }} origin={from} />
         : <div className={styles.body}><Sidebar />
-          <div className={styles.center}><main className={styles.pane}><h1 className="sr-only">还没有账号</h1><PositionStart /></main></div>
+          <div className={styles.center}><main className={styles.pane}><h1 className="sr-only">还没有账号</h1>
+            <OpeningGoals><PositionStart /></OpeningGoals></main></div>
         </div>}
       <GlobalMenu chatHref={chatHref} libraryHref={libraryHref} open={sheet === 'menu'} />
       {view && <AccountSheets sheet={sheet} brands={summary.brands} brand={view.brand} onBrand={id => workspaceHistory.openFromSheet(

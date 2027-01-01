@@ -21,7 +21,8 @@ import { researchContextFrom, withResearchContext } from './research/researchHos
 import { skillFileToolBytes } from './skills/skillFile';
 import type { PricingDeps } from './admission/pricingAdmission';
 import { modelCall, TurnStop } from './call';
-import { currentCoach } from '../coachAccess';
+import { finishPreview, pausedCoach, storeMentorPause } from './coachPause';
+import { coachScope, currentCoach } from '../coachAccess';
 import { CLOSES, GATE_CODES, noteUnsavedAnswer, type ChatDeps } from './chat';
 import { turnDatabase, TurnDatabaseError, type CloseKind, type TurnClients } from './db';
 import { continuationHistory, projectHistory, trimKeepingUserWords, turnSession } from './history';
@@ -42,7 +43,7 @@ import { savedSteps } from './tools/toolStage';
 import { createRuntimeBudget } from './settings/budget';
 import { BALANCE_CUT, BALANCE_CUT_FAILURE, CONTINUE_DENIED, CONTINUE_INSTRUCTION, REPLY_CUT, REPLY_CUT_FAILURE, shownSoFar } from './shownReply';
 import { anySentence, asksForConfirmationCard, asksToReplyContinue, asksUserToCheckAccounts, dropsConfirmationReminder, replySentenceFilter,
-  SEARCH_GOES_ON, UNVERIFIED_NOTED } from './confirmationReminder';
+  searchClaim, SEARCH_GOES_ON, SEARCH_PAUSED, UNVERIFIED_NOTED } from './confirmationReminder';
 import { FIXED_QUESTION_NOTE, LATER_QUESTIONS_NOTE, fixedCardChoice, fixedQuestionCard, fixedQuestionFor, laterFixedQuestions,
   coachNotes, checkCoachCard, keywordCardHeld, organizerWrote } from './fixedQuestions';
 import { benchmarkInput } from './benchmarkChecklist';
@@ -71,7 +72,7 @@ export type MentorInput = { coach?: Parameters<typeof currentCoach>[2];
   actorId: string; sessionId: string; requestId: string; moduleId: string; stepId: string; text: string;
   organizeAfter: boolean; /** V2-5b: an answer to the card of the latest mentor reply of this step. */ answer?: MentorAnswer;
   /** V2-5c: the user pressed Refresh on one benchmark account. */ researchRefreshId?: string;
-  /** The turn paused for credits this one continues, as read before it (resume.ts). */ resume?: { of: number; read: ResumeRead };
+  /** The turn paused for credits this one continues, as read before it (resume.ts). */ resume?: { of: number; read: ResumeRead; originalId?: string };
   /** BILL-ACTUAL: the reply of this step cut where the balance ran out, continued by this turn ("充值后继续"). */ continueOf?: number;
   /** Owner 2026-12-15: the message's images, as a free chat's (turnImages.ts); not on an opening, summary or continuation. */ images?: string[] };
 const MARKER_RESERVE_BYTES = 256;
@@ -83,7 +84,6 @@ const sourceChecked = z.object({ allowed: z.boolean(), businessContext: z.unknow
 const SOURCE_DRAFTS = new Set<string>(), SOURCE_DRAFTS_KEPT = 5000;
 export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: (event: TurnEvent) => void): Promise<void> {
   const { admin } = deps, db = turnDatabase(deps.clients);
-  // Leave enough time for the host to save the reply before the platform stops the function.
   const budget = createRuntimeBudget();
   let kind;
   try { kind = mentorTurnInput(input); } catch { return emit({ type: 'error', code: 'TURN_REQUEST_INVALID' }); }
@@ -97,7 +97,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
   if (images === 'invalid' || (images && (opening || summary))) return emit({ type: 'error', code: 'TURN_IMAGE_INVALID' });
   let catalog;
   try { catalog = await mentorCatalog(admin, { actorId: input.actorId, moduleId: input.moduleId, organize,
-    research: !input.coach && !opening && !summary && !extending, pricing: deps.pricing, image: Boolean(images) }); }
+    research: (!input.coach || !!input.coach.phase) && !opening && !summary && !extending, pricing: deps.pricing, image: Boolean(images) }); }
   catch (error) { return emit({ type: 'error', code: error instanceof MentorCatalogError ? error.code : 'TURN_QUOTE_UNAVAILABLE' }); }
   markStage('catalog');
   const { mentor, organizer, research } = catalog;
@@ -109,7 +109,6 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
   // The product limit is 8000 characters (as the old mentor request); the model's input budget is in bytes, checked apart.
   if (input.text.length > 8000 || Buffer.byteLength(input.text) > mentor.inputLimit)
     return emit({ type: 'error', code: 'TURN_INPUT_TOO_LARGE' });
-  // A Refresh needs a turn that can run the tools; refused before any charge.
   if (input.researchRefreshId && (opening || summary)) return emit({ type: 'error', code: 'TURN_REQUEST_INVALID' });
   if (input.researchRefreshId && !benchmarkReady(research, ['benchmark_fetch'])) return emit({ type: 'error', code: 'RESEARCH_TOOLS_UNAVAILABLE' });
   // A pasted profile link asks for a check: refused before any charge when the check cannot run (as the old admission).
@@ -130,6 +129,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
   const openTurn = () => db.open({ actorId: input.actorId, sessionId: input.sessionId, requestId: input.requestId, kind: 'mentor',
     ...(input.resume ? { resumeOf: input.resume.of } : {}),
     policy: mentorPolicy(catalog, { ...(resume ? { left: resume.limits, replayedModels: replay?.replayedModels ?? 0 } : {}), opening,
+      ...(input.coach ? { coach: coachScope.strip().parse(input.coach) } : {}),
       stepId: input.stepId, moduleId: input.moduleId, sourceChecked: checked !== undefined,
       sourceDrafts: checked?.sourceDrafts ?? [], ...(typeof flowRaw?.preparedAt === 'string' ? { preparedAt: flowRaw.preparedAt } : {}),
       ...(extending ? { continueOf: input.continueOf } : {}) }) });
@@ -142,7 +142,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     flowRaw = data as Record<string, unknown>;
     checked = flowRaw.source ? sourceChecked.parse(flowRaw.source) : undefined;
     flow = research && checked?.allowed !== false ? preparedResearch.parse(flowRaw) : undefined;
-    // Another user's, a deleted answer's or an already used grant reads as null or used.
+    if (flow && replay) flow.unapplied.push(...preparedResearch.shape.unapplied.parse(replay.benchmarkBatches(resume?.input)));
     return !(input.researchRefreshId && checked?.allowed !== false && (!flow?.refresh || flow.refresh.used));
   };
   try {
@@ -174,7 +174,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     ...((opened.kindContext as { fallbackEligible?: boolean } | null)?.fallbackEligible ? { fallbackEligible: true } : {}) });
   if (opened.replay) return emit({ type: 'error', code: 'TURN_REQUEST_REPLAYED', turnId: opened.turnId });
   const photos = turnPhotos(images, { admin, actorId: input.actorId, sessionId: input.sessionId, turnId: opened.turnId }); // Kept if messageKept.
-  let seq = 0, messageKept = false;
+  let seq = 0, messageKept = false, shownText = '', notes = false;
   // The steps the reply showed (the step's method, a source read, a search; the latest state of each), kept at the close so a reload shows them
   // again (TURN-STEPS, as a chat turn does). Every step event of this turn goes through emitStep.
   const stepLog = new Map<string, StepEvent>();
@@ -187,7 +187,8 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
   const close = (kind: CloseKind, extra: { messages?: Array<{ role: 'user' | 'assistant'; content: string }>; delivered?: boolean;
     refundAll?: boolean; failureCode?: string; kindResult?: Record<string, unknown> } = {}) =>
     db.close({ actorId: input.actorId, turnId: opened.turnId, kind, messages: extra.messages ?? [], delivered: extra.delivered ?? false,
-      refundAll: extra.refundAll, failureCode: extra.failureCode ?? null, kindResult: extra.kindResult });
+      refundAll: extra.refundAll, kindResult: extra.kindResult, failureCode: extra.failureCode && input.coach && input.resume?.originalId && !extra.delivered
+        ? extra.failureCode + ':' + input.resume.originalId : extra.failureCode ?? null });
   let stopped: TurnStop | undefined, replyStreamed = false;
   // Saves what the user was shown of a reply that was cut off (shownReply.ts); null when nothing was shown.
   let saveShown: ((failureCode?: string) => Promise<Awaited<ReturnType<typeof close>> | null>) | undefined;
@@ -199,9 +200,14 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
   };
   let benchmark: ReturnType<typeof turnBenchmarkTools> | undefined;
   try {
-    // 3. The draft state, the Skill text of this step (cached by content hash) and the host state of this turn.
     const state = mentorState(opened.kindContext, input.stepId);
     const ctx = state.context;
+    // A different tab may save between admission and the atomic carry. Close the successor with the same frozen reply.
+    if (input.coach && resume && ctx.mode === 'mentor' && ctx.draftId === input.coach.draftId && ctx.roundId === input.coach.roundId
+      && ctx.projectId === input.coach.projectId && !currentCoach(ctx, input.stepId, input.coach)) {
+      await swallow('coach_carry_close_failed', finishPreview(db, input.actorId, opened.turnId, pausedCoach.parse(resume.input), input.requestId), null);
+      return emit({ type: 'error', code: 'TURN_MENTOR_DENIED', turnId: opened.turnId });
+    }
     if (input.coach && (!currentCoach(ctx, input.stepId, input.coach)
       || (opening && askedInStep(opened.history, input.stepId, ctx.roundId, () => true)))) throw new Error('TURN_MENTOR_DENIED');
     if (checked?.businessContext) (ctx.work as Record<string, unknown>).businessContext = checked.businessContext;
@@ -269,7 +275,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     // A continuation may call no tool (it only finishes the cut text: tool_choice none, as an opening), so it keeps no room for a
     // card or a file's result: under a large Skill and a 90000-byte model bound those reserves left no room for the cut reply, and
     // the coach went on blind (#2116 round 8, step 16). The file tool's definition stays: it marks the request as an Agent turn.
-    const eligible = !input.coach && !extending && canDraftProfile(host);
+    const eligible = (!input.coach || input.coach.phase === 'strategy') && !extending && canDraftProfile(host);
     const writer = eligible ? catalog.writer : undefined;
     const toolBytes = extending ? skillFileToolBytes()
       : (summary ? 0 : groundedCardToolBytes()) + skillFileToolBytes() + skillFileReserveBytes(prepared, binding);
@@ -299,10 +305,11 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     // The keyword card waits for the question which kind of account to learn from (Owner 2026-11-28, J).
     const keywordsHeld = keywordCardHeld({ host, history: opened.history, roundId: ctx.roundId, mode: ctx.mode });
     // A step summary is offered no question card (as the old path's admission removed it), not only told not to show one.
-    benchmark = researchFits ? turnBenchmarkTools({ research: research!, prepared: flow!, deps: deps.research,
+    benchmark = researchFits ? turnBenchmarkTools({ manualContinuation: !!input.coach, research: research!, prepared: flow!, deps: deps.research,
       ...(input.researchRefreshId ? { refreshId: input.researchRefreshId } : {}), admin, slots: deps.slots,
       calls: { db, actorId: input.actorId, turnId: opened.turnId, nextSeq: () => ++seq }, actorId: input.actorId, sessionId: input.sessionId,
-      requestId: input.requestId, text: benchmarkInput(host, words), deadline: Date.now() + MENTOR_RESEARCH_MS,
+      requestId: input.resume?.originalId ?? input.requestId, executionId: input.requestId, paused: resume?.input,
+      text: benchmarkInput(host, words), deadline: Date.now() + MENTOR_RESEARCH_MS,
       emit: event => { if (event.type === 'research_continue') continuing = true; emit(event); },
       ...(keywordsHeld ? { keywordsHeld } : {}),
       ...(profileLinksDeclined([...opened.history.filter(m => m.role === 'user').map(m => m.content), words], carriesAccountLink)
@@ -320,15 +327,14 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     // 5. The mentor's reply (and its continuation after one Skill file). A choice card ends the turn.
     let text = '', toolCalled = false, cardMessage: string | null | undefined;
     // Asked once already, a sentence asking again for the confirmation card is dropped before it is shown (confirmationReminder.ts);
-    // so is one asking the user to reply "continue" while the search goes on by itself. `shownText` is what the user saw, and
-    // what is saved.
+    // Resume instructions must agree with the client. Save the same text that was streamed.
     const dropping = dropsConfirmationReminder(asked, words);
     // Once a reply of the step asked the user to open the benchmark accounts and check them, it is not asked again (pay4 seq 28-32).
     const checkAsked = askedInStep(opened.history, input.stepId, ctx.roundId, message => anySentence(message, asksUserToCheckAccounts));
     const reminder = replySentenceFilter(() => dropping || continuing || checkAsked,
-      sentence => (dropping && asksForConfirmationCard(sentence)) || (continuing && asksToReplyContinue(sentence))
+      sentence => (dropping && asksForConfirmationCard(sentence)) || (continuing && (asksToReplyContinue(sentence)
+        || (!!input.coach && searchClaim(sentence))))
         || (checkAsked && asksUserToCheckAccounts(sentence)));
-    let shownText = '';
     saveShown = async (failureCode = REPLY_CUT_FAILURE) => {
       // The prose of the call that was cut, in the reply's own envelope; no card (the user never saw one) and no checklist write
       // (the organizer never read this reply). What the turn's research found is saved as on any other close.
@@ -364,12 +370,11 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
     const tail = reminder.flush();
     shownText += tail;
     if (tail) emit({ type: 'text', delta: tail });
-    // A reply of a search that goes on, that was nothing but a request to reply "continue", says only that the search goes on
-    // (review of #2062); one that was nothing but a repeated request to check the accounts says what is left unverified (review of
-    // #2063). Never the request kept as the saved reply.
-    if ((continuing || checkAsked) && !shownText.trim() && text.trim()) {
-      shownText = (continuing ? SEARCH_GOES_ON : UNVERIFIED_NOTED)[effectiveReplyLocale(opened.replyLanguage)];
-      emit({ type: 'text', delta: shownText });
+    // Only legacy clients automatically continue. Keep the saved reply consistent with what was streamed.
+    if ((continuing && input.coach) || ((continuing || checkAsked) && !shownText.trim() && text.trim())) {
+      const copy = continuing ? (input.coach ? SEARCH_PAUSED : SEARCH_GOES_ON) : UNVERIFIED_NOTED;
+      const delta = (shownText.trim() ? '\n\n' : '') + copy[effectiveReplyLocale(opened.replyLanguage)];
+      shownText += delta; emit({ type: 'text', delta });
     }
     // A reply that was nothing but the request again keeps it (no empty reply); otherwise what was shown is the reply. Without a
     // tool call the saved body is read from `output` (agentTurnResult), so it is the shown text too (review of #2059: a reload and
@@ -398,16 +403,17 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
         drafted = true;
         const delta = (shownText.trim() ? '\n\n' : '') + copy;
         emit({ type: 'text', delta });
-        turn = agentTurnResult('', shownText + delta, false);
+        shownText += delta;
+        turn = agentTurnResult('', shownText, false);
       }
     }
     // Nothing to show (no prose, no card): nothing was delivered, the user pays nothing.
     if (!turn.card && turn.message === INVALID_REPLY_NOTICE) throw new TurnStop('TURN_CALL_DENIED');
-
     // 6. The organizer: the checklist patches of this turn, applied by turn_close. A failed organizer call never takes the
     // delivered reply back; its result is then empty (recorded as invalid_output, as the old path recorded a lost organizer).
     let organized: unknown = null, captureInput: unknown, copyWarning = '';
     if (organizer) {
+      notes = true;
       if (input.coach) emit({ type: 'step', tool: 'other', id: 'notes', state: 'running' });
       const capture = mentorOrganizerInput(state, host, words, answered);
       captureInput = capture.value;
@@ -423,13 +429,12 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
       }
       organized = withConfirmedCopy(withBenchmarkAnswer(organized, { answered, words, stepId: input.stepId }), words,
         state.information, warning => { copyWarning = warning; });
-      if (input.coach) organized = coachNotes(organized, input.stepId, answered);
+      if (input.coach) organized = coachNotes(organized, input.stepId, answered, input.coach.upstream);
       if (copyWarning) {
         const message = turn.message + '\n\n' + copyWarning;
         turn = { ...turn, message, body: agentTurnBody(message, null), card: null };
       }
     }
-
     // The organizer reads the coach's words before the host adds its fixed card.
     const shown = turn.card || copyWarning ? null : fixedCardChoice({ chosen, later, reply: turn.message,
       written: fieldId => Boolean(organizer) && organizerWrote(organized, input.stepId, fieldId) });
@@ -437,7 +442,6 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
       const card = fixedQuestionCard(shown, turn.message);
       turn = { ...turn, body: agentTurnBody(turn.message, card), card };
     }
-
     // 7. Close: settle once, save both messages, apply the checklist patches in the same transaction. A source withdrawn during
     // this turn keeps the reply but writes nothing to the checklist (the check turn_close made on the old chain); a failed read
     // counts as withdrawn.
@@ -461,11 +465,10 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
   } catch (error) {
     const code = imageStopCode(images, stopped ? stopped.code : error instanceof TurnStop ? error.code : error instanceof TurnDatabaseError
       ? error.code : error instanceof Error && /^TURN_[A-Z_]+$/.test(error.message) ? error.message : 'TURN_FAILED');
-    if (code === 'TURN_PAUSED_FOR_CREDITS') await swallow('turn_pause_save_failed', db.pauseSave({ actorId: input.actorId,
-      turnId: opened.turnId, input: { kind: 'mentor', moduleId: input.moduleId, stepId: input.stepId, text: input.text, organizeAfter: input.organizeAfter,
-        ...(input.answer ? { answer: input.answer } : {}), ...(input.researchRefreshId ? { researchRefreshId: input.researchRefreshId } : {}) } }),
-    false, { category: 'ai' });
-    if (code !== 'TURN_PAUSED_FOR_CREDITS') {
+    if (code === 'TURN_PAUSED_FOR_CREDITS') {
+      if (await storeMentorPause(db, input, opened.turnId, shownText, notes, benchmark?.checkpoint()))
+        return emit({ type: 'error', code: 'TURN_RESUME_INPUT_LOST', turnId: opened.turnId });
+    } else {
       // The reply's call broke off after the user was shown part of it: that part is saved and the turn closes as delivered
       // (shownReply.ts). A save that fails falls through to the close below.
       if (code === 'TURN_CALL_UNKNOWN' && saveShown) {
@@ -479,7 +482,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
         const kept = saveShown ? await swallow('turn_balance_cut_save_failed', saveShown(BALANCE_CUT_FAILURE), null, { category: 'ai' }) : null;
         messageKept = Boolean(kept && kept.closeKind !== 'erased');
         if (kept) return emit({ type: 'error', code: kept.closeKind === 'erased' ? 'TURN_TOMBSTONED' : BALANCE_CUT, turnId: opened.turnId });
-        const made = benchmark?.journal();
+        const made = benchmark?.undelivered();
         await swallow('turn_close_failed', close('failed', { refundAll: true, failureCode: 'turn_balance_empty',
           ...(made ? { kindResult: { research: made } } : {}) }), undefined, { category: 'ai' });
         return emit({ type: 'error', code: 'TURN_INSUFFICIENT_CREDITS', turnId: opened.turnId });
@@ -487,10 +490,7 @@ export async function runMentorTurn(deps: MentorDeps, input: MentorInput, emit: 
       const plan = CLOSES[code] ?? { kind: 'failed' as const, refundAll: true };
       if (replyStreamed) noteUnsavedAnswer('mentor', opened.turnId, code);
       // A close that fails here is left to recovery (the turn stays open, its freeze kept); logged, never thrown at the client.
-      // What the turn's research found is saved even when the reply failed, also when the turn is refunded in full or closes
-      // interrupted (neither charges the user): the supplier is already paid (Graylum bears it, Owner 2026-10-12 and 2026-11-11),
-      // and a retry then does not search, or pay the supplier, again.
-      const made = benchmark?.journal();
+      const made = benchmark?.undelivered();
       await swallow('turn_close_failed', close(plan.kind, { refundAll: plan.refundAll, failureCode: code.toLowerCase(),
         ...(made ? { kindResult: { research: made } } : {}) }), undefined,
         { category: 'ai' });

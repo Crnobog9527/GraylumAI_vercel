@@ -16,6 +16,8 @@
 .modes [aria-pressed=true] { background: #262626; color: white; }
 .row { display: grid; grid-template-columns: 44px minmax(0,1fr); }
 .rail { display: flex; flex-direction: column; align-items: center; }
+/* Keep the visible research content anchored instead of the decorative step rail. */
+.row:has([data-coach-actions]) > .rail { overflow-anchor: none; }
 .rail span { display: grid; place-items: center; margin-top: 8px; width: 30px; height: 30px; border-radius: 50%; position: relative;
   background: white; border: 1px solid #d4d4d4; font-size: 13px; font-weight: 600; color: #6b6b6b; }
 .row:not(:last-child) .rail::after { content: ''; flex: 1; width: 4px; margin-bottom: -8px; background: repeating-linear-gradient(#cfc9bd 0 5px, transparent 5px 10px); }

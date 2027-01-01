@@ -46,7 +46,7 @@ it.each([
   ['works', undefined, '看复盘'],
   ['schedule', source, '看复盘'],
   ['review', undefined, '查看单条复盘'],
-  ['review', undefined, '查看练习建议'],
+  ['review', undefined, '查看复盘建议'],
   ['goals', undefined, '左栏'],
   ['goals', undefined, '本周'],
   ['works', source, '查看复盘'],

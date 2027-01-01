@@ -24,7 +24,7 @@ export function stepBaseline(draft: DraftData, id: string) {
 }
 
 export function useConfirmStep(draft: DraftData, memoryKey: string, refresh: () => Promise<DraftData | null>,
-  notify: (message: string) => void) {
+  notify: (message: string) => void, onEdit: () => void) {
   const mutation = trpc.opc.confirmStep.useMutation({ retry: false });
   const cache = trpc.useUtils().opc.read;
   const { confirmations, retain, edits, saved, remember } = usePositionEdits();
@@ -63,6 +63,7 @@ export function useConfirmStep(draft: DraftData, memoryKey: string, refresh: () 
       ...(edit ?? stepBaseline(draft, id)), draftId, sessionId, projectId, roundId, moduleId,
       stepId: id, requestId: crypto.randomUUID(), values,
     };
+    onEdit();
     lock.current = true;
     notify('');
     retain(memoryKey, { stepId: id, input, running: true });

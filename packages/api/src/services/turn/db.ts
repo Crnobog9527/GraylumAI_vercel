@@ -201,8 +201,8 @@ export function turnDatabase(clients: TurnClients) {
     pauseSave: (a: { actorId: string; turnId: number; input: Record<string, unknown> }) =>
       call(clients.write, 'turn_pause_save', { p_actor_id: a.actorId, p_turn_id: a.turnId, p_input: a.input }, z.boolean()),
     /** What a resume replays (resume.ts): read once before it opens. */
-    resumeRead: (a: { actorId: string; sessionId: string; turnId: number }) =>
-      call(clients.read, 'turn_resume_read', { p_actor_id: a.actorId, p_session_id: a.sessionId, p_turn_id: a.turnId }, resumeRead),
+    resumeRead: (a: { actorId: string; sessionId: string; turnId: number }, primary = false) =>
+      call(primary ? clients.write : clients.read, 'turn_resume_read', { p_actor_id: a.actorId, p_session_id: a.sessionId, p_turn_id: a.turnId }, resumeRead),
     reportRead: (a: { actorId: string; sessionId: string; roundId: string | null; turnId: number | null }) =>
       call(clients.read, 'turn_report_read', { p_actor_id: a.actorId, p_session_id: a.sessionId, p_round_id: a.roundId,
         p_turn_id: a.turnId }, reportTurn.nullable()),

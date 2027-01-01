@@ -1,4 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { pausedCoach, resumeScope } from './coachPause';
+import { admitCoach, sameRevision } from '../coachAccess';
 import { z } from 'zod';
 import { runChatTurn, type ChatDeps } from './chat';
 import { turnDatabase, TurnDatabaseError } from './db';
@@ -17,8 +20,27 @@ const saved = z.discriminatedUnion('kind', [
     chosen: z.object({ moduleId: z.string().optional(), references: z.array(reference).optional() }).optional(),
     workItem: z.boolean().optional(), workRequest: z.string().uuid().optional() }),
   z.object({ kind: z.literal('mentor'), moduleId: z.string(), stepId: z.string(), text: z.string(), organizeAfter: z.boolean(),
+    requestId: z.string().uuid().optional(),
     answer: mentorAnswer.optional(), researchRefreshId: z.string().optional() }),
 ]);
+
+// resumeRead verifies actor, active session and credit pause. turn_open repeats that under lock.
+// Bind the frozen input to the page AND today's registration, step and version. Never take replacement text.
+export async function coachResume(deps: ChatDeps, user: SupabaseClient, actorId: string,
+  input: { sessionId: string; requestId: string; resumeOf: number; coach: z.infer<typeof resumeScope> }) {
+  const { sessionId, requestId, resumeOf, coach: requested } = input;
+  const read = await turnDatabase(deps.clients).resumeRead({ actorId, sessionId, turnId: resumeOf });
+  const parsed = pausedCoach.safeParse(read.input);
+  if (read.kind !== 'mentor' || !parsed.success) return null;
+  const prior = parsed.data;
+  const { moduleId, stepId, text, answer } = prior;
+  if (moduleId !== requested.moduleId || stepId !== requested.stepId ||
+    Object.entries(prior.coach).some(([k, v]) => requested[k as keyof typeof requested] !== v)) return null;
+  const coach = await admitCoach(deps.admin, user, actorId, { ...prior, sessionId });
+  if (!coach || (!prior.revision && coach.upstream?.length) || !sameRevision(prior.revision, coach.revision)) return null;
+  return { actorId, sessionId, requestId, moduleId, stepId, text, organizeAfter: true, coach,
+    ...(answer ? { answer } : {}), resume: { of: resumeOf, read, originalId: prior.requestId } };
+}
 
 export async function runResumedTurn(deps: ChatDeps, input: { actorId: string; sessionId: string; requestId: string; resumeOf: number },
   emit: (event: TurnEvent) => void): Promise<void> {
@@ -26,6 +48,8 @@ export async function runResumedTurn(deps: ChatDeps, input: { actorId: string; s
   let read;
   try { read = await db.resumeRead({ actorId, sessionId, turnId: resumeOf }); }
   catch (error) { return emit({ type: 'error', code: error instanceof TurnDatabaseError ? error.code : 'TURN_RESUME_DENIED' }); }
+  // Even if the pilot reservation has been removed, its stored turns cannot use the unscoped route.
+  if (read.input && typeof read.input === 'object' && 'coach' in read.input) return emit({ type: 'error', code: 'TURN_RESUME_DENIED' });
   const asked = saved.safeParse(read.input);
   if (!asked.success) {
     await db.close({ actorId, turnId: resumeOf, kind: 'expired', messages: [], delivered: false, refundAll: true, failureCode: 'resume_input_lost' });
@@ -38,6 +62,7 @@ export async function runResumedTurn(deps: ChatDeps, input: { actorId: string; s
       ...(chosen ? { chosen: { ...chosen } as never } : {}) }, emit);
   }
   const { moduleId, stepId, text, organizeAfter, answer, researchRefreshId } = asked.data;
-  return runMentorTurn(deps as never, { ...ids, moduleId, stepId, text, organizeAfter, ...(answer ? { answer } : {}),
+  return runMentorTurn(deps as never, { ...ids, resume: { ...resume, originalId: asked.data.requestId },
+    moduleId, stepId, text, organizeAfter, ...(answer ? { answer } : {}),
     ...(researchRefreshId ? { researchRefreshId } : {}) } as never, emit);
 }

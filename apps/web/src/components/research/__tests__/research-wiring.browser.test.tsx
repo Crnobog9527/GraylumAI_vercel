@@ -44,7 +44,7 @@ beforeAll(async () => {
   code = output.find(item => item.type === "chunk")!.code!;
   css = output.filter(item => item.fileName.endsWith(".css")).map(item => String(item.source)).join("\n");
   const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-  browser = await chromium.launch({ executablePath: existsSync(chrome) ? chrome : undefined, headless: true });
+  browser = await chromium.launch({ executablePath: !process.env.GUIDE_BUNDLED_CHROMIUM && existsSync(chrome) ? chrome : undefined, headless: true });
 }, 30000);
 afterAll(async () => { await browser?.close(); });
 

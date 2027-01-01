@@ -55,12 +55,13 @@ const STUBS: Record<string, string> = {
 };
 
 export async function buildWorkspacePage(extraClient = "", realClientEntry?: string, scheduleDrafts = false, topicPreview = false,
-  overrides: Record<string, string> = {}): Promise<string> {
+  overrides: Record<string, string> = {}, coachPreview = false): Promise<string> {
   const stubs = { ...STUBS, ...overrides };
   const require = createRequire(import.meta.url);
   const { build } = await import(pathToFileURL(createRequire(require.resolve('vitest/package.json')).resolve('vite')).href);
   const bundle = await build({
     configFile: false, logLevel: 'silent', define: {
+      'process.env.NEXT_PUBLIC_COACH_PREVIEW': JSON.stringify(coachPreview ? '1' : '0'),
       'process.env.NEXT_PUBLIC_TOPIC_PREVIEW': JSON.stringify(topicPreview ? '1' : '0'),
       'process.env.NEXT_PUBLIC_WORKSPACE_SCHEDULE_DRAFTS': JSON.stringify(scheduleDrafts ? '1' : '0'),
       'process.env.NODE_ENV': JSON.stringify('development'), 'process.env': '({})' },
@@ -72,8 +73,10 @@ export async function buildWorkspacePage(extraClient = "", realClientEntry?: str
       return key ? `\0stub:${key}` : undefined;
     }, load(id: string) {
       if (id === '\0stub:@/trpc/client') return STUBS['@/trpc/client'] + `
-        trpc.growth = { summary: { useQuery: ({businessId}) => ({ isFetchedAfterMount: true, data: {businessId, stage: null, today:'2026-12-26',
+        trpc.growth = { summary: { useQuery: ({businessId}) => ({ isFetchedAfterMount: true, data: {businessId, stage: null, today:'2026-12-26', asOf:'2026-12-26T06:00:00Z',
           days:[], goals:[], slots:[], lessons:[], tries:[], publications:[], connections:[], undated:[], waiting:[] } }) } };
+        // The published canvas mounts the goal form immediately. Writes still need explicit fixtures.
+        trpc.growth.acceptGoals = trpc.growth.saveSlots = { useMutation: () => ({}) };
         trpc.user.getEntitlements = { useQuery: () => answer({ level: 'pro' }) };
         trpc.useUtils = () => ({});
         trpc.opc = { read: { useQuery: () => answer(null) }, library: { useQuery: () => answer({ businesses: [] }) }, catalog: { useQuery: () => answer([]) }, start: { useMutation: () => ({}) }, businesses: { useQuery: () => ({ isFetchedAfterMount: true, data: [] }) } };
