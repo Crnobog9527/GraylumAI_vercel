@@ -100,6 +100,10 @@ const fixture = `
         window.todayReads = (window.todayReads || 0) + 1;
         if (window.holdDaily) await new Promise(resolve => { window.finishDaily = resolve; });
         if (window.failDaily || window.todayReads === window.failRead) throw Error('network');
+        if (window.listStatus) {
+          const message = window.listStatus === 408 ? 'TIMEOUT' : 'GROWTH_VERSION_CONFLICT';
+          throw Object.assign(Error(message), { data:{httpStatus:window.listStatus} });
+        }
         if (window.denied) throw Object.assign(Error('denied'), { data:{httpStatus:403} });
         if (window.dayOff) {
           window.refusedDaily = true;
@@ -1079,7 +1083,7 @@ it.each(['before', 'during', 'unseen', 'offline', 'save', 'discard', 'clean'])('
   } finally { await close(); }
 }, 15000);
 
-it.each(['in flight', 'summary'])('keeps a task-only editor when a daily read fails: %s', async timing => {
+it.each(['in flight', 'summary', 408, 409])('keeps a task-only editor when a daily read fails: %s', async timing => {
   const { page, close, errors } = await openTab(browser, html, { summary });
   page.setDefaultTimeout(4000);
   try {
@@ -1104,7 +1108,8 @@ it.each(['in flight', 'summary'])('keeps a task-only editor when a daily read fa
     await body.fill('尚未保存的今日正文');
     await body.evaluate(el => (el as HTMLTextAreaElement).setSelectionRange(2, 5));
     const editor = await body.elementHandle();
-    await page.evaluate('window.failDaily = true');
+    if (typeof timing === 'number') await page.evaluate(status => { Reflect.set(window, 'listStatus', status); }, timing);
+    else await page.evaluate('window.failDaily = true');
     if (timing === 'in flight') await page.evaluate('window.holdDaily = false; window.finishDaily()');
     else await page.evaluate('window.refreshCapabilities({stamp:2})');
     await ui(rail).toContainText('任务已变化或暂时无法读取');
@@ -1117,8 +1122,8 @@ it.each(['in flight', 'summary'])('keeps a task-only editor when a daily read fa
       const text = el as HTMLTextAreaElement;
       return [text.selectionStart, text.selectionEnd];
     })).toEqual([2, 5]);
-    if (timing === 'summary') {
-      await page.evaluate('window.failDaily = false; window.refreshCapabilities({stamp:3})');
+    if (timing !== 'in flight') {
+      await page.evaluate('window.failDaily = false; window.listStatus = undefined; window.refreshCapabilities({stamp:3})');
       await ui(rail.getByText('今日新稿')).toBeEnabled();
       await ui(body).toHaveValue('尚未保存的今日正文');
       await page.getByRole('button', { name:'保存平台稿', exact:true }).click();

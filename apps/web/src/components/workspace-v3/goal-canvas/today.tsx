@@ -6,6 +6,7 @@ import { AlertCircle, ArrowUpRight, Check, RotateCw } from 'lucide-react';
 import {
   dayCommand, readDayList, dayReceipt, routeProgress, type DayCommand, type DayList, type DayTask,
 } from '@repo/api/src/shared/growth/dayTasks';
+import { statusOf } from '@/trpc/read-retry';
 import { temporaryFailure } from '../account-reads';
 import type { LoopPageProps } from '../loop-page';
 import type { PlatformScope } from '../workspace-types';
@@ -137,8 +138,11 @@ function useTasks({ actorId, businessId, readOnly, api, refresh }: Input) {
       );
       if (refused) remember(null);
       // Even if a later step fails, the first read may already have withdrawn the open task.
-      const temporary = !refused && temporaryFailure(error) && !(error instanceof Error && error.message === 'scope');
-      const conflict = writing && error instanceof Error && error.message === 'GROWTH_VERSION_CONFLICT';
+      const status = statusOf(error);
+      const temporary = !refused && (temporaryFailure(error) || status === 408)
+        && !(error instanceof Error && error.message === 'scope');
+      const conflict = error instanceof Error && error.message === 'GROWTH_VERSION_CONFLICT'
+        && (status === 409 || (writing && status === undefined));
       const interrupted = temporary || conflict ? { snapshot } : undefined;
       // Keep a readable snapshot if sync failed. Never reuse it on a denied read or revoked source.
       const keep = writing && snapshot && (request.current || (error instanceof Error &&
