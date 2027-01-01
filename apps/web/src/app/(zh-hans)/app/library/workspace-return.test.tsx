@@ -95,3 +95,22 @@ it('only steps back to the exact authorized single review, never to another slot
     vi.unstubAllGlobals();
   }
 });
+
+it('returns to the exact daily draft or receipt, rejecting ambiguous and invalid destinations', () => {
+  const origin = 'https://test.invalid';
+  const work = '/app/workspace?business='+id+'&tab=works&platform=all&slot='+slot;
+  for (const detail of ['&dayView=draft', '&dayView=receipt&publicationId='+other.id]) {
+    const target = work + detail;
+    const params = new URL(target+'&private=ignored', origin).searchParams;
+    const view = { brand, tab:'works', platform:'all' } as const;
+    expect(link(libraryHrefForView(view, slot, params))).toBe(target);
+    expect(link(libraryHrefForView({ ...view, brand:other }, slot, params))).not.toContain('slot=');
+    expect(workspaceReturn(target, brands)?.href).toBe(target);
+    expect(workspacePathFromHistory(origin+target+'&private=ignored', origin)).toBe(target);
+    expect(workspaceReturn(target, [other])).toBeNull();
+  }
+  for (const detail of ['&dayView=invalid', '&dayView=draft&dayView=draft', '&dayView=receipt&publicationId=private',
+    '&dayView=draft&publicationId='+id, '&dayView=receipt&publicationId='+id+'&publicationId='+slot]) {
+    expect(workspaceReturn(work+detail, brands)).toBeNull();
+  }
+});

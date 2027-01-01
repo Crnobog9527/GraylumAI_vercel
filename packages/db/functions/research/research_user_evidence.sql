@@ -15,23 +15,34 @@ BEGIN
  THEN RAISE EXCEPTION 'RESEARCH_SCOPE_DENIED' USING ERRCODE='42501';END IF;
  SELECT coalesce(jsonb_agg(row ORDER BY stamp DESC,oid DESC),'[]'::jsonb) INTO output FROM (
   SELECT o.created_at stamp,o.id oid,jsonb_build_object(
-   'operationId',o.id,'toolName',o.result->>'toolName','args',o.result->'args','state',o.state,
-   'query',o.result->'call'->>'query','platform',o.result->'call'->>'platform','dataKind',o.result->'call'->>'dataKind',
+   'operationId',o.id,'toolName',o.result->>'toolName','args',CASE WHEN NOT flags.hidden THEN o.result->'args' END,'state',o.state,
+   'query',coalesce(o.result->'call',CASE WHEN flags.released THEN o.result->'recoveryCall' END)->>'query','platform',coalesce(o.result->'call',CASE WHEN flags.released THEN o.result->'recoveryCall' END)->>'platform','dataKind',coalesce(o.result->'call',CASE WHEN flags.released THEN o.result->'recoveryCall' END)->>'dataKind',
    'fetchedAt',o.result->>'fetchedAt',
    'itemCount',CASE WHEN jsonb_typeof(o.result->'items')='array' THEN jsonb_array_length(o.result->'items') END,
    'truncated',o.result->'truncated',
-   'sources',coalesce((SELECT jsonb_agg(item->>'url') FROM jsonb_array_elements(
+   'sources',coalesce((SELECT jsonb_agg(coalesce(item->>'url',CASE WHEN flags.released THEN item->>'recoveryUrl' END)) FROM jsonb_array_elements(
      CASE WHEN jsonb_typeof(o.result->'items')='array' THEN o.result->'items' ELSE '[]'::jsonb END) item
-     WHERE jsonb_typeof(item->'url')='string'),'[]'::jsonb),
+     WHERE jsonb_typeof(coalesce(item->'url',CASE WHEN flags.released THEN item->'recoveryUrl' END))='string'),'[]'::jsonb),
    'sessionId',s.id,'sessionTitle',coalesce(n.name,(SELECT left(nullif(btrim(m.content),''),80)
      FROM session_messages m WHERE m.session_id=s.id AND m.role='user' AND m.visible AND m.deleted_at IS NULL
      ORDER BY m.seq LIMIT 1)),
    'createdAt',o.created_at) row
   FROM research_operations o JOIN research_plans p ON p.id=o.plan_id AND p.actor_id=a
   JOIN runtime_sessions s ON s.id=p.session_id AND s.actor_id=a
+  CROSS JOIN LATERAL (SELECT o.result ?| ARRAY['privateAttempt','recoveryCall'] AS hidden,
+    o.state='succeeded' AND EXISTS (
+      SELECT FROM session_messages m JOIN turns t ON t.id=m.turn_id AND t.actor_id=a AND t.session_id=m.session_id
+      WHERE m.session_id=s.id AND m.role='assistant' AND m.visible AND m.deleted_at IS NULL
+        AND t.kind='mentor' AND t.state='closed' AND t.close_kind='completed' AND t.delivered
+        AND o.id=ANY(m.research_operation_ids)
+    ) AS released) flags
   LEFT JOIN runtime_session_names n ON n.session_id=s.id AND n.actor_id=a
   WHERE o.erased_at IS NULL AND p.erased_at IS NULL AND p.turn_id IS NOT NULL
    AND s.content_deleted_at IS NULL AND s.erased_at IS NULL AND o.state IN ('succeeded','failed','unknown')
+   AND CASE WHEN s.scope->>'kind'='positioning_draft' THEN
+     session_view_allowed(a,s.id) AND turn_mentor_draft_allowed(a,(s.scope->>'draftId')::uuid)
+       AND turn_mentor_source_live((s.scope->>'draftId')::uuid)
+     ELSE true END
    AND (p_cursor_time IS NULL OR (o.created_at,o.id)<(p_cursor_time,p_cursor_id))
   ORDER BY o.created_at DESC,o.id DESC LIMIT p_limit
  ) records;

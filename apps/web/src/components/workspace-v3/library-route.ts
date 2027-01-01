@@ -7,10 +7,27 @@ import type { BrandSummary } from './workspace-types';
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const sample = /^sample-(?:bakery|plants)$/;
 
+const validSlot = (tab: string, slot: string) => uuid.test(slot)
+  || (tab === 'works' && slot.startsWith('work-') && uuid.test(slot.slice(5)));
+
+// Daily tasks can be the only way to resolve a work outside the current plan.
+function workDetail(tab: string, slot: string | null, params?: URLSearchParams) {
+  if (slot === null) return '';
+  if (!validSlot(tab, slot)) return null;
+  const detail = '&slot=' + slot;
+  if (tab !== 'works' || !params?.has('dayView')) return detail;
+  if (params.getAll('dayView').length !== 1 || params.getAll('publicationId').length > 1) return null;
+  const panel = params.get('dayView'), publication = params.get('publicationId');
+  if (panel === 'draft' && publication === null) return detail + '&dayView=draft';
+  if (panel !== 'receipt' || (publication !== null && !uuid.test(publication))) return null;
+  return detail + '&dayView=receipt' + (publication ? '&publicationId=' + publication : '');
+}
+
 /** Use the resolved view, never copy the address bar, which may include unrelated private parameters. */
-export function libraryHrefForView(view: WorkspaceView | null, slot: string | null) {
+export function libraryHrefForView(view: WorkspaceView | null, slot: string | null, params?: URLSearchParams) {
+  const sameBrand = !params?.has('business') || params.get('business') === view?.brand.id;
   const returnTo = view ? workspaceHref({ businessId: view.brand.id, tab: view.tab, platform: view.platform })
-    + (slot && uuid.test(slot) ? '&slot=' + slot : '') : WORKSPACE_PATH;
+    + (workDetail(view.tab, sameBrand ? slot : null, params) ?? '') : WORKSPACE_PATH;
   return '/app/library?' + new URLSearchParams({ returnTo });
 }
 
@@ -46,8 +63,10 @@ function destination(params: URLSearchParams, allowSample: boolean) {
   const businessId = params.get('business'), tab = params.get('tab'), platform = params.get('platform'), slot = params.get('slot');
   if (['business', 'tab', 'platform', 'slot'].some(key => params.getAll(key).length > 1)
     || !businessId || (!uuid.test(businessId) && !(allowSample && sample.test(businessId))) || !isWorkspaceTab(tab)
-    || (platform !== 'all' && !isPlatformId(platform)) || (slot !== null && !uuid.test(slot))) return null;
-  const href = workspaceHref({ businessId, tab, platform }) + (slot ? '&slot=' + slot : '');
+    || (platform !== 'all' && !isPlatformId(platform))) return null;
+  const detail = workDetail(tab, slot, params);
+  if (detail === null) return null;
+  const href = workspaceHref({ businessId, tab, platform }) + detail;
   return { businessId, tab, platform, href } as const;
 }
 

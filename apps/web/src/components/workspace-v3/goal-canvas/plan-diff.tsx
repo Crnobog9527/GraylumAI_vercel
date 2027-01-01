@@ -50,13 +50,13 @@ export function PlanDiff({ base, view, omitted }: { base: PlanCalendar; view: Pl
   return <>
     {view.changes.map(row => {
       const original = base.slots.find(r => r.slotId === row.slotId);
-      const trial = view.trials.find(t => t.slotId === row.slotId);
+      const trials = view.trials.filter(t => t.slotId === row.slotId);
       return <div key={row.slotId} className={s.compare}>
         <div><small>现在</small><Value row={original} /></div>
         <div><small>确认后</small><Value row={row} original={original} /></div>
-        {trial && <p className={s.note}>
+        {trials.map(trial => <p key={trial.id} className={s.note}>
           确认后，{PLATFORMS[trial.platform].name} 上的「{variables[trial.variable]}」试验会一起{view.undoOf ? '恢复' : '撤下'}。
-        </p>}
+        </p>)}
         {!view.undoOf && original?.state === 'skipped' && <p className={s.note}>重新安排只恢复计划，不恢复之前撤下的试验。</p>}
       </div>;
     })}

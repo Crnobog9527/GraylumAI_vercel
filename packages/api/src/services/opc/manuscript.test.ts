@@ -6,14 +6,14 @@ import { manuscriptCompare, manuscriptInput, manuscriptOptions } from './manuscr
 const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 const models = [id(11), id(12), id(13)];
 const state = vi.hoisted(() => ({
-  allowed: true, level: 'gold', compare: true, budget: '5', price: '0.01', locale: 'zh-Hans', pages: vi.fn(), settings: vi.fn(), quoted: vi.fn(),
+  canvas: vi.fn(), apply: vi.fn(), allowed: true, level: 'gold', compare: true, budget: '5', price: '0.01', locale: 'zh-Hans', pages: vi.fn(), settings: vi.fn(), quoted: vi.fn(),
 }));
-vi.mock('../firstLoopAccess', () => ({ firstLoopHost: () => 'local', simulationAllowed: async () => state.allowed }));
+vi.mock('../firstLoopAccess', () => ({ workVersionsOn: () => true, firstLoopHost: () => 'local', simulationAllowed: async () => state.allowed }));
 vi.mock('../membershipEntitlements', async original => ({ ...await original<typeof import('../membershipEntitlements')>(),
   readMembershipEntitlements: async () => ({ level: state.level, allowFusionCompare: state.compare, fusionCompareMaxModels: 2 }) }));
 vi.mock('../fusion/settings', async original => ({ ...await original<typeof import('../fusion/settings')>(), readFusionSettings: state.settings }));
 vi.mock('../fusion/compareOptions', () => ({ compareModelNames: async () => Object.fromEntries(models.map((id, i) => [id, '模拟 ' + i])) }));
-vi.mock('../growth/store', () => ({ readGrowthPublications: state.pages,
+vi.mock('../growth/store', () => ({ readCanvas:state.canvas, changeCanvas:state.apply, readGrowthPublications: state.pages,
   readWorkCopy: async () => ({ copy: { id: id(5), title: '薄荷', version: 1, description: '照顾新叶' } }) }));
 vi.mock('../turn/agent/replyLanguage', async original => ({ ...await original<typeof import('../turn/agent/replyLanguage')>(),
   readReplyLocale: async () => state.locale }));
@@ -146,4 +146,44 @@ it('previews the same normalized text as the saved version even with trailing ne
   f.source.body += '\n';
   const { adopt, results } = await f.preview();
   await expect(f.run(adopt)).resolves.toMatchObject({ state: 'saved', row: { body: results[0]!.text } });
+});
+
+it.each(['platform', 'shared'])('pins the selected %s version, isolates siblings and rejects a late adoption', async mode => {
+  const f = setup();
+  const targetId = id(23), previewHash = 'a'.repeat(64);
+  const shared = mode === 'shared';
+  const canvas = shared ? { manifestRevision: 2, previewHash } : { manifestRevision: 2, targetId, targetRevision: 4 };
+  const value = { title:'标题', description:'简介', body:'手写原稿', outdated:[] };
+  const data = { view:{manifestRevision:2, targets:[{targetId,version:1,state:'draft',reason:''}]},
+    details:[{targetId,targetRevision:4,selectedId:id(3),content:value,final:true}],
+    shared:{ ...value, bodyId:id(3), bodyVersion:1, copyId:id(5), copyVersion:1, previewHash } };
+  state.canvas.mockResolvedValue(data);
+  state.apply.mockResolvedValue({});
+  const quote = await f.run({action:'quote'}, {canvas});
+  if (quote.state !== 'quoted') throw Error();
+  const compared = await f.run({action:'compare',quote:quote.quote},{canvas});
+  if (compared.state !== 'compared') throw Error();
+  const [, selected] = compared.results;
+  expect(selected!.text).toContain('手写原稿');
+  expect(state.apply).not.toHaveBeenCalled();
+  const adopt = {action:'adopt',quote:quote.quote,modelId:selected!.modelId,proposal:selected!.proposal,requestId:id(40)};
+  await expect(f.run({...adopt,proposal:compared.results[0]!.proposal},{canvas})).rejects.toThrow();
+  await expect(f.run(adopt,{canvas:{...canvas,manifestRevision:3}})).rejects.toThrow();
+  if (!shared) {
+    await expect(f.run(adopt,{canvas:{...canvas,targetId:id(24)}})).rejects.toThrow();
+    data.view.targets[0]!.reason='pending';
+    await expect(f.run(adopt,{canvas})).rejects.toThrow();
+    data.view.targets[0]!.reason='';
+  }
+  expect(state.apply).not.toHaveBeenCalled();
+  await expect(f.run(adopt,{canvas})).resolves.toEqual({state:'applied'});
+  expect(state.apply).toHaveBeenCalledExactlyOnceWith(f.admin,id(9),{
+    businessId:input.businessId,workItemId:input.workItemId,requestId:adopt.requestId,...canvas,
+    ...(shared ? {op:'shared'} : {op:'save',action:'fork',selectedId:id(3)}),fields:{body:selected!.text},
+  });
+  data.shared.previewHash='b'.repeat(64);
+  data.details[0]!.targetRevision++;
+  await expect(f.run(adopt,{canvas})).rejects.toThrow();
+  expect(state.apply).toHaveBeenCalledTimes(1);
+  expect(f.save).not.toHaveBeenCalled();
 });

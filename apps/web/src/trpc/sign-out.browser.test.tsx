@@ -7,6 +7,7 @@
 // /login?redirect=… . The sign-out's own move to the home page had started just before, and the home page takes longer to
 // answer than the refusal does, so the later move to the login page replaced it. Measured here with the home page answering
 // slower than the refusal, as it does for a person, and the other way round.
+import type { QueryClient } from '@tanstack/react-query';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium, type Browser, type Page } from '@playwright/test';
@@ -35,6 +36,9 @@ const STUBS: Record<string, string> = {
         return { error: null };
       },
     };
+    window.changeAccount = () => {
+      for (const listener of listeners) listener('SIGNED_IN', { user: { id: 'other' } });
+    };
     export const createClient = () => ({ auth });`,
   'next/navigation': `export const usePathname = () => window.location.pathname;
     export const useRouter = () => ({ push() {}, replace() {}, refresh() {}, prefetch() {} });
@@ -59,11 +63,16 @@ beforeAll(async () => {
       if (id !== entry) return;
       // A signed-in page with one read on it, and the three ways out: the profile menu's, the rail's and the old header's.
       return `import React from 'react'; import { createRoot } from 'react-dom/client';
+        import { useQueryClient } from '@tanstack/react-query';
+        import { libraryTrip, rememberLibraryTrip } from '@/lib/library-trip';
         import Provider from ${file('./provider.tsx')};
         import { trpc } from ${file('./client.ts')};
         import { useProfileLogout } from ${file('../components/profile/profile-menu.ts')};
         const h = React.createElement;
         function Page() {
+          window.cache = useQueryClient();
+          window.rememberLibraryTrip = rememberLibraryTrip;
+          window.libraryTrip = libraryTrip;
           const me = trpc.user.getProfile.useQuery();
           const logout = useProfileLogout();
           return h('main', null, h('p', { id: 'read' }, me.status),
@@ -158,3 +167,49 @@ it('a sign-out that fails leaves the page where it is, signed in, and a refusal 
     expect(moves).toEqual([]);
   } finally { await page.close(); }
 }, 30000);
+
+type CacheWindow = Window & typeof globalThis & { cache: QueryClient };
+
+it('restores stale directories on reload but forgets deletions and refusals through the real provider', async () => {
+  const { page } = await open('/app/library', { home: 0, refusal: 0 });
+  try {
+    await page.evaluate(() => {
+      const payload = btoa(JSON.stringify({ sub: '11111111-1111-4111-8111-111111111111' }));
+      document.cookie = 'sb-fixture-auth-token=' + encodeURIComponent(JSON.stringify({ access_token: 'test.' + payload + '.test' })) + ';path=/';
+    });
+    const reload = async () => {
+      await page.reload();
+      await page.locator('#read', { hasText: 'success' }).waitFor();
+    };
+    await reload();
+    const paths = ['opc.library', 'opc.businesses', 'publishMonitor.connections', 'publishMonitor.data', 'publishMonitor.trend'];
+    await page.evaluate(names => {
+      const { cache } = window as CacheWindow;
+      for (const path of names) cache.setQueryData([path.split('.')], 'last');
+    }, paths);
+    await reload();
+    const states = await page.evaluate(names => names.map(path =>
+      (window as CacheWindow).cache.getQueryState([path.split('.')])
+    ), paths);
+    for (const state of states) expect(state).toMatchObject({ data: 'last', isInvalidated: true });
+    await page.evaluate(async () => {
+      const { cache } = window as CacheWindow;
+      await cache.invalidateQueries({ queryKey: [['opc', 'library']] });
+      await cache.fetchQuery({ queryKey: [['publishMonitor', 'data']], retry: false,
+        queryFn: () => Promise.reject({ data: { httpStatus: 403 } }) }).catch(() => {});
+    });
+    const check = async () => {
+      const values = await page.evaluate(names => names.map(path =>
+        (window as CacheWindow).cache.getQueryData([path.split('.')])
+      ), paths);
+      expect(values).toEqual([undefined, 'last', 'last', undefined, 'last']);
+    };
+    await check();
+    await reload();
+    await check();
+    await page.evaluate("window.rememberLibraryTrip({ owner: 'a/brand', query: 'private', platform: 'x' })");
+    await page.evaluate("window.changeAccount()");
+    expect(await page.evaluate("window.libraryTrip('a/brand')")).toBeUndefined();
+    expect(await page.evaluate(() => (window as CacheWindow).cache.getQueryData([['publishMonitor', 'trend']]))).toBeUndefined();
+  } finally { await page.close(); }
+});

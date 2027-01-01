@@ -227,13 +227,12 @@ it('uses the same five rail labels on a formal report and updates the coach only
     const rail = page.getByLabel('定位进度');
     const coach = page.getByLabel('定位教练');
     await ui(coach).toContainText('填写指引');
-    await ui(coach).toContainText('先选平台账号，确认首月目标后，再决定是否采用安排。');
+    await ui(coach).toContainText('确认首月目标后，看看第一个月怎么安排。');
     await ui(rail.locator('li')).toHaveText(['说说你的情况', '看能不能赚到钱、学谁', '定下账号怎么做', '看完整报告', '定稿']);
     await ui(rail).toContainText('4 / 5');
     await ui(rail.locator('[data-done=true]')).toHaveCount(4);
     await ui(rail.locator('[aria-current=step]')).toHaveText('定稿');
     await ui(page.locator('[data-phase=active] b').first()).toHaveText('第一个月');
-    await page.getByRole('button', { name: '查看首月目标和计划' }).click();
     await page.getByRole('button', { name: '确认目标，预览计划' }).click();
     const plan = page.getByRole('dialog', { name: '第一个月测试计划' });
     await ui(plan).toBeVisible();
@@ -247,14 +246,14 @@ it('uses the same five rail labels on a formal report and updates the coach only
   } finally { await close(); }
 }, 20000);
 
-it.each([1440, 360])('keeps positioning through review and the next topic in the same workspace at %i', async width => {
+it.each([1440, 1280, 360])('keeps positioning through review and the next topic in the same workspace at %i', async width => {
   const { page, close, errors } = await openTab(browser, html, { width, summary });
   const url = ORIGIN + '/app/workspace';
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click({ timeout: 5000 });
   const overflow = () => page.locator('main').evaluate(node => node.scrollWidth - node.clientWidth);
   try {
     await page.goto(url);
-    await click('查看首月目标和计划');
+    if (width >= 1280) await ui(page.getByRole('button', { name: '确认目标，预览计划' })).toBeInViewport({ ratio: 1 });
     await click('确认目标，预览计划');
     expect(await overflow()).toBe(0);
     const plan = page.getByRole('dialog', { name: '第一个月测试计划' });
@@ -352,7 +351,7 @@ it('retries the temporary error and opens the current report after an earlier 40
     await ui(page.getByText(/正在读取定位/)).toBeVisible();
     await ui(page.getByText(/定位已不可用|重新做一份定位/)).toHaveCount(0);
     await page.evaluate('window.resolveRetry()');
-    await ui(page.getByRole('button', { name: '查看首月目标和计划' })).toBeVisible();
+    await ui(page.getByRole('button', { name: '确认目标，预览计划' })).toBeVisible();
     await ui(page.getByText(/暂时读不到定位/)).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally {
@@ -365,8 +364,7 @@ it.each(['YouTube', 'YouTube，主要发教程', 'YouTube（' + '陶'.repeat(391
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click({ timeout: 4000 });
   try {
     await page.goto(ORIGIN + '/app/workspace?longTopic&platformText=' + encodeURIComponent(platform));
-    await ui(page.getByText('本次模拟只安排 YouTube，其他平台不会建计划。')).toBeVisible();
-    await click('查看首月目标和计划');
+    await ui(page.locator('main')).not.toContainText(/练习|选择平台账号|新建 YouTube 账号|核对定稿资料/);
     await click('确认目标，预览计划');
     const plan = page.getByRole('dialog', { name: '第一个月测试计划' });
     await ui(plan).toContainText('YouTube');
@@ -411,7 +409,7 @@ it('does not infer YouTube from another primary platform mentioning it', async (
   try {
     await page.goto(ORIGIN + '/app/workspace?longTopic&platformText=TikTok%20and%20YouTube');
     await ui(page.getByText('当前模拟仅支持 YouTube。')).toBeVisible();
-    await ui(page.getByRole('button', { name: '查看首月目标和计划' })).toHaveCount(0);
+    await ui(page.getByRole('button', { name: '确认目标，预览计划' })).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally { await close(); }
 });
@@ -424,7 +422,6 @@ it('keeps the confirmed goal when dismissing, reopens by keyboard and retries ex
   const requests = () => page.evaluate('window.planRequests || []');
   try {
     await page.goto(ORIGIN + '/app/workspace');
-    await button('查看首月目标和计划').click();
     await button('确认目标，预览计划').click();
     const backdrop = () => page.locator('body > div[data-state=open]:not([role])').click({ position: { x: 10, y: 10 } });
     const cancel = async () => {
@@ -480,7 +477,6 @@ it('reads back the saved month without a second write after the adoption respons
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   try {
     await page.goto(ORIGIN + '/app/workspace');
-    await button('查看首月目标和计划').click();
     await button('确认目标，预览计划').click();
     await page.evaluate('window.loseResponse = true');
     await button('就按这个来').click();
@@ -504,7 +500,6 @@ it.each([3,4,5,6])('keeps %i directions consistent through adoption', async coun
     };
     try {
       await page.goto(ORIGIN + '/app/workspace?directions=' + count);
-      await click('查看首月目标和计划');
       await click('确认目标，预览计划');
       await click('我一周做不了 3 条');
       const dialog = page.getByRole('dialog');
@@ -545,7 +540,6 @@ it.each([667,812])('resets scroll when switching plan pages on 375x%i', async he
   try {
     page.setDefaultTimeout(4000);
     await page.goto(ORIGIN + '/app/workspace?directions=5');
-    await click('查看首月目标和计划');
     await click('确认目标，预览计划');
     await bottom();
     await click('我一周做不了 3 条');
@@ -569,7 +563,6 @@ it('keeps an uncertain weekly plan locked across midnight', async () => {
   try {
     page.setDefaultTimeout(3000);
     await page.goto(ORIGIN + '/app/workspace?directions=6');
-    await button('查看首月目标和计划').click();
     await button('确认目标，预览计划').click();
     await button('我一周做不了 3 条').click();
     await page.getByRole('radio',{name:/每周 1 条/}).check();
@@ -597,7 +590,7 @@ it('carries the six report topics into individually actionable slots after reloa
   try {
     page.setDefaultTimeout(4000);
     await page.goto(ORIGIN + '/app/workspace?sixTopics');
-    await button('查看首月目标和计划').click();
+    await ui(button('查看首月目标和计划')).toHaveCount(0);
     await button('确认目标，预览计划').click();
     const dialog = page.getByRole('dialog');
     const titles = ['一只杯子怎么做', '拉坯要用哪种刀', '透明釉怎么调', '怎样接稳杯把', '修坯刀怎么磨', '釉面为什么开裂'];
@@ -631,7 +624,7 @@ it.each(['shortNames', 'firstOnly', 'latePlan', 'directions=1', 'directions=3'])
     try {
       page.setDefaultTimeout(4000);
       await page.goto(ORIGIN + '/app/workspace?' + (supplied ? 'sixTopics&' : '') + mode);
-      await button('查看首月目标和计划').click();
+      await ui(button('查看首月目标和计划')).toHaveCount(0);
       await button('确认目标，预览计划').click();
       const dialog = page.getByRole('dialog');
       await ui(dialog.locator('li strong[title]').first()).toHaveText('一只杯子怎么做');
@@ -674,7 +667,7 @@ it.each([1440, 1280])('opens six consecutive works despite the previous director
   try {
     page.setDefaultTimeout(5000);
     await page.goto(ORIGIN + '/app/workspace?sixTopics&race');
-    await button('查看首月目标和计划').click();
+    await ui(button('查看首月目标和计划')).toHaveCount(0);
     await button('确认目标，预览计划').click();
     const titles = await page.getByRole('dialog').locator('li strong[title]').allTextContents();
     expect(titles).toHaveLength(6);
@@ -728,7 +721,7 @@ it.each(['otherBrand', 'archived', 'deleted', 'denied', 'leave'])(
     try {
       page.setDefaultTimeout(5000);
       await page.goto(ORIGIN + '/app/workspace?sixTopics&race');
-      await button('查看首月目标和计划').click();
+      await ui(button('查看首月目标和计划')).toHaveCount(0);
       await button('确认目标，预览计划').click();
       await button('就按这个来').click();
       await button('去定选题').click();
@@ -759,7 +752,7 @@ it.each(['slow', 'unavailable', 'otherWork', 'leave'])('only reads back a confir
   try {
     page.setDefaultTimeout(5000);
     await page.goto(ORIGIN + '/app/workspace?sixTopics&race&checkPlan');
-    await button('查看首月目标和计划').click();
+    await ui(button('查看首月目标和计划')).toHaveCount(0);
     await button('确认目标，预览计划').click();
     await button('就按这个来').click();
     await button('去定选题').click();

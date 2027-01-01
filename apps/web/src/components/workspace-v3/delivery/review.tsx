@@ -142,9 +142,7 @@ function ReviewPage(props: LoopPageProps & { results?: readonly ReviewResult[]; 
       </div>}
       {active?.pub.simulated && <>
         <section className={s.result}>
-          <small>模拟来源 · {PLATFORMS[active.pub.platform].name} · {slotName(active.source)}</small>
-          <strong>这条只做了模拟发布</strong>
-          <p>还没有真实数据，无法判断效果。</p>
+          <small>模拟 · {PLATFORMS[active.pub.platform].name} · {slotName(active.source)}</small>
           <Receipt businessId={facts.businessId} publicationId={active.pub.id} />
         </section>
       </>}
@@ -258,7 +256,7 @@ function Suggestion({ publicationId, step, go, result, pub, source, facts, open,
     </div>
     <dl className={s.evidence}>
       <div><dt>怎么做</dt><dd>{advice}{variable === 'cover' && <><br />{coverNote}</>}</dd></div>
-      <div><dt>依据</dt><dd>{result ? evidence(result) : '练习建议，没有真实数据，也没有观看成片。'}</dd></div>
+      <div><dt>依据</dt><dd>{result ? evidence(result) : '一次只改一处，方便下次比较。'}</dd></div>
       <div><dt>看哪个数</dt><dd>观察{metricName(metric)}</dd></div>
     </dl>
   </>;
@@ -347,7 +345,7 @@ function Suggestion({ publicationId, step, go, result, pub, source, facts, open,
   const changed = preview && (target?.id !== preview.slot.id || target.revision !== preview.slot.revision
     || target.workItemId !== preview.slot.workItemId || target.plannedOn !== preview.slot.plannedOn);
   if (step === 'pick' && candidates.length) return <div className={s.stack}>
-    <p className={s.origin}>来自《{sourceName}》{result ? ' · 只试一处，方便下次比较' : '的模拟发布，没有真实数据'}</p>
+    <p className={s.origin}>来自《{sourceName}》 · 只试一处，方便下次比较</p>
     {parts(pub.platform).map(key => <label className={s.choice} key={key}>
       <input type="radio" name="part" checked={draft === key} onChange={() => pick(key)} />
       <span><small>{suggestionsByPart[key][0]}{key === (result?.suggestion ?? 'opening') && ' · 建议'}</small>

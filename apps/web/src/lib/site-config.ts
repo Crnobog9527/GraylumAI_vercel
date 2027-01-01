@@ -202,3 +202,13 @@ export function calendarDraftsEnabled() {
 export function topicPreviewEnabled() {
   return process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_TOPIC_PREVIEW === '1';
 }
+
+export function coachPreviewEnabled() {
+  // Standalone browser bundles may inline NODE_ENV but provide no process or optional public flags.
+  try {
+    return process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_COACH_PREVIEW === '1';
+  } catch (error) {
+    if (error instanceof ReferenceError) return false;
+    throw error;
+  }
+}

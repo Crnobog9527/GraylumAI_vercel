@@ -17,10 +17,11 @@ import { useScanRecognition } from '@/hooks/use-scan-recognition';
 import { libraryTabFromParam, libraryTabParam, type LibraryTab } from './library-tab';
 import { LibraryDirectory } from './library-directory';
 import styles from './library.module.css';
+import { statusOf } from '@/trpc/read-retry';
 import { WorkspaceReturn } from './workspace-return';
 import { previousWorkspace } from '@/components/workspace-v3/library-route';
 import { WORKSPACE_PATH } from '@/components/workspace-v3/workspace-url';
-import {opcRejectedCopy,opcUnconfirmedCopy} from '@/lib/opc-error-copy';
+import {workWriteRefusal,opcRejectedCopy,opcUnconfirmedCopy} from '@/lib/opc-error-copy';
 import { accountHasContent, liveWorkReturn } from '@/lib/live-positioning';
 import { isNewUser } from '@/lib/confirmed-positioning';
 
@@ -45,7 +46,6 @@ export type Business={businessId:string;name:string;revision:number;sourceAvaila
 type ViewState={search:string;selectedProject:string;scrollTop:number;statusFilter?:'all'|'new'|'draft'|'final'|'published';sortOrder?:'updated'|'created'|'scheduled';page?:number};
 const typeLabel:Record<string,string>={unknown:'类型待确认',article:'文章',image_text:'图文',video:'视频'};
 const stageLabel={unknown:'阶段待确认',starting:'起步期',growing:'发展期',mature:'成熟期'} as const;
-const definite=new Set(['OPC_VERSION_CONFLICT','OPC_REQUEST_CONFLICT','OPC_DENIED','OPC_LIBRARY_INVALID','OPC_CONTENT_DENIED','OPC_CONTENT_INVALID','OPC_CONTENT_SOURCE']);
 
 function ItemCard({item,account,onSaved,focused}:{item:Item;account:Account;onSaved:()=>Promise<unknown>;focused:boolean}){
  const [open,setOpen]=useState(false),[mode,setMode]=useState<'overview'|'content'|'topic'>('overview'),[history,setHistory]=useState(false);
@@ -66,7 +66,8 @@ function ItemCard({item,account,onSaved,focused}:{item:Item;account:Account;onSa
  const {contentType,revision,title,brief,day}=topic;
  const publicationConflict=!publicationRecovery && pub.revision!==publication.revision;
  const topicConflict=!pending && revision!==item.revision;
- const edit=trpc.opc.editLibrary.useMutation(),finalize=trpc.opc.saveContentManual.useMutation();
+ // Keep retries manual even if connectivity changes between the check and mutateAsync.
+ const edit=trpc.opc.editLibrary.useMutation({networkMode:'always'}),finalize=trpc.opc.saveContentManual.useMutation();
  const publicationEdit=trpc.opc.publicationUiChange.useMutation();
  const kind=item.contentType==='video'?'script':'brief';
  const versions=useMemo(()=>item.content.filter(version=>version.kind===kind).sort((a,b)=>b.version-a.version),[item.content,kind]);
@@ -86,17 +87,21 @@ function ItemCard({item,account,onSaved,focused}:{item:Item;account:Account;onSa
    const frozen=raw?JSON.parse(raw):{requestId:crypto.randomUUID(),target:'item' as const,targetId:item.workItemId,
     expectedRevision:revision,patch:{title:title.trim(),brief:brief.trim(),day,contentType}};
    localStorage.setItem(editKey,JSON.stringify(frozen));setPending(true);
+   if(!navigator.onLine){
+    setError('网络已断开，还不确定有没有保存成功。你的修改已保留，请联网后点「恢复原保存」。');
+    return;
+   }
    await edit.mutateAsync(frozen);
    localStorage.removeItem(editKey);
    await onSaved();
    setMetadataDraft(null);setPending(false);setNotice('选题方向已保存');setMode('content');
   });}catch(cause){
-   const code=cause instanceof Error?cause.message:'';
-   if(definite.has(code)){localStorage.removeItem(editKey);setPending(false);await onSaved();setError(opcRejectedCopy(code,'topic'));}
+   const code=workWriteRefusal(cause);
+   if(code){localStorage.removeItem(editKey);setPending(false);await onSaved();setError(opcRejectedCopy(code,'topic'));}
    else setError(opcUnconfirmedCopy('topic','恢复原保存'));
   }
  }
- async function finalizeLatest(){if(!latest||!item.sourceAvailable)return;if(localStorage.getItem('opc-content-draft:'+item.workItemId+':'+kind)||localStorage.getItem('opc-content-draft:'+item.workItemId)){setError('有未保存编辑。请先进入稿件编辑，确认内容后再定稿。');return;}setError('');try{await navigator.locks.request(finalKey,async()=>{const raw=localStorage.getItem(finalKey);const frozen=raw?JSON.parse(raw):{workItemId:item.workItemId,requestId:crypto.randomUUID(),expectedVersion:latest.version,sourceContentId:latest.id,kind,status:'final' as const,title:latest.title||item.title,body:latest.body??''};localStorage.setItem(finalKey,JSON.stringify(frozen));setPending(true);await finalize.mutateAsync(frozen);localStorage.removeItem(finalKey);setPending(false);await onSaved();if(currentMode.current==='overview'&&!localStorage.getItem('opc-content-draft:'+item.workItemId+':'+kind))finalized();else toast.success('正文稿件已定稿，后续编辑已保留');});}catch(cause){const code=cause instanceof Error?cause.message:'';if(definite.has(code)){localStorage.removeItem(finalKey);setPending(false);await onSaved();setError(opcRejectedCopy(code,'finalize'));}else setError(opcUnconfirmedCopy('finalize','恢复原定稿'));}}
+ async function finalizeLatest(){if(!latest||!item.sourceAvailable)return;if(localStorage.getItem('opc-content-draft:'+item.workItemId+':'+kind)||localStorage.getItem('opc-content-draft:'+item.workItemId)){setError('有未保存编辑。请先进入稿件编辑，确认内容后再定稿。');return;}setError('');try{await navigator.locks.request(finalKey,async()=>{const raw=localStorage.getItem(finalKey);const frozen=raw?JSON.parse(raw):{workItemId:item.workItemId,requestId:crypto.randomUUID(),expectedVersion:latest.version,sourceContentId:latest.id,kind,status:'final' as const,title:latest.title||item.title,body:latest.body??''};localStorage.setItem(finalKey,JSON.stringify(frozen));setPending(true);await finalize.mutateAsync(frozen);localStorage.removeItem(finalKey);setPending(false);await onSaved();if(currentMode.current==='overview'&&!localStorage.getItem('opc-content-draft:'+item.workItemId+':'+kind))finalized();else toast.success('正文稿件已定稿，后续编辑已保留');});}catch(cause){const code=workWriteRefusal(cause);if(code){localStorage.removeItem(finalKey);setPending(false);await onSaved();setError(opcRejectedCopy(code,'finalize'));}else setError(opcUnconfirmedCopy('finalize','恢复原定稿'));}}
  async function savePublication(){
   if(publicationConflict)return;
   const key='opc-publication:'+item.workItemId;setError('');
@@ -114,7 +119,7 @@ function ItemCard({item,account,onSaved,focused}:{item:Item;account:Account;onSa
    await onSaved();
    setPublicationDraft(null);setPublicationRecovery(false);setPending(false);
   });}
-  catch(cause){const code=cause instanceof Error?cause.message:'';if(definite.has(code)){sessionStorage.removeItem(key);setPublicationRecovery(false);setPending(false);await onSaved();setError(opcRejectedCopy(code,'publication'));}else {setPending(false);setError(opcUnconfirmedCopy('publication','恢复原保存'));}}
+  catch(cause){const code=workWriteRefusal(cause);if(code){sessionStorage.removeItem(key);setPublicationRecovery(false);setPending(false);await onSaved();setError(opcRejectedCopy(code,'publication'));}else {setPending(false);setError(opcUnconfirmedCopy('publication','恢复原保存'));}}
  }
  return <article id={'item-'+item.workItemId} className={styles.item}>
   <button className={styles.itemOpen} onClick={()=>{setOpen(true);setMode('overview');setNotice('');}}><span><strong>{item.title}</strong><small>{typeLabel[item.contentType??'unknown']}</small></span><span>{platformName(account.platform)}<small>{(account.displayName??account.account)}</small></span><span>{latest?`v${latest.version} ${latest.status==='final'?'已定稿':'草稿'}`:'待创作'}</span><span>{item.publication?.status==='published'?<>已发布<small>{item.publication.publishedDate} · v{item.publication.publishedVersion}<br/>手动登记</small></>:'未发布'}</span><span>{item.createdAt?new Date(item.createdAt).toLocaleDateString('sv-SE'):'—'}</span><span>{item.publication?.plannedDate??'未安排'}</span></button>
@@ -182,7 +187,8 @@ export default function LibraryPage(){
  async function updateStage(account:Account,stage:Account['stage']){setError('');try{await edit.mutateAsync({requestId:crypto.randomUUID(),target:'account',targetId:account.projectId,expectedRevision:account.revision,patch:{stage}});await library.refetch();}catch{setError('账号阶段已有新版本。已停止覆盖，请刷新后重试。');}}
  const libraryReady=library.isSuccess&&!library.error;
  const count=(value:number)=>libraryReady?value:'—';
- const businesses=library.data?.businesses as Business[] | undefined;
+ const refused=[401,403,404].includes(statusOf(library.error)??0);
+ const businesses=refused?undefined:library.data?.businesses as Business[] | undefined;
  // An account with nothing left under it (its positioning deleted, no work) is not listed (live-positioning.ts).
  const accounts=useMemo(()=>(businesses??[]).flatMap(business=>business.accounts).filter(accountHasContent),[businesses]);
  // "返回当前工作" never leads to a positioning the user no longer has; with no work to return to it offers to start one.

@@ -10,7 +10,22 @@ const summary = { source:'live', brands:[brand, { ...brand, name:'阳台', id:id
 const base = ORIGIN + '/app/workspace?business=' + id + '&platform=all&tab=';
 let browser: Browser;
 let html: string;
+const daySlot = '5a000000-0000-4000-8000-0000000000aa';
+const dayWork = '5a000000-0000-4000-8000-0000000000bb';
 const fixture = `
+    import { workspaceReturn } from '@/components/workspace-v3/library-route';
+    if (location.pathname === '/app/library') {
+      const back = document.body.appendChild(document.createElement('a'));
+      back.href = workspaceReturn(new URLSearchParams(location.search).get('returnTo'), window.testSummary.brands).href;
+      back.textContent = '返回作品';
+    }
+    if (location.search.includes('profileTest')) trpc.user.getUserProfile.useQuery = () => {
+      const [failed, setFailed] = useSummaryState(true);
+      window.failProfile = setFailed;
+      return { ...answer({id:failed==='switch'?'u2':'u1',nickname:'小王'}), isError:!!failed && failed!=='switch',
+        error:typeof failed==='number'?{data:{httpStatus:failed}}:failed ? Error('offline') : null,
+        refetch:()=>setFailed(false) };
+    };
     const query = fn => ({useQuery: input => answer(fn(input))});
     const mutation = mutateAsync => ({ useMutation: () => ({ mutateAsync }) });
     if (sessionStorage.expired) trpc.user.getEntitlements = query(() => ({level:'free'}));
@@ -24,12 +39,13 @@ const fixture = `
       {id:'first',title:sessionStorage.long || '种薄荷',platforms:sessionStorage.missing ? ['x','tiktok'] : ['x'],
        plannedOn:'2026-12-27',state:sessionStorage.work ? 'taken' : 'open',workItemId:sessionStorage.work || null}
     ];
+    const task = sessionStorage.dayTask;
     const daily = location.search.includes('daily');
-    const facts = () => ({businessId,dayActorId:daily?'u1':undefined,calendarReady:!sessionStorage.noPosition, independentWorks:sessionStorage.legacy ? undefined : sessionStorage.child ? [
+    const facts = () => ({businessId,dayActorId:daily||task?'u1':undefined,calendarReady:!sessionStorage.noPosition, independentWorks:sessionStorage.legacy ? undefined : sessionStorage.child ? [
       {workItemId:'new',platforms:['x'],createdOn:'2026-12-26',title:'新作品',source:source()}
     ] : [], today:'2026-12-26',stage:{id:'stage',revision:1,planRevision:1,timeZone:'Asia/Shanghai',number:1,startsOn:'2026-12-26',endsOn:'2027-01-22'},
       goals:[{platform:'x',weeks:[100,200,300,400]}], primaryPlatform:'x', days:[],undated:[],waiting:[],lessons:[],
-      publications:[],tries:[],connections:[],slots:slots()});
+      publications:[],tries:[],connections:[],slots:task ? [] : slots()});
     let update;
     trpc.growth.summary.useQuery = () => {
       const [value, set] = useSummaryState(facts);
@@ -79,7 +95,9 @@ const fixture = `
         return row;
       }},
       today:{query:async()=>({businessId,day:'2026-12-26',zone:'UTC',recorded:true,global:[0,0],selected:[0,0],simulated:[1,0],
-        tasks:[{slotId:'old',workId:'old',taskKey:'attempt',publicationId:'old-receipt',platforms:['tiktok'],label:'核对成片',node:'publish',
+        tasks:task ? [{slotId:task==='outside'?null:'${daySlot}',workId:'${dayWork}',taskKey:'draft',platforms:['x'],label:'今日新稿',
+          stageId:task==='previous'?'old':task==='outside'?null:'stage',node:'final',simulated:false,status:'open',auto:'P1',manual:null}]
+          : [{slotId:'old',workId:'old',taskKey:'attempt',publicationId:'old-receipt',platforms:['tiktok'],label:'核对成片',node:'publish',
           simulated:true,canvasReceipt:true,status:'unknown',auto:'P1',manual:null}]})},
       dayApply:{mutate:async p=>({day:p.day,op:p.op})}
     }},growth:{
@@ -106,8 +124,7 @@ const fixture = `
       }
       return {publicationId:row.publicationId,revision:row.revision};
     });
-    trpc.growth.startWork = trpc.growth.changeWorkBasis =
-      trpc.growth.confirmLegacyWork = mutation(async () => ({}));
+    trpc.growth.startWork = trpc.growth.changeWorkBasis = mutation(async () => ({}));
     trpc.growth.createCanvas = mutation(async () => {
       sessionStorage.work = 'new';
       return {workItemId:'new'};
@@ -133,7 +150,6 @@ const fixture = `
       if (command.op === 'derive') sessionStorage.child = command.action;
       return command.op === 'derive' ? {workItemId:'new'} : {};
     });
-    trpc.growth.previewLegacyWork = query(() => ({mapped:true}));
     const initialCanvas = ({workItemId}) => ({
       businessId,workItemId,source:workItemId === 'new' && sessionStorage.child ? source() : null,title:workItemId === 'new' ? '新作品' : '旧作品',originalTitle:'原题',primary:'x',form:'article',
       view:{workItemId,targets:[{platform:'x',targetId:'x',accountId:'ac',form:media || 'article',version:1,state:'draft',
@@ -178,6 +194,10 @@ const fixture = `
       }
       return data;
     });
+    if (location.search.includes('profileTest')) {
+      const read = trpc.growth.canvas.useQuery;
+      trpc.growth.canvas.useQuery = key => ({...read(key),isError:!!window.refused});
+    }
     trpc.growth.schedulePreview = mutation(async input => ({
       previewHash:'hash',rows:input.changes.map(c => ({...c,platform:'x',active:true,selected:true,oldSchedule:null,oldOverrides:{},oldSource:{}}))
     }));
@@ -890,3 +910,71 @@ it.each([false, true])('opens the daily receipt for an absent platform without l
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 20000);
+
+it('checks account before opening and keeps edits across a failed profile refresh and recovery', async () => {
+  const { page, errors, close } = await openTab(browser, html, { summary });
+  try {
+    await page.goto(base + 'works&slot=old&profileTest=1');
+    const body = page.getByRole('textbox', {name:'正文',exact:true});
+    const retry = page.getByRole('button',{name:/未能核对账号/});
+    await ui(retry).toBeVisible();
+    await ui(body).toHaveCount(0);
+    await retry.click();
+    await body.fill('未保存正文');
+    for (const failed of [500,false,true,false]) {
+      await page.evaluate(async value => {
+        (window as unknown as {failProfile:(v:boolean|number)=>void}).failProfile(value);
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      },failed);
+      await ui(body).toHaveValue('未保存正文');
+      await ui(page.getByText('未存')).toBeVisible();
+    }
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 20000);
+
+it.each([401,403,'switch','refused'])('drops the prior draft on focus refresh: %s', async outcome => {
+  const { page, errors, close } = await openTab(browser, html, { summary });
+  try {
+    await page.goto(base + 'works&slot=old&profileTest=1');
+    const retry = page.getByRole('button',{name:/未能核对账号/});
+    await retry.click();
+    const body = page.getByRole('textbox',{name:'正文',exact:true});
+    await body.fill('前一人的草稿');
+    await page.evaluate(value => {
+      if (value === 'refused') Reflect.set(window,'refused',true);
+      (window as unknown as {failProfile:(v:string|number)=>void}).failProfile(value === 'refused' ? 'switch' : value);
+    },outcome);
+    if (outcome === 'refused') {
+      await ui(page.getByRole('button',{name:'重新读取画布'})).toBeVisible();
+      await ui(body).toHaveCount(0);
+    } else if (outcome === 'switch') await ui(body).not.toHaveValue('前一人的草稿');
+    else {
+      await ui(retry).toBeVisible();
+      await ui(body).toHaveCount(0);
+      await retry.click();
+      await ui(body).not.toHaveValue('前一人的草稿');
+    }
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+},20000);
+
+it.each(['previous','hidden','outside'])('opens the platform canvas from a daily task (%s)', async kind => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  try {
+    await page.addInitScript(value => { sessionStorage.dayTask = value; }, kind);
+    await page.goto(base + 'topics');
+    await page.getByLabel('今天的安排').getByText('今日新稿').click();
+    await ui(page).toHaveURL(new RegExp('slot=' + (kind === 'outside' ? 'work-' + dayWork : daySlot)));
+    await ui(page.getByLabel('稿件范围')).toBeVisible();
+    const body = page.getByRole('textbox', { name:'正文', exact:true });
+    await body.fill('日任务未存');
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator('a[href*="/app/library"]').first().click();
+    await page.waitForURL('**/app/library?**');
+    await page.getByRole('link', { name:'返回作品', exact:true }).click();
+    await ui(body).toHaveValue('日任务未存');
+    await ui(page.getByRole('button', { name:'X · v1 · 未存', exact:true })).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);

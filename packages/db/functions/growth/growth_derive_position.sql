@@ -20,7 +20,9 @@ BEGIN
  own:=EXISTS(SELECT FROM opc_account_strategy_drafts q WHERE q.draft_id=d.draft_id AND q.ownership<>'delivery')
   OR EXISTS(SELECT FROM artifact_requests h WHERE h.project_id=p.id AND h.action='opc_account_inherit');
  IF (own AND c IS NULL)
-  OR r.workflow->>'id'='sim-blank-seven' OR src.report_hash IS DISTINCT FROM artifact_hash(src.report)
+  OR (r.workflow->>'id'='sim-blank-seven' AND
+    (current_setting('graylum.simulation_actor',true) IS DISTINCT FROM a::text OR NOT growth_simulation_scope(a,r.id)))
+  OR src.report_hash IS DISTINCT FROM artifact_hash(src.report)
  THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
  PERFORM artifact_validate_workflow(r.workflow,read_skill_package(a,p.module_id,p.skill_id,r.revision_id,r.package_hash,NULL));
  edit:=growth_project_position(v,patch);states:=edit->'steps';

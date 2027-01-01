@@ -12,7 +12,7 @@ const summary = { contractVersion: 1, businessId: id(2), asOf: '2026-12-26T00:00
   daysFrom: '2026-12-01', undated: [], waiting: [], connections: [], publications: [], tries: [], lessons: [] };
 type Reply = { data: unknown; error: { message: string; code?: string } | null };
 
-function fixture(options: { listed?: boolean; admin?: boolean; signedIn?: boolean; reply?: Reply;
+function fixture(options: { listed?: boolean; intake?: boolean; admin?: boolean; signedIn?: boolean; reply?: Reply;
   position?: unknown; current?: string | null; usable?: string[] } = {}) {
   const calls: { client: string; name: string; args: unknown }[] = [];
   const client = (name: string) => ({
@@ -28,7 +28,11 @@ function fixture(options: { listed?: boolean; admin?: boolean; signedIn?: boolea
     from: (table: string) => {
       const row = table === 'system_settings' ? { value: { version: 1, enabled: true, userIds: options.listed === false ? [id(9)] : [id(1)] } }
         : { id: id(1), role: 'user', status: 'active', credits: 0, nickname: 'n' };
-      const query = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: row, error: null }), single: async () => ({ data: row, error: null }) };
+      let closed = false;
+      const query = { select: () => query, eq: (field: string, key: string) => {
+        closed = field === 'key' && key === 'workspace_platform_intake' && options.intake === false;
+        return query;
+      }, maybeSingle: async () => ({ data: closed ? null : row, error: null }), single: async () => ({ data: row, error: null }) };
       return query;
     },
   });
@@ -48,6 +52,69 @@ const accept = (positioningVersionId: string | null, businessId = id(2)) => ({ r
 beforeEach(() => { mocks.member.mockReset().mockResolvedValue({ level: 'pro' }); });
 
 describe('growth router', () => {
+  it('only attests a listed staging user on the bound host and keeps existing slots writable after intake closes', async () => {
+    const host = 'gvcpmcunmfrbxuwimxfa.supabase.co';
+    const input = { ...write, previewHash: 'a'.repeat(64), change: { action: 'enable' as const } };
+    const record = { requestId: write.requestId, brandId: id(20), applied: 1, currentCount: 1, previousCount: 0 };
+    try {
+      for (const [key, value] of Object.entries({
+        VERCEL: '1', VERCEL_ENV: 'production', VERCEL_GIT_COMMIT_REF: 'staging', WORKSPACE_PLATFORM_POSITION: '1',
+        VERCEL_PROJECT_PRODUCTION_URL: 'auth-staging.graylum.com', NEXT_PUBLIC_APP_URL: 'https://auth-staging.graylum.com',
+        VERCEL_GIT_REPO_OWNER: 'Crnobog9527', VERCEL_GIT_REPO_SLUG: 'GraylumAI_vercel',
+        VERCEL_PROJECT_ID: 'staging', V3_RUNTIME_STAGING_PROJECT_ID: 'staging',
+        V3_RUNTIME_STAGING_DATABASE_HOST: host, NEXT_PUBLIC_SUPABASE_URL: 'https://' + host,
+      })) vi.stubEnv(key, value);
+      const f = fixture({ reply: { data: record, error: null } });
+      await expect(f.caller.positionConfirm({ ...input, simulationActor: id(1) } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      for (const blocked of [fixture({ listed: false }), fixture({ intake: false }), fixture({ signedIn: false })]) {
+        await expect(blocked.caller.positionConfirm(input)).rejects.toThrow();
+        expect(blocked.growthCalls()).toEqual([]);
+      }
+      await expect(f.caller.positionConfirm(input)).resolves.toEqual(record);
+      expect(f.growthCalls()).toMatchObject([{ name: 'growth_position_confirm', args: { a: id(1), p: { ...input, simulationActor: id(1) } } }]);
+      const closed = fixture({ intake: false });
+      await closed.caller.startWork({ ...write, slotId: id(3), platform: 'youtube', bindingId: id(6), title: '手作', expectedRevision: 1 });
+      expect(closed.growthCalls()[0].name).toBe('growth_start_work');
+      vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'main');
+      await expect(f.caller.positionConfirm(input)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect(f.growthCalls()).toHaveLength(1);
+
+      const goal = accept(id(20));
+      const youtube = { ...goal, goals: [{ ...goal.goals[0], platform: 'youtube' as const }] };
+      const old = fixture({ intake: false });
+      await expect(old.caller.acceptGoals({ ...youtube, simulationActor: id(1) } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      await old.caller.acceptGoals(youtube);
+      expect(old.growthCalls()[0].args).toEqual({ a: id(1), p: youtube });
+      vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'staging');
+      vi.stubEnv('WORKSPACE_PLATFORM_POSITION', '0');
+      await expect(fixture({ listed: false }).caller.acceptGoals(youtube)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await old.caller.acceptGoals(youtube);
+      expect(old.growthCalls()[1].args).toEqual({ a: id(1), p: { ...youtube, simulationActor: id(1) } });
+      vi.stubEnv('V3_RUNTIME_STAGING_DATABASE_HOST', 'other.supabase.co');
+      await old.caller.acceptGoals(youtube);
+      expect(old.growthCalls()[2].args).toEqual({ a: id(1), p: youtube });
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it('preserves existing works and planned slots when intake closes without allowing new targets', async () => {
+    try {
+      for (const [key, value] of Object.entries({ NODE_ENV: 'development', WORKSPACE_PLATFORM_POSITION: '1',
+        WORKSPACE_WORK_VERSIONS: '1', SIM_KEEP_COMPILED: '1', SIM_ORIGIN: 'http://127.0.0.1:3000',
+        NEXT_PUBLIC_APP_URL: 'http://127.0.0.1:3000', NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:5000' })) vi.stubEnv(key, value);
+      const old = fixture({ intake: false });
+      await expect(old.caller.summary({ businessId: id(2) })).resolves.toMatchObject({ intakeClosed: true });
+      await old.caller.startWork({ ...write, slotId: id(4), platform: 'youtube', title: '手作', expectedRevision: 1 });
+      expect(old.growthCalls().map(c => c.name)).toEqual(['growth_work_summary', 'growth_start_work']);
+      const data = { targetId: id(6), revision: 3, manifestRevision: 3 };
+      const f = fixture({ intake: false, reply: { data, error: null } });
+      const target = { ...write, workItemId: id(5), op: 'target' as const, manifestRevision: 2, platform: 'youtube' as const,
+        bindingId: id(3), form: 'video' as const, goalId: id(7), targetRevision: 2, active: true };
+      await expect(f.caller.changeCanvas({ ...target, targetRevision: 0 })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(f.caller.changeCanvas(target)).resolves.toEqual(data);
+      expect(f.growthCalls()).toHaveLength(1);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it('keeps platform writes isolated, rejects forged approvals and permits receipt lookup after expiry', async () => {
     const record = { requestId: write.requestId, brandId: id(20), applied: 1, currentCount: 1, previousCount: 0 };
     const f = fixture({ reply: { data: record, error: null } });
@@ -95,10 +162,10 @@ describe('growth router', () => {
   it('is registered on the app router with every contract entry', () => {
     expect(Object.keys(appRouter._def.procedures).filter(name => name.startsWith('growth.')).sort()).toEqual(['growth.acceptGoals', 'growth.attachPost',
       'growth.basisDetail', 'growth.canvas', 'growth.canvasPreview', 'growth.changeCanvas', 'growth.changeWorkBasis',
-      'growth.confirmLegacyWork', 'growth.createCanvas', 'growth.dayApply', 'growth.dayReceipt', 'growth.decideReview',
+      'growth.createCanvas', 'growth.dayApply', 'growth.dayReceipt', 'growth.decideReview',
       'growth.planCalendar', 'growth.planConfirm', 'growth.planPreview', 'growth.planReceipt', 'growth.platformHistory',
       'growth.positionConfirm', 'growth.positionPreview', 'growth.positionPublish', 'growth.positionReceipt',
-      'growth.preparation', 'growth.previewLegacyWork', 'growth.publications', 'growth.recordPublication', 'growth.requestCancellation', 'growth.resolveAttempt',
+      'growth.preparation', 'growth.publications', 'growth.recordPublication', 'growth.requestCancellation', 'growth.resolveAttempt',
       'growth.reviewResults', 'growth.saveCopy', 'growth.saveLesson', 'growth.saveSlots',
       'growth.scheduleConfirm', 'growth.schedulePreview', 'growth.scheduleRead', 'growth.scheduleReceipt', 'growth.scheduleResult', 'growth.scheduleSave', 'growth.settleTry',
       'growth.simulatePublication', 'growth.simulateScript', 'growth.simulationReceipt', 'growth.stageDetail', 'growth.stageList', 'growth.stageReceipts',
@@ -386,9 +453,6 @@ describe('platform work versions remain closed', () => {
     const key = { businessId: id(2), workItemId: id(4) };
     const input = { ...write, ...key, scope: 'shared' as const, confirmed: true as const, manifestRevision: 1, previewHash: 'a'.repeat(64) };
     const cancel = { ...write, ...key, publicationId: id(7), revision: 2 };
-    await expect(f.caller.previewLegacyWork(key)).rejects.toMatchObject({ code: 'FORBIDDEN' });
-    await expect(f.caller.confirmLegacyWork({ ...key, confirmed: true, requestId: id(7), previewHash: input.previewHash }))
-      .rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(f.caller.platformHistory({ ...key, targetId: id(5), version: 1 })).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(f.caller.basisDetail({ ...key, targetId: null, previewHash: input.previewHash })).rejects.toMatchObject({ code: 'FORBIDDEN' });
     const work = { businessId: key.businessId, primary: 'x' as const, forms: { x: 'article' as const }, title: '标题' };
@@ -531,8 +595,8 @@ it('exposes canvas and simulated outcomes only to the isolated workspace, with s
     await expect(fixture({ signedIn: false }).caller.resolveAttempt(input)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
     await expect(f.caller.resolveAttempt({ ...input, actorId:id(6) } as never)).rejects.toMatchObject({ code:'BAD_REQUEST' });
     await expect(f.caller.resolveAttempt({ ...input, event:'cancel' } as never)).rejects.toMatchObject({ code:'BAD_REQUEST' });
-    const directory = fixture({reply:{data:{...summary, independentWorks:[]},error:null}});
-    expect(await directory.caller.summary({businessId:id(2)})).toMatchObject({independentWorks:[]});
+    const directory = fixture({reply:{data:{...summary, independentWorks:[], legacyWorks:[id(6)]},error:null}});
+    expect(await directory.caller.summary({businessId:id(2)})).toMatchObject({independentWorks:[],legacyWorks:[id(6)]});
     expect(directory.growthCalls()[0].name).toBe('growth_work_summary');
     await expect(f.caller.resolveAttempt(input)).resolves.toEqual(ack);
     expect(f.growthCalls()).toEqual([{client:'admin',name:'growth_resolve_target',args:{a:id(1),p:input}}]);

@@ -13,7 +13,7 @@ import { PageSkeleton } from '@/components/ui/page-skeleton';
 import { asRequiredLevel, memberOnlyNote } from '@/lib/member-only';
 // The platform names in Chinese (小红书, 抖音), never the stored code (#1904's table).
 import { platformName } from '@/components/publish-monitor/labels';
-import {opcRejectedCopy,opcUnconfirmedCopy} from '@/lib/opc-error-copy';
+import {workWriteRefusal,opcRejectedCopy,opcUnconfirmedCopy} from '@/lib/opc-error-copy';
 
 type Work = HistoryWork;
 type Business = { businessId:string; accounts:HistoryAccount[] };
@@ -97,7 +97,7 @@ function HistoryResults({account,archived}:{account:string;archived:boolean}){
   if(raw&&frozen.action!==action){setError('上一次对这项工作的操作还不确定有没有成功。请先回到工作列表把它处理完，再来操作。');return;}
   sessionStorage.setItem(key,JSON.stringify(frozen));setRestoring(item.workItemId);setError('');
   try{await changeWorkUi.mutateAsync(frozen);sessionStorage.removeItem(key);await library.refetch();}
-  catch(cause){const code=cause instanceof Error?cause.message:'';if(['OPC_VERSION_CONFLICT','OPC_REQUEST_CONFLICT','OPC_DENIED','OPC_LIBRARY_INVALID'].includes(code)){sessionStorage.removeItem(key);await library.refetch();setError(item.archived?opcRejectedCopy(code,'restore'):'归档未成功，请核对最新记录。');
+  catch(cause){const code=workWriteRefusal(cause);if(code){sessionStorage.removeItem(key);await library.refetch();setError(item.archived?opcRejectedCopy(code,'restore'):'归档未成功，请核对最新记录。');
    }else setError(item.archived?opcUnconfirmedCopy('restore','恢复'):'归档结果未确认，请重试同一操作。');
   }
   finally{setRestoring('');}
