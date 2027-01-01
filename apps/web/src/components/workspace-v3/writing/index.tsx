@@ -2,7 +2,7 @@
 'use client';
 
 import { displayDate } from '../display-date';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { lazy, useContext, useEffect, useRef, useState } from 'react';
 import { ArrowRight, CalendarDays, PenLine } from 'lucide-react';
 import { trpc } from '@/trpc/client';
 import type { LoopPageProps } from '../loop-page';
@@ -16,8 +16,6 @@ import { TopicDirectory } from './topic-directory';
 import { WorksDirectory } from './directories';
 import d from './directory.module.css';
 import { independentRows } from './directory-model';
-import { PlatformWorkspace } from './platform-workspace';
-import { WorkCanvas } from './work-canvas';
 import s from './writing.module.css';
 
 type Selection = LoopPageProps & { slot: Slot; brief: Brief };
@@ -119,6 +117,9 @@ function Choose({ facts, view, slot, open, readOnly, brief }: Selection) {
   </aside>;
 }
 
+const PlatformWorkspace = lazy(() => import('./platform-workspace').then(m => ({ default: m.PlatformWorkspace })));
+const WorkCanvas = lazy(() => import('./work-canvas').then(m => ({ default: m.WorkCanvas })));
+
 export function WritingCanvas(props: LoopPageProps) {
   const { view, facts, slotId, open } = props;
   if (view.brand.id !== facts.businessId) return null;
@@ -126,7 +127,7 @@ export function WritingCanvas(props: LoopPageProps) {
   const slots = planSlots(facts, view.platform).filter(slot => !works || slot.workItemId);
   if (works) slots.push(...independentRows(facts, view.platform));
   const selected = slots.find(slot => slot.id === slotId) ?? props.daySlot;
-  if (facts.independentWorks && selected && (works || (!props.readOnly && !selected.workItemId && selected.state === 'open'))) {
+  if (facts.independentWorks && selected && !selected.legacy && (works || (!props.readOnly && !selected.workItemId && selected.state === 'open'))) {
     return <PlatformWorkspace key={facts.businessId + ':' + selected.id} {...props} slot={selected}/>;
   }
   if (works && slotId && selected?.workItemId) {

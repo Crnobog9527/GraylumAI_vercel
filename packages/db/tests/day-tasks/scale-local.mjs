@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { localDb, read } from '../runtime-view-perf/local-db.mjs';
 import { rpc } from '../erasure-b2a/cases.mjs';
 import { v2 } from '../work-versions/recovery-fixture.mjs';
+import { checkAccess } from '../open-grants/list.mjs';
 
 const env = await localDb();
 const db = env.client;
@@ -73,7 +74,5 @@ try {
     node.Plans?.forEach(inspect);
   }
   inspect(plan['QUERY PLAN'][0].Plan);
-  for (const role of ['anon','authenticated','service_role']) {
-    assert.equal((await one("select has_function_privilege($1,'growth_day_pages(uuid,uuid,text,date,integer)','execute') ok", role)).ok,false);
-  }
+  await checkAccess(db, ['growth_day_pages']);
 } finally { await env.close(); }

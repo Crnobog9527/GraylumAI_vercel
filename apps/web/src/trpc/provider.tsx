@@ -16,7 +16,8 @@ import { toast } from 'sonner';
 import { isProfileArchivedError, PROFILE_ARCHIVE_TEXT } from '@/components/opc/profile-archive/profile-archive';
 import { PROFILE_BUSINESSES_KEY } from '@/components/opc/profile-archive/profile-archive-api';
 import { mutationAffectsRuntimeChoices } from '@/lib/runtime-choices';
-import { clearPersistedCache, forgetPending, persistQueryCache, restoreQueryCache } from '@/lib/persisted-cache';
+import { clearPersistedCache, forgetInvalidatedRead, forgetRefusedRead, persistQueryCache, restoreQueryCache } from '@/lib/persisted-cache';
+import { rememberLibraryTrip } from '@/lib/library-trip';
 import { forgetDefaultBusiness } from '@/lib/workspace-business';
 import { readSessionUserIdSync } from '@/lib/session-user';
 import { SignedInShell } from '@/components/opc/signed-in-shell';
@@ -47,7 +48,7 @@ export default function Provider({ children }: { children: React.ReactNode }) {
       }
     };
     const client = new QueryClient({
-      queryCache: new QueryCache({ onError }),
+      queryCache: new QueryCache({ onError(error, query) { forgetRefusedRead(query, error); onError(error); } }),
       mutationCache: new MutationCache({
         onError,
         // DB-100: runtime.choices is cached for minutes; an admin change must show up at once in this browser.
@@ -72,7 +73,7 @@ export default function Provider({ children }: { children: React.ReactNode }) {
       // on the cache's event: a read that is already marked invalid raises no event when it is invalidated again.
       const invalidate = client.invalidateQueries.bind(client);
       client.invalidateQueries = ((filters, options) => {
-        for (const query of client.getQueryCache().findAll(filters)) forgetPending(query.queryHash);
+        for (const query of client.getQueryCache().findAll(filters)) forgetInvalidatedRead(query);
         return invalidate(filters, options);
       }) as typeof client.invalidateQueries;
     }
@@ -147,6 +148,7 @@ export default function Provider({ children }: { children: React.ReactNode }) {
         const user = session?.user?.id?.toLowerCase() ?? null;
         if (event === 'SIGNED_OUT' || (user && knownUser.current && user !== knownUser.current)) {
           forgetDefaultBusiness(knownUser.current);
+          rememberLibraryTrip();
           clearPersistedCache();
           // Pages that are open drop what they hold. A different user: the pages mount again (nothing in their state is the last user's);
           // signing out: the data goes but the pages stay, so a flow that signs out and then says "done" (erasure, password reset) keeps its place.

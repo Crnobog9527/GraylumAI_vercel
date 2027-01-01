@@ -140,6 +140,7 @@ async function step(ctx: ResearchToolContext, d: DiscoveryRecord, budget: ToolAl
   if (prior && prior.state !== 'prepared') {
     const parsed = z.array(itemSchema).safeParse(prior.result?.items);
     const saved = prior.result?.nextCursor;
+    if (parsed.success && prior.state === 'succeeded') ctx.store.reuseOperation?.(operationId);
     return { operationId, items: parsed.success ? parsed.data : [],
       complete: prior.state === 'succeeded' && parsed.success, stopped: false,
       // A replayed operation keeps what the supplier said: a continued round must not turn an outage into "not enough candidates".
@@ -154,6 +155,7 @@ async function step(ctx: ResearchToolContext, d: DiscoveryRecord, budget: ToolAl
   }
   const outcome = await executeResearchCall(ctx, budget, request, operationId, 'benchmark_discover',
     { discoveryId: d.discoveryId }, d.discoveryId);
+  if (outcome.sent && ['ok','partial'].includes(outcome.result.outcome)) ctx.store.reuseOperation?.(operationId);
   return { operationId, items: outcome.sent ? outcome.result.items : [],
     complete: outcome.sent && ['ok', 'partial'].includes(outcome.result.outcome), stopped: !outcome.sent,
     ...(outcome.sent && outcome.result.nextCursor ? { nextCursor: outcome.result.nextCursor } : {}),
@@ -443,7 +445,8 @@ export async function discover(ctx: ResearchToolContext, args: ResearchToolArgs<
     // The host shows the card, not the model's text: say so, or the model may deny a card the user can see.
     ...(shown ? { candidateCard: { shown: true, selectable: onCard }, nextStep: CARD_SHOWN_NEXT_STEP }
       : { candidateCard: { shown: false } }),
-    ...(stopped && resumable ? { nextStep: ROUND_UNFINISHED_NEXT_STEP } : {}),
+    ...(stopped && resumable ? { nextStep: ctx.manualContinuation
+      ? '本轮没搜完，不算一轮。搜索已暂停。告诉用户点击「继续搜索对标账号」会消耗积分。不要承诺自动继续。' : ROUND_UNFINISHED_NEXT_STEP } : {}),
     // What this round searched (code-counted): the coach says this, never its own guess at the coverage.
     coverage,
     discoveryId: d.discoveryId, continue: stopped && resumable,

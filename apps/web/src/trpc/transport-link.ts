@@ -25,7 +25,7 @@ export function transportLink(options: TransportOptions): TRPCLink<AppRouter> {
   }
   const single = { url, headers, ...(fetch ? { fetch } : {}) };
   const batch = { ...single, maxItems };
-  // A separate plan/directory request can start first. Only the shared batch may claim the early read.
+  // Keep the exact opening shapes independent of subscription order. After hydration, batch as usual.
   const shared = !fetch && typeof window !== 'undefined' && window.__takeWorkspaceOpening
     ? { ...batch, fetch: openingFetch } : batch;
   return splitLink({
@@ -34,8 +34,17 @@ export function transportLink(options: TransportOptions): TRPCLink<AppRouter> {
     false: splitLink({
       // Workspace preloads can take longer than the plan. Keep other pages' batching unchanged.
       condition: op => trpcLinkKind(op.path) === 'slow' || op.context.workspaceDirectory === true,
-      true: httpBatchLink(batch),
-      false: httpBatchLink(shared),
+      true: shared === batch ? httpBatchLink(batch) : splitLink({
+        condition: op => !!window.__takeWorkspaceOpening && op.path === 'opc.library' && op.context.workspaceDirectory === true,
+        true: httpBatchLink(shared),
+        false: httpBatchLink(batch),
+      }),
+      // Keep admission independent even when the head script lost the startup race.
+      false: splitLink({
+        condition: op => op.context.workspacePlan === true && op.path === 'growth.summary',
+        true: httpBatchLink(shared),
+        false: httpBatchLink(shared),
+      }),
     }),
   });
 }

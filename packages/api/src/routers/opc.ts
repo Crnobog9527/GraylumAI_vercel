@@ -3,6 +3,8 @@ import { listSessionMinutes, sessionMinutesList } from '../services/opc/sessionM
 import { archiveBusinessInput, archiveBusiness, listBusinesses } from '../services/opc/businessArchive';
 import { attachDraftAccount, draftAttachInput } from '../services/opc/draftAttach';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { swallow } from '../lib/swallow';
+import { afterCoachEdit } from '../services/turn/coachPause';
 import { opcConfirmStep } from "../services/opc/information";
 import { capturePendingInput, captureResolveInput } from "../services/opc/capture";
 import { z } from "zod";
@@ -79,19 +81,33 @@ const readAccess = (keepRefusals: boolean) => protectedProcedure.use(async ({ ct
 });
 const readProcedure = readAccess(false);
 const resultReadProcedure = readAccess(true);
+// A follow-up failure must not turn a committed edit into an apparent write failure.
+// Coach re-entry checks for an outdated pause and repeats the same idempotent close.
+const finishPause = (ctx: { supabaseAdmin: Parameters<typeof afterCoachEdit>[0]; userScopedSupabase: Parameters<typeof afterCoachEdit>[1];
+  user: { id: string } }, draftId: string) =>
+  swallow('coach_after_edit_failed', afterCoachEdit(ctx.supabaseAdmin, ctx.userScopedSupabase, ctx.user.id, draftId), undefined);
 export const opcRouter = router({
   businesses: readProcedure.query(({ ctx }) => listBusinesses(ctx.supabaseAdmin, ctx.user.id)),
   archiveBusiness: readProcedure.input(archiveBusinessInput)
     .mutation(({ ctx, input }) => archiveBusiness(ctx.supabaseAdmin, ctx.user.id, input.businessId)),
   capturePending: readProcedure.input(capturePendingInput).mutation(({ ctx, input }) => ctx.opc.capturePending(input)),
-  captureResolve: procedure.input(captureResolveInput).mutation(({ ctx, input }) => ctx.opc.captureResolve(input)),
+  captureResolve: procedure.input(captureResolveInput).mutation(async ({ ctx, input }) => {
+    const saved = await ctx.opc.captureResolve(input);
+    if (input.action === 'accept') await finishPause(ctx, input.draftId);
+    return saved;
+  }),
   confirmStep: procedure.input(opcConfirmStep).mutation(async ({ ctx, input }) => {
     const result = await ctx.opc.confirmStep(input);
+    if (result.ok) await finishPause(ctx, input.draftId);
     return result.ok ? { ok: true as const, draft: dedupeHandoffResults(result.draft) } : result;
   }),
   information: procedure
     .input(opcInformation)
-    .mutation(({ ctx, input }) => ctx.opc.information(input)),
+    .mutation(async ({ ctx, input }) => {
+      const saved = await ctx.opc.information(input);
+      await finishPause(ctx, input.draftId);
+      return saved;
+    }),
   revise: procedure
     .input(
       z

@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { describe, expect, it } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
-import { CACHE_KEY, CACHE_MAX_AGE_MS, CHAT_KEY, MAX_CONVERSATIONS, clearPersistedCache, forgetPending, persistQueryCache, restoreQueryCache } from './persisted-cache';
+import { CACHE_KEY, CACHE_MAX_AGE_MS, CHAT_KEY, MAX_CONVERSATIONS, clearPersistedCache, forgetPending, forgetInvalidatedRead, forgetRefusedRead, persistQueryCache, restoreQueryCache } from './persisted-cache';
 import { readCachedChatView, writeCachedChatView } from './persisted-chat';
 
 const USER = '11111111-1111-4111-8111-111111111111';
@@ -168,4 +168,37 @@ describe('persisted chat view', () => {
     expect(readCachedChatView(USER, 'big', { storage: s, now: NOW, build: 'b1' })).toBeNull();
     expect(() => writeCachedChatView(USER, 'c1', view, { storage: storage(5), now: NOW })).not.toThrow();
   });
+});
+
+it.each(['growth.summary', 'opc.library', 'publishMonitor.data', 'publishMonitor.trend', 'opc.businesses'])(
+  'forgets a refused %s in memory and on the next reload, including a restored pending read', path => {
+    const queryKey = key(path.split('.'));
+    const options = { storage: storage(), now: NOW, build: 'test' };
+    persistQueryCache(client([[queryKey, 'old']]), USER, options);
+    const page = client([]);
+    restoreQueryCache(page, USER, options);
+    const query = page.getQueryCache().find({ queryKey })!;
+    forgetRefusedRead(query, { data: { httpStatus: 503 } });
+    expect(page.getQueryData(queryKey)).toBe('old');
+    forgetRefusedRead(query, { data: { code: 'FORBIDDEN' } });
+    expect(page.getQueryData(queryKey)).toBeUndefined();
+    persistQueryCache(page, USER, options);
+    const returned = client([]);
+    restoreQueryCache(returned, USER, options);
+    expect(returned.getQueryData(queryKey)).toBeUndefined();
+  });
+
+it('drops an invalidated inactive directory before a return, even if hydrated', () => {
+  const queryKey = key(['opc', 'library']);
+  const options = { storage: storage(), now: NOW, build: 'test' };
+  persistQueryCache(client([[queryKey, 'deleted']]), USER, options);
+  const page = client([]);
+  restoreQueryCache(page, USER, options);
+  const query = page.getQueryCache().find({ queryKey })!;
+  forgetInvalidatedRead(query);
+  expect(page.getQueryData(queryKey)).toBeUndefined();
+  persistQueryCache(page, USER, options);
+  const returned = client([]);
+  restoreQueryCache(returned, USER, options);
+  expect(returned.getQueryData(queryKey)).toBeUndefined();
 });

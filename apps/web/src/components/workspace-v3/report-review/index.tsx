@@ -237,7 +237,7 @@ function Reader({ version, onRestored, target, storageKey, actor, started, close
         <h3>评审团怎么审</h3>
         <p>三位评审独立审阅，{quote.maxRounds === 2 ? '关键意见不一致时再讨论一轮，' : ''}由主笔汇总修订。每章用哪个版本由你决定。</p>
         <p>正式评审报价 <b>{quote.credits.toLocaleString('zh-CN')} 积分</b>。开始时冻结，生成可用修订稿才扣，失败全额退回。</p>
-        <p>这次是模拟练习，实际扣费 0 积分。开始后可离开，在本浏览器重新打开这份报告就能查看结果。</p>
+        <p>本次不扣积分。开始后可离开，在本浏览器重新打开这份报告就能查看结果。</p>
         <div className={s.actions}><button disabled={start.isPending} onClick={() => explain(false)}>先不用</button>
           <button className={s.primary} disabled={read.isFetching || start.isPending} onClick={() => void begin()}>
             {start.isPending ? '正在启动…' : '确认模拟评审'}</button></div>

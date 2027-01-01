@@ -10,7 +10,7 @@ import styles from './content-editor.module.css';
 // A phone shows the full editor as a sheet from the foot of the screen (bottom-sheet.module.css; nothing changes above 639px).
 import sheet from '@/components/design/bottom-sheet.module.css';
 import { PageSkeleton } from '@/components/ui/page-skeleton';
-import {OPC_SAVED_HISTORY_STALE,opcRejectedCopy,opcSavedCopy,opcUnconfirmedCopy} from '@/lib/opc-error-copy';
+import {workWriteRefusal,OPC_SAVED_HISTORY_STALE,opcRejectedCopy,opcSavedCopy,opcUnconfirmedCopy} from '@/lib/opc-error-copy';
 
 export type ContentVersion={id:string;kind:string;version:number;status:string;title?:string|null;body:string|null;contentAvailable?:boolean;sourceContentId:string|null;executionId:string|null;requestId:string};
 export type EditableItem={workItemId:string;sessionId:string;title:string;brief:string|null;contentType?:string;platform:string;account:string;sourceAvailable:boolean;content:ContentVersion[]};
@@ -19,7 +19,6 @@ type Frozen=Draft&{workItemId:string;requestId:string;expectedVersion:number;kin
 export type ContentEditorHandle={finalize:()=>void};
 /** A script typed here before any script was saved: the rule is the database's (a manual script descends from a saved one). */
 export const SCRIPT_NEEDS_SOURCE='手动修改口播稿，要先有一版已保存的口播稿：在对话里让 AI 写一版，点回复下的「存为口播稿」，再回到这里修改。你的编辑仍保留。';
-const rejected=new Set(['OPC_VERSION_CONFLICT','OPC_REQUEST_CONFLICT','OPC_CONTENT_DENIED','OPC_CONTENT_INVALID','OPC_CONTENT_SOURCE','OPC_CONTENT_BINDING']);
 
 export const ContentEditor=forwardRef<ContentEditorHandle,{item:EditableItem;onSaved:()=>Promise<unknown>;onFinalized?:()=>void;children?:ReactNode}>(function ContentEditor({item,onSaved,onFinalized,children},ref){
  const kind=item.contentType==='video'?'script':'brief';
@@ -122,8 +121,8 @@ export const ContentEditor=forwardRef<ContentEditorHandle,{item:EditableItem;onS
     try{await onSaved();if(result.status==='final'&&mounted.current&&!expandedOpen.current&&!localStorage.getItem(key))onFinalized?.();}catch{setError(OPC_SAVED_HISTORY_STALE);}
    });
   }catch(cause){
-   const code=cause instanceof Error?cause.message:'';
-   if(rejected.has(code)){
+   const code=workWriteRefusal(cause);
+   if(code){
     localStorage.removeItem(pendingKey);setPending(false);
     await onSaved();
     setError(code==='OPC_VERSION_CONFLICT'?'已有更新版本。你的编辑已保留，请比较历史后再明确重试。'

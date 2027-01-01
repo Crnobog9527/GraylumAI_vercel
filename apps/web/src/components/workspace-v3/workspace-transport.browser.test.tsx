@@ -15,11 +15,22 @@ beforeAll(async () => {
     import { createRoot } from 'react-dom/client';
     import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
     import { trpc } from '@/trpc/client';
+    import { persistQueryCache, restoreQueryCache } from '@/lib/persisted-cache';
     import { transportLink } from '@/trpc/transport-link';
     import AppLayout from '@/app/(zh-hans)/app/layout';
     import { WorkspaceGate } from '@/components/workspace-v3/workspace-gate';
     const client = trpc.createClient({links:[transportLink({url:'/api/trpc',maxItems:10,headers:()=>({})})]});
     const queryClient = new QueryClient({defaultOptions:{queries:{retry:false}}});
+    if (window.restorePlan) {
+      const owner = window.restorePlan;
+      restoreQueryCache(queryClient, owner);
+      window.saveReads = () => persistQueryCache(queryClient, owner);
+    }
+    if (window.warmDirectory) {
+      queryClient.setQueryData([['opc','businesses'], {type:'query'}],
+        [{businessId:'${businessId}', currentSourceVersionId:'v1',drafts:[{ draftId:'d' }]}]);
+      queryClient.setQueryData([['user','getEntitlements'], {type:'query'}], {level:'pro'});
+    }
     createRoot(document.getElementById('root')).render(h(trpc.Provider,{client,queryClient},
       h(QueryClientProvider,{client:queryClient},h(AppLayout,null,h(WorkspaceGate)))));
   `);
@@ -59,7 +70,7 @@ async function open(blank: boolean, plan = true, together = false, documentHtml 
     const data = paths.map(path => ({ result: { data: results[path] } }));
     await route.fulfill({ json: url.searchParams.has('batch') ? data : data[0] });
   });
-  return { ...tab, batches, release: directory.resolve };
+  return { ...tab, batches, release: directory.resolve, results };
 }
 
 it('renders the plan while the actual transport still waits for the library and report', async () => {
@@ -102,7 +113,7 @@ for (const tab of ['topics', 'works', 'goals']) it('shares the first report when
   }
 }, 30000);
 
-it.each(['same', 'changed', 'left', 'failed'])('opens before the app script and checks the session (%s)', async scenario => {
+it.each(['same', 'changed', 'left', 'failed', 'explicit'])('opens before the app script and checks the session (%s)', async scenario => {
   const index = html.indexOf('<script>');
   const app = html.slice(index + '<script>'.length, html.lastIndexOf('</script>'));
   const head = `<link rel="stylesheet" href="/delay.css"><script type="module" async>${WORKSPACE_OPENING_SCRIPT}</script>`;
@@ -124,9 +135,12 @@ it.each(['same', 'changed', 'left', 'failed'])('opens before the app script and 
       await page.route('**/api/trpc/**', route => route.abort(), { times: 1 });
     }
     const early = page.waitForRequest(request => request.url().includes('workspaceV3.access'), { timeout: 5000 });
-    await page.goto(ORIGIN + '/app/workspace', { waitUntil: 'commit' });
+    const explicit = scenario === 'explicit';
+    await page.goto(ORIGIN + '/app/workspace' + (explicit ? '?business=' + businessId : ''), { waitUntil: 'commit' });
     await early;
-    expect(batches.flat()).not.toContain('growth.summary');
+    if (explicit) {
+      await expect.poll(() => batches.flat()).toEqual(expect.arrayContaining(['growth.summary', 'opc.library']));
+    } else expect(batches.flat()).not.toContain('growth.summary');
     if (scenario === 'changed') await cookie('second');
     if (scenario === 'left') await page.evaluate(() => dispatchEvent(new Event('pagehide')));
     start.resolve();
@@ -135,6 +149,7 @@ it.each(['same', 'changed', 'left', 'failed'])('opens before the app script and 
     const count = scenario === 'changed' || scenario === 'left' ? 2 : 1;
     expect(batches.flat().filter(name => name === 'workspaceV3.access')).toHaveLength(count);
     expect(batches.flat().filter(name => name === 'growth.summary')).toHaveLength(1);
+    if (explicit) expect(batches.flat().filter(name => name === 'opc.library')).toHaveLength(1);
     expect(await page.evaluate(() => '__takeWorkspaceOpening' in window)).toBe(false);
     expect(errors).toEqual([]);
   } finally { start.resolve(); release(); await close(); }
@@ -152,3 +167,60 @@ it('does not preload again when the app has already started', async () => {
     expect(batches.flat().filter(name => name === 'workspaceV3.access')).toHaveLength(1);
   } finally { await close(); }
 }, 20000);
+
+it('uses a cached draft ID in parallel but waits for fresh access to display anything', async () => {
+  const {page, batches, close, release, errors} = await open(false);
+  const gate = Promise.withResolvers<void>();
+  try {
+    await page.addInitScript('window.warmDirectory = true');
+    await page.route('**/api/trpc/**', async route => {
+      if (route.request().url().includes('workspaceV3.access')) await gate.promise;
+      await route.fallback();
+    });
+    release();
+    await page.goto(ORIGIN + '/app/workspace?business=' + businessId);
+    await expect.poll(() => batches.flat()).toContain('opc.read');
+    await ui(page.getByText(/这一段的目标/)).toHaveCount(0);
+    gate.resolve();
+    await ui(page.getByText(/这一段的目标/)).toBeVisible();
+    expect(batches.flat().filter(name => name === 'opc.read')).toHaveLength(1);
+    expect(errors).toEqual([]);
+  } finally { gate.resolve(); await close(); }
+}, 20000);
+
+for (const tab of ['schedule', 'review']) it('shows a verified read-only snapshot before the next summary on ' + tab, async () => {
+  const { page, close, errors, results, release } = await open(false);
+  const owner = '10000000-0000-4000-a000-000000000000';
+  const gate = Promise.withResolvers<void>();
+  try {
+    release();
+    results['user.getUserProfile'] = { id:owner, nickname:'测试' };
+    await page.addInitScript(user => {
+      Object.assign(window, { restorePlan:user });
+      document.cookie = 'sb-test-auth-token=' + encodeURIComponent(JSON.stringify({ access_token:'x.' + btoa(JSON.stringify({ sub:user })) + '.x' }));
+    },owner);
+    await page.goto(ORIGIN + '/app/workspace?business=' + businessId + '&tab=' + tab);
+    const pane = page.locator('[data-workspace-pane]');
+    const label = tab === 'schedule' ? '2026年12月' : '每条作品';
+    await ui(pane).toContainText(label);
+    await page.evaluate('window.saveReads()');
+    await page.route('**/api/trpc/growth.summary**', async route => {
+      await gate.promise;
+      await route.fallback();
+    });
+    results['user.getUserProfile'] = { id:'someone-else', nickname:'另一个用户' };
+    const profile = page.waitForResponse(response => response.url().includes('user.getUserProfile'));
+    await page.reload();
+    await profile;
+    await page.waitForFunction(() => document.body.innerText.includes('正在读取目标和计划'));
+    await ui(pane).toHaveCount(0);
+    results['user.getUserProfile'] = { id:owner, nickname:'测试' };
+    await page.reload();
+    await ui(pane).toContainText(label,{ timeout:2500 });
+    await ui(pane).toHaveAttribute('inert','');
+    gate.resolve();
+    await ui(pane).not.toHaveAttribute('inert','');
+    await ui(pane).toContainText(label);
+    expect(errors).toEqual([]);
+  } finally { gate.resolve(); await close(); }
+},20000);

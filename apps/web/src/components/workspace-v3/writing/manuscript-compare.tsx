@@ -1,7 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Columns2, X } from 'lucide-react';
-import type { inferRouterOutputs } from '@trpc/server';
+import type { CanvasData } from '@repo/api/src/shared/growth';
+import type { inferRouterInputs, inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '@repo/api/src/root';
 import { trpc } from '@/trpc/client';
 import { useDelayedRefresh } from '../account-reads';
@@ -16,8 +17,32 @@ type Quote = Extract<Api['manuscriptCompare'], { state: 'quoted' }>;
 type Result = Extract<Api['manuscriptCompare'], { state: 'compared' }>['results'][number];
 type Props = {
   businessId: string; workItemId: string; manuscript: Body; copy: Copy; disabled: boolean; modified: boolean;
-  saving: (busy: boolean) => void; saved: (body: Body) => void; reconcile: (message: string) => Promise<void>;
-};
+  saving: (busy: boolean) => void; reconcile: (message: string) => Promise<void>;
+} & ({ canvas?: undefined; saved: (body: Body) => void } | {
+  canvas: NonNullable<inferRouterInputs<AppRouter>['opc']['manuscriptCompare']['canvas']>; scopeName: string;
+});
+
+export function CanvasCompare({ data, index, name, ...props }: {
+  data: CanvasData; index: number; name: string;
+} & Pick<Props, 'saving' | 'reconcile' | 'disabled' | 'modified'>) {
+  const { businessId, workItemId, shared, view } = data;
+  const target = view.targets[index];
+  const detail = data.details[index];
+  const content = target ? detail.content : shared;
+  const id = target ? detail.selectedId : shared?.bodyId;
+  const version = target ? target.version : shared?.bodyVersion;
+  if (target ? target.reason || target.basisReview || target.state === 'position' || target.state === 'locked'
+    || target.state === 'unavailable' || detail.content?.outdated.length : !shared || shared.needsRoot) return null;
+  if (!content?.body || !id || !version) return <small>保存正文或脚本后可进行多版对比。</small>;
+  const title = content.title ?? data.title;
+  const canvas = target
+    ? { manifestRevision: view.manifestRevision, targetId: target.targetId, targetRevision: detail.targetRevision }
+    : { manifestRevision: view.manifestRevision, previewHash: shared!.previewHash };
+  return <ManuscriptCompare key={JSON.stringify([businessId, workItemId, canvas, id, props.modified])} {...props}
+    canvas={canvas} scopeName={name} businessId={businessId} workItemId={workItemId}
+    manuscript={{ title, id, version, status: detail?.final ? 'final' : 'draft', body: content.body }}
+    copy={{ title, description: content.description ?? '', version: target ? version : shared?.copyVersion ?? version }} />;
+}
 const fresh = { retry: false, gcTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: 'always' } as const;
 
 export function ManuscriptCompare(props: Props) {
@@ -45,7 +70,7 @@ function Load(props: Open) {
   const options = trpc.opc.manuscriptOptions.useQuery(undefined, fresh);
   const data = options.data;
   return <>
-    <header><h3>多版对比 <small>模拟练习</small></h3>
+    <header><h3>多版对比 <small>模拟</small></h3>
       <button aria-label="退出对比" disabled={props.disabled} onClick={props.close}><X size={16} /></button>
     </header>
     {options.isError ? <p role="alert">无法核对可用模型和权限。<button onClick={() => void options.refetch()}>重试</button></p>
@@ -55,7 +80,8 @@ function Load(props: Open) {
   </>;
 }
 
-function Picker({ options, manuscript, copy, businessId, workItemId, close, saving, saved, reconcile }: Open & { options: Options }) {
+function Picker(props: Open & { options: Options }) {
+  const { options, manuscript, copy, businessId, workItemId, close, saving, reconcile, canvas } = props;
   const [skill, setSkill] = useState<'opening' | 'ending'>('opening');
   const [quick, setQuick] = useState<'question' | 'action'>('question');
   const [include, setInclude] = useState(false);
@@ -82,7 +108,7 @@ function Picker({ options, manuscript, copy, businessId, workItemId, close, savi
   const task = trpc.opc.manuscriptCompare.useMutation({ retry: false });
   const max = Math.min(options.maxModels, options.models.length);
   const input = { businessId, workItemId, sourceContentId: manuscript.id, expectedVersion: manuscript.version,
-    copyVersion: copy.version, skill, quick, includeDescription: include, modelIds: models };
+    copyVersion: copy.version, canvas, skill, quick, includeDescription: include, modelIds: models };
   function reset() {
     setRows(undefined);
     pick(undefined);
@@ -90,7 +116,7 @@ function Picker({ options, manuscript, copy, businessId, workItemId, close, savi
     warn('');
   }
   async function run(action: 'quote' | 'compare' | 'adopt') {
-    if (busy.current || (action !== 'quote' && !quote) || (action === 'adopt' && !picked?.text)) return;
+    if (props.disabled || props.modified || busy.current || (action !== 'quote' && !quote) || (action === 'adopt' && !picked?.text)) return;
     busy.current = true;
     warn('');
     wait(action === 'quote' ? '正在核价…' : action === 'compare' ? '正在模拟改写…' : '正在保存…');
@@ -106,8 +132,10 @@ function Picker({ options, manuscript, copy, businessId, workItemId, close, savi
         setQuote(result);
       } else if (result.state === 'compared') setRows(result.results);
       else {
-        saved(result.row);
         close();
+        if (result.state === 'applied' && canvas) await reconcile('已采纳所选版本，其他稿件不变。');
+        else if (result.state === 'saved' && !props.canvas) props.saved(result.row);
+        else throw Error();
       }
     } catch (error) {
       const denied = error instanceof Error && error.message === 'OPC_COMPARE_DENIED';
@@ -128,7 +156,8 @@ function Picker({ options, manuscript, copy, businessId, workItemId, close, savi
   }
 
   return <>
-    <p>只改第 {manuscript.version} 版共用正文的{skill === 'opening' ? '开头' : '结尾'}，原稿会保留。标题、简介和平台稿不变。</p>
+    <p>只改第 {manuscript.version} 版{props.canvas ? props.scopeName + '正文' : '共用正文'}的{skill === 'opening' ? '开头' : '结尾'}，原稿会保留。
+      {props.canvas ? '标题、简介和其他稿件不变。' : '标题、简介和平台稿不变。'}</p>
     {!quote ? <>
       <fieldset disabled={!!pending}>
         <legend>改写技巧 · 模拟 Skill</legend>
@@ -158,7 +187,7 @@ function Picker({ options, manuscript, copy, businessId, workItemId, close, savi
           onClick={() => choose(models.includes(m.id) ? models.filter(id => id !== m.id) : [...models, m.id])}>{m.name}</button>)}
       </fieldset>
     </> : <>
-      {rows ? <p>标黄的是新增内容。本次为模拟练习，不扣积分。</p> : <>
+      {rows ? <p>标黄的是新增内容。本次不扣积分。</p> : <>
       <p>{quick === 'question' ? '用提问引导' : '给一个行动建议'} · 引用正文、标题{include && '和简介'}</p>
       <div className={c.cost}>{quote.columns.map(column =>
         <p key={column.modelId}>{column.name}<b>最多 {column.credits} 积分</b></p>)}</div>

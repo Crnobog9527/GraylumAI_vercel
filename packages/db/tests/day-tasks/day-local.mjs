@@ -5,6 +5,8 @@ import {Client} from 'pg';
 import {registerHooks} from 'node:module';
 import {localDb,read} from '../runtime-view-perf/local-db.mjs';
 import {brand} from '../platform-position/delivery.mjs';
+import {replay} from '../platform-position/replay.mjs';
+import {checkAccess} from '../open-grants/list.mjs';
 import {rpc} from '../erasure-b2a/cases.mjs';
 
 registerHooks({resolve:(name,ctx,next)=>next(name==='./platforms' && ctx.parentURL?.endsWith('/growth/dayTasks.ts') ? name+'.ts' : name,ctx)});
@@ -19,6 +21,7 @@ try {
   await q(sql);
   await q(sql);
   await q(read('packages/db/migrations/0610_day_workspace.sql'));
+  await q(replay(['open_workspace_grants'])); // the older files revoke these again
   await q(read('packages/db/tests/erasure-b2a/fixture.sql'));
   await q(read('packages/db/tests/content-erasure/fixture.sql')
     .replace("gen_random_uuid(),'{}',repeat('b'",`gen_random_uuid(),'{"files":[{"path":"report.md"}]}',repeat('b'`));
@@ -131,8 +134,8 @@ try {
   }
   for(const role of ['service_role','anon','authenticated']){
     assert.equal(await value("select has_table_privilege($1,'growth_day_tasks','select,insert,update,delete')",[role]),false);
-    assert.equal(await value("select bool_or(has_function_privilege($1,oid,'execute')) from pg_proc where starts_with(proname,'growth_day_')",[role]),false);
   }
+  await checkAccess(c,(await q("select proname from pg_proc where starts_with(proname,'growth_day_')")).rows.map(r=>r.proname));
   await q('begin read only');
   assert.equal((await list(null,await date(-1))).recorded,false);
   await q('commit');

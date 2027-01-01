@@ -1,6 +1,6 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
+import { useEffectEvent, useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
 import type { Origin } from './workspace-pages';
 
 /**
@@ -33,17 +33,20 @@ const snapshot = () => JSON.stringify({ search: protectedSearch ?? window.locati
 
 // A single editor is mounted in the keyed workspace pane. Sheet changes keep it mounted.
 let canLeave: (() => boolean) | undefined;
-export function useWorkspaceLeaveGuard(dirty: boolean, pending: boolean) {
+export function useWorkspaceLeaveGuard(dirty: boolean, pending: boolean, libraryTrip?: () => boolean) {
+  const remember = useEffectEvent(() => libraryTrip?.());
+  const canReturn = !!libraryTrip;
   useLayoutEffect(() => {
-    if (!dirty && !pending) return;
-    protectedSearch = location.search;
+    if (!dirty && !pending && !canReturn) return;
+    if (dirty || pending) protectedSearch = location.search;
     const href = location.href;
     const state = history.state;
     const navigation = (window as { navigation?: { currentEntry?: { index: number } } }).navigation;
     const index = navigation?.currentEntry?.index ?? readEntry().depth;
-    const check = () => !pending && window.confirm('本页有未保存的修改。确定放弃并离开？');
-    canLeave = check;
+    const check = () => !pending && (!dirty || window.confirm('本页有未保存的修改。确定放弃并离开？'));
+    if (dirty || pending) canLeave = check;
     const unload = (event: BeforeUnloadEvent) => {
+      if (!dirty && !pending) return;
       event.preventDefault();
       event.returnValue = true;
     };
@@ -66,6 +69,24 @@ export function useWorkspaceLeaveGuard(dirty: boolean, pending: boolean) {
       const a = event.target instanceof Element && event.target.closest('a');
       // Account tabs already use write(). Global links can also leave the editor on the same path.
       if (!a || a.target === '_blank' || a.origin !== location.origin || a.hasAttribute('data-workspace-link')) return;
+      if (!pending && a.pathname === '/app/library' && canReturn) {
+        if (!dirty) {
+          remember();
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        if (!window.confirm('在当前标签页暂存修改并前往资料库？返回后仍需保存稿件。')) return;
+        if (!remember()) {
+          window.alert('无法暂存修改，请先保存稿件再前往资料库。');
+          return;
+        }
+        // Force a fresh permission and canvas read on return, even with a cached Next route.
+        window.removeEventListener('beforeunload', unload);
+        window.location.assign(a.href);
+        return;
+      }
+      if (!dirty && !pending) return;
       if (a.pathname === location.pathname) {
         if (a.search === location.search) return;
         event.preventDefault();
@@ -77,8 +98,10 @@ export function useWorkspaceLeaveGuard(dirty: boolean, pending: boolean) {
         event.stopPropagation();
       }
     };
-    window.addEventListener('beforeunload', unload);
-    window.addEventListener('popstate', pop, true);
+    if (dirty || pending) {
+      window.addEventListener('beforeunload', unload);
+      window.addEventListener('popstate', pop, true);
+    }
     document.addEventListener('click', link, true);
     return () => {
       protectedSearch = undefined;
@@ -87,7 +110,7 @@ export function useWorkspaceLeaveGuard(dirty: boolean, pending: boolean) {
       window.removeEventListener('popstate', pop, true);
       document.removeEventListener('click', link, true);
     };
-  }, [dirty, pending]);
+  }, [dirty, pending, canReturn]);
 
   // Switching to a derived work can replace the editor without changing the address.
   return (next: () => void) => {

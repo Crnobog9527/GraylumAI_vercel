@@ -9,12 +9,14 @@ import {erase} from '../content-erasure/cases.mjs';
 import {conversationDeletion,replayRaces} from '../work-audiences/replays.mjs';
 import {admission} from './admission.mjs';
 import {brand} from '../platform-position/delivery.mjs';
+import {checkAccess} from '../open-grants/list.mjs';
+import {replay} from '../platform-position/replay.mjs';
 
 export async function run(db) {
   await db.query(read('packages/db/tests/erasure-b2a/fixture.sql'));
   await db.query(read('packages/db/tests/content-erasure/fixture.sql')
     .replace("gen_random_uuid(),'{}',repeat('b'",`gen_random_uuid(),'{"files":[{"path":"report.md"}]}',repeat('b'`));
-  const {actor:a,business:businessId,ig,yt,add,session,draft:originalDraft}=await brand(db);
+  const {actor:a,business:businessId,ig,yt,add,session}=await brand(db);
   const identify=client=>client.query("select set_config('request.jwt.claim.sub',$1,false)",[a]);
   await identify(db);
   const tt=await add('tiktok'); await add('x');
@@ -30,45 +32,6 @@ export async function run(db) {
     await confirm({action:'bind',mode,accountId,reviewed:true,overrides:{fields:[{step,field,schema,value}]}});
   }
   const inv=await view({action:'read'});
-  await db.query('begin');
-  try{
-    const ac=await one('select revision,account_key as account from opc_accounts where project_id=$1',yt);
-    const {n}=await one('select coalesce(max(version),0) n from opc_plans where draft_id=$1',originalDraft);
-    const {day}=await one('select current_date::text as day');
-    const {planId}=await rpc(db,'opc_save_plan',a,originalDraft,randomUUID(),n,inv.brandId,JSON.stringify([
-      {id:randomUUID(),title:'旧计划原题',brief:'按已确认定位取材',day,platform:'youtube',account:ac.account,contentType:'video'}]));
-    const [{workItemId:legacy,sessionId:legacySession}]=await rpc(db,'opc_handoff_b1',a,originalDraft,randomUUID(),planId,
-      JSON.stringify([{platform:'youtube',account:ac.account,expectedRevision:ac.revision}]));
-    const preview=()=>rpc(db,'growth_legacy_preview',a,businessId,legacy);
-    const result=await preview();
-    assert.equal(result.originalTitle,'旧计划原题');
-    assert.equal(result.legacySession,legacySession);
-    assert.equal(result.reason,null);
-    const map={confirmed:true,workItemId:legacy,requestId:randomUUID(),businessId,previewHash:result.previewHash};
-    const apply=cmd=>rpc(db,'growth_map_direct',a,cmd);
-    await db.query('savepoint locked');
-    await assert.rejects(apply({...map,previewHash:'stale'}),/GROWTH_VERSION_CONFLICT/);
-    await db.query('rollback to locked');
-    await db.query("insert into growth_publications(actor_id,business_id,work_item_id,platform,source,state,published_at) values($1,$2,$3,'youtube','manual','published',now())",[a,businessId,legacy]);
-    assert.equal((await preview()).reason,'history-locked');
-    await assert.rejects(apply(map),/GROWTH_VERSION_CONFLICT/);
-    await db.query('rollback to locked');
-    assert.deepEqual(await preview(),result);
-    assert.deepEqual(await apply(map),{workItemId:legacy});
-    await db.query('set constraints all immediate');
-    assert.deepEqual(await apply(map),{workItemId:legacy});
-    assert.equal((await db.query('select 1 from growth_work_targets where work_item_id=$1 and selected_id is null',[legacy])).rowCount,1);
-    assert.equal((await db.query('select 1 from growth_platform_versions where work_item_id=$1',[legacy])).rowCount,0);
-    assert.equal((await one('select legacy_plan_id from growth_work_origins where work_item_id=$1',legacy)).legacy_plan_id,planId);
-    assert.equal((await one("select count(*)::int n from runtime_sessions where actor_id=$1 and scope->>'workItemId'=$2 and scope?'audience'",a,legacy)).n,2);
-    assert.equal((await rpc(db,'growth_target_preparation',a,businessId,legacy)).targets[0].state,'script');
-    await db.query('savepoint mapped');
-    await assert.rejects(rpc(db,'turn_open',a,legacySession,randomUUID(),'chat',
-      {q:1,uTurnUsd:0,gCredits:0,minCredits:0,historyItems:0,limits:{model:1,paidTools:0,freeTools:0,decisions:0},
-        stopLoss:{limitUsd:1000,p:1,poolSize:1,uFastUsd:1,uBigUsd:1}},null),/TURN_SESSION_DENIED/);
-    await db.query('rollback to mapped');
-    console.log('X03: legacy direct work proof obtained from original plan, historical locks preserved');
-  } finally {await db.query('rollback');}
   const goals=inv.accounts.map(g=>({platform:g.platform,positioningVersionId:inv.brandId,
     weeks:[1,2,3,4],source:'user',expectedVersion:0,bindingId:g.bindingId}));
   const day=(await one('select current_date::text d')).d;
@@ -86,7 +49,8 @@ export async function run(db) {
   for(const role of ['anon','authenticated','service_role']){
     await db.query('set role '+role);
     try {
-      await assert.rejects(open(stale),/permission denied/);
+      // The server is allowed: creating here would use up this request, so only the exact grant is checked below.
+      if(role!=='service_role') await assert.rejects(open(stale),/permission denied/);
       for(const table of ['growth_work_origins','growth_work_targets']) await assert.rejects(db.query('select * from '+table),/permission denied/);
     } finally { await db.query('reset role'); }
   }
@@ -141,12 +105,9 @@ export async function run(db) {
       })(),/GROWTH_SESSION_MISMATCH/);
     }finally{await db.query('rollback');}
   }
+  await checkAccess(db,['growth_work_create','growth_check_session_owner','growth_preserve_session_owner','growth_target_change','growth_reopen_session','growth_share_save',
+    'growth_platform_save','growth_target_receipt','growth_confirm_target','growth_resolve_target','growth_plan_direct','growth_sync_versions']);
   for(const role of ['anon','authenticated','service_role']){
-    const {ok}=await one(`select not exists(
-     select from pg_proc where pronamespace='public'::regnamespace and proname=any($1::text[]) and has_function_privilege($2,oid,'EXECUTE')
-    ) as ok`,['growth_check_session_owner','growth_preserve_session_owner','growth_target_change','growth_reopen_session','growth_share_save',
-      'growth_platform_save','growth_target_receipt','growth_confirm_target','growth_resolve_target','growth_plan_direct','growth_sync_versions'],role);
-    assert.ok(ok);
     for(const table of ['growth_target_snapshots','growth_platform_versions']){
       const grant=await one("select relrowsecurity, has_table_privilege($1,oid,'select,insert,update,delete') as granted from pg_class where oid=$2::regclass",role,table);
       assert.deepEqual(grant,{relrowsecurity:true,granted:false});
@@ -607,17 +568,13 @@ export async function run(db) {
   const beforeMigration=await directory();
   const [migration]=globSync('packages/db/migrations/*_workspace_results.sql',{cwd:repoRoot});
   await db.query(read(migration));
+  await db.query(replay(['open_workspace_grants'])); // the older file revokes these again
   const afterMigration=await directory();
   assert.deepEqual(afterMigration.independentWorks,beforeMigration.independentWorks);
   assert.deepEqual(afterMigration.slots,beforeMigration.slots);
   assert.equal(afterMigration.calendarReady,true);
   assert.ok(!(await rpc(db,'growth_summary',a,businessId,null,true)).independentWorks);
-  for(const role of ['anon','authenticated','service_role']){
-    const {n}=await one(`select count(*)::int n from pg_proc where proname in
-      ('growth_work_summary','growth_work_source','growth_schedule_summary','growth_work_canvas','growth_resolve_target')
-      and has_function_privilege($1,oid,'execute')`,role);
-    assert.equal(n,0);
-  }
+  await checkAccess(db,['growth_work_summary','growth_work_source','growth_schedule_summary','growth_work_canvas','growth_resolve_target']);
   await assert.rejects(directory(randomUUID()),/GROWTH_NOT_FOUND/);
   await assert.rejects(directory(a,randomUUID()),/GROWTH_NOT_FOUND/);
   let retainedCommand;

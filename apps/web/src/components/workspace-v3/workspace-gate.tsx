@@ -12,6 +12,7 @@ import { viewFromSearch, type WorkspaceView } from './workspace-url';
 import { lastDefaultBusiness, rememberDefaultBusiness } from '@/lib/workspace-business';
 import { trpc } from '@/trpc/client';
 import { READ_RETRY, statusOf } from '@/trpc/read-retry';
+import { GoalTargetProvider } from './position-start/goal-target';
 import { useWorkspaceHistory } from './workspace-history';
 
 /**
@@ -19,6 +20,10 @@ import { useWorkspaceHistory } from './workspace-history';
  * Until it answers, only the empty frame every signed-in page starts with is shown.
  */
 export function WorkspaceGate() {
+  return <GoalTargetProvider><Gate /></GoalTargetProvider>;
+}
+
+function Gate() {
   const access = trpc.workspaceV3.access.useQuery(undefined, {
     ...READ_RETRY, refetchOnMount: 'always', refetchOnWindowFocus: 'always', refetchInterval: 60_000,
   });

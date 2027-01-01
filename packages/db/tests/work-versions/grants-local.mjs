@@ -4,6 +4,7 @@ import { randomUUID as id } from 'node:crypto';
 import { localDb, read } from '../runtime-view-perf/local-db.mjs';
 import { rpc } from '../erasure-b2a/cases.mjs';
 import { v2 } from './recovery-fixture.mjs';
+import { checkAccess } from '../open-grants/list.mjs';
 
 const env = await localDb();
 const db = env.client;
@@ -23,10 +24,7 @@ try {
   const scope = did => one('select * from library_item_scopes where actor_id=$1 and document_id=$2', a, did);
   const seed = async kind => (await one(`insert into library_documents(actor_id,request_id,kind,purpose,status,original_bytes)
     values($1,$2,$3,'authored','ready',100) returning id`, a, id(), kind)).id;
-  for (const role of ['service_role', 'anon', 'authenticated']) {
-    assert.equal((await one(`select count(*)::int n from pg_proc where proname like 'library_grant_%'
-      and has_function_privilege($1,oid,'execute')`, role)).n, 0);
-  }
+  await checkAccess(db, ['library_grant_page', 'library_grant_receipt', 'library_grant_write']);
   const spare = (await one("insert into opc_businesses(actor_id,name) values($1,'临时品牌') returning id",a)).id;
   const contested = {kind:'scope',businessId:spare,requestId:id(),id:await seed('image'),version:1,revision:0,mode:'shared',targets:{}};
   const peer = new db.constructor({connectionString:'postgres://postgres@'+env.address+'/perf'});

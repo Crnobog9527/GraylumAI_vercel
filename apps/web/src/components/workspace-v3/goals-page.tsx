@@ -1,6 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { CurrentPlan } from './positioning/current-plan';
-import { InterviewEntry } from './positioning/interview';
 import { PlatformCards, type PlatformCardsProps } from './platform-cards';
 import { PLATFORMS } from './platforms';
 import { formatNumber, monthRange, NO_DATA, scopeMonth, unreadPlatforms, type Total } from './summary-totals';
@@ -39,7 +38,6 @@ export function GoalsPage({ scope, live, ...cards }: PlatformCardsProps & { scop
       <section className={styles.placeholder}><h2>目标</h2>
         {live ? <CurrentPlan businessId={cards.brand.id} scope={scope} /> : <p>这一页还在制作。</p>}
       </section>
-      {cards.brand.id === 'sample-bakery' && (scope === 'all' || scope === 'instagram') && <InterviewEntry />}
       <div className={styles.compactOnly}>
         <section className={styles.placeholder}><h3>今日</h3><p>今天要做的事会放在这里，还在制作。</p></section>
         <PlatformCards scope={scope} {...cards} />

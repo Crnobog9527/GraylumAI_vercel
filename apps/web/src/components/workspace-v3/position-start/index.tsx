@@ -5,9 +5,11 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { trpc } from '@/trpc/client';
 import { useVerifiedRead } from '../directory-reads';
+import { GoalHandoff, handoffBinding, pendingHandoff } from '../coach/report';
 import { MentorStart, MentorDraft } from '../coach';
 import { useDelayedRefresh, useGoalReads } from '../account-reads';
 import { workspaceHistory } from '../workspace-history';
+import { useGoalTarget } from './goal-target';
 import { Draft } from './draft';
 import { PositionCanvas } from './canvas';
 import { editKey, usePositionEdits } from './edits';
@@ -20,6 +22,7 @@ type StartProps = { businessId?: string; recovery?: never } | { recovery: { canS
 function Create({ businessId, actor, created, recovery }: StartProps & { actor: string; created: (id: string, existing: boolean) => Promise<void> }) {
   // A recovery can create a different account. Only that path needs its own fresh grant.
   const { grant } = useGoalReads();
+  const { abandon } = useGoalTarget();
   const recoveryAccess = trpc.firstLoop.access.useQuery(undefined, { ...fresh, gcTime: 0, enabled: !!recovery });
   const access = recovery ? recoveryAccess : grant;
   const warm = useVerifiedRead('catalog') && !!businessId;
@@ -32,6 +35,7 @@ function Create({ businessId, actor, created, recovery }: StartProps & { actor: 
   const registration = simulation ? access.data?.simulationRegistration : catalog.data?.[0]?.id;
   const begin = async (existing: boolean) => {
     if (!actor || !registration || lock.current) return;
+    abandon();
     lock.current = true;
     setBusy(true);
     problemText('');
@@ -70,7 +74,7 @@ function Create({ businessId, actor, created, recovery }: StartProps & { actor: 
     {problem && <p role="alert">{problem}</p>}
   </section>;
   return <PositionCanvas current={1} simulation={simulation} nodes={[<div key="create">
-    <p>{simulation ? '填写并确认七项资料后，可预览模拟报告。' :
+    <p>{simulation ? '填写并确认七项资料后，可预览定位报告。' :
       '先填账号资料，保存为定位草稿。新报告生成暂未开放。'}不会调用模型或扣积分。</p>
     {registration && actor ? <div className={s.actions}>
       <button type="button" className={s.primary} disabled={busy} onClick={() => begin(false)}>
@@ -91,7 +95,7 @@ function Pilot({ actor, target, created, children }: {
   children: React.ReactNode;
 }) {
   const confirmation = trpc.opc.confirmStep.useMutation({ retry: false });
-  const access = trpc.firstLoop.coachAccess.useQuery(target, { ...fresh, gcTime: 0, refetchOnWindowFocus: false });
+  const access = trpc.firstLoop.coachAccess.useQuery(target, { ...fresh, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false });
   const delayed = useDelayedRefresh(access);
   if (access.isError && !delayed)
     return <button type="button" onClick={() => void access.refetch()}>重新核对访谈权限</button>;
@@ -103,12 +107,14 @@ function Pilot({ actor, target, created, children }: {
   if (!gate.bound || gate.bound.draftId !== target?.draftId || gate.bound.businessId !== target.businessId)
     return <p>这份访谈已不可用。</p>;
   const { businessId, draftId, projectId, sessionId, roundId } = gate.bound;
-  return <MentorDraft confirm={confirmation.mutateAsync} identity={{ actor, businessId, draftId, projectId, sessionId, roundId }} />;
+  return <MentorDraft minimum={gate.minimum} stepIds={gate.stepIds} initial={gate.stepId} confirm={confirmation.mutateAsync}
+    identity={{ actor, businessId, draftId, projectId, sessionId, roundId }} />;
 }
 
 function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof useGoalReads>, 'brands' | 'profile'> }) {
   const { businessId, recovery } = props;
   const { brands: list, profile } = reads;
+  const { abandon } = useGoalTarget();
   const { edits, confirmations, selections, selectDraft } = usePositionEdits();
   const [existingId, setExistingId] = useState('');
   const [dirty, setDirty] = useState(false);
@@ -132,6 +138,16 @@ function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof
   if (list.isError && !delayList) return <p role="alert">暂时无法读取定位记录。
     <button onClick={() => void list.refetch()}>重试</button></p>;
   if (!list.isFetchedAfterMount || (key && resume?.key !== key)) return <p role="status">正在查找定位记录…</p>;
+  if (!recovery && typeof window !== 'undefined' && window.location.hostname === '127.0.0.1') {
+    const pendingReport = pendingHandoff(actor);
+    if (pendingReport) for (const brand of list.data ?? []) {
+      if (brand.isArchived || !brand.currentSourceVersionId || (businessId && businessId !== brand.businessId)) continue;
+      for (const draft of brand.drafts) {
+        const id = { ...draft, actor, businessId: brand.businessId };
+        if (pendingReport === handoffBinding(id)) return <GoalHandoff id={id} />;
+      }
+    }
+  }
   const businesses = list.data?.filter(b => !b.isArchived && (businessId ? b.businessId === businessId : !b.currentSourceVersionId)) ?? [];
   const choices = businesses.flatMap(brand => brand.drafts.map((draft, i) => ({
     ...draft, businessId: brand.businessId, name: brand.name + (brand.drafts.length > 1 ? ' · 定位 ' + (i + 1) : ''),
@@ -164,7 +180,7 @@ function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof
     <header>
       <h2>梳理账号定位</h2><small>回答右边的问题，左边会自动填好</small>
       {chosen && !recovery && <select aria-label="选择定位记录" disabled={dirty || !!pending} value={chosen.draftId}
-        onChange={e => selectDraft(scope, e.target.value)}>
+        onChange={e => { abandon(); selectDraft(scope, e.target.value); }}>
         {choices.map((draft, index) => <option key={draft.draftId} value={draft.draftId}>{index + 1} · {draft.name}</option>)}
       </select>}
     </header>

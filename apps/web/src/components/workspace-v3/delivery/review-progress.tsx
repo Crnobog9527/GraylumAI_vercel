@@ -105,9 +105,9 @@ function NextAction({ page, scope, practice }: { page: LoopPageProps; scope: Pla
   const unnamed = sample && 'nameUnavailable' in sample.source;
   const choice = issue ?? (readOnly ? undefined : missed) ?? published ?? upcoming;
   if (sample) return <>
-    <p>{unnamed ? '打开这条模拟作品' : <>打开模拟作品「{slotName(sample.source)}」</>}，查看下一条的练习建议。</p>
+    <p>{unnamed ? '打开这条作品' : <>打开作品「{slotName(sample.source)}」</>}，查看下一条的复盘建议。</p>
     <button type="button" data-review-slot={sample.source.id} data-review-practice=""
-      onClick={() => open('review', sample.source.id, sample.pub.platform)}>查看练习建议</button>
+      onClick={() => open('review', sample.source.id, sample.pub.platform)}>查看复盘建议</button>
   </>;
   if (!choice) return <p>先核对发布计划，等作品有了真实数据再判断。</p>;
   const { slot, platform, status } = choice;
@@ -154,7 +154,7 @@ export function ReviewProgress({ page, scope, next }: { page: LoopPageProps; sco
       <li key={name} data-state={done ? 'done' : i === 4 ? 'waiting' : 'open'}><small>{name}</small><b>{text}</b></li>)}</ol>
     <header>
       <small>{scope === 'all' ? '全平台' : PLATFORMS[scope].name} · {phase[0]} · {phase[1]}</small>
-      <h2>{practiced ? '还没有真实数据，先练一次怎么改下一条' : conclusions.join('。') ||
+      <h2>{practiced ? '模拟' : conclusions.join('。') ||
         (total ? '按计划继续做，等数据齐了再判断' : '先安排一条作品')}</h2>
       {!!simulated && <p>已模拟 {simulated} 条，不计入发布和目标实绩。</p>}
     </header>

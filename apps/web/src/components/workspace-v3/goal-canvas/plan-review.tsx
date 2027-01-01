@@ -9,6 +9,7 @@ import {
 import { displayDate } from '../display-date';
 import { MonthGrid } from '../positioning/month-grid';
 import { PlanDiff, ReminderDiff } from './plan-diff';
+import { MonthReplan } from './month-replan';
 import { PlanEditor } from './plan-editor';
 import { activeGoal, editable, fillGaps, project, reason, title, type Row } from './plan-proposal';
 import s from './plan-review.module.css';
@@ -24,7 +25,7 @@ type Props = {
     receipt: (requestId: string) => Promise<unknown>;
   };
 };
-type Prepared = { view: PlanReview; command: PlanConfirmation; omitted: string[] };
+type Prepared = { option?: string; view: PlanReview; command: PlanConfirmation; omitted: string[] };
 const saved = '已保存，请查看最新安排。';
 const errors: Record<string, string> = {
   GROWTH_ALREADY_UNDONE: '这次调整已经撤销。',
@@ -155,7 +156,7 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
   const initialRead = useEffectEvent(refresh);
   useEffect(() => { void initialRead(); }, []);
   useEffect(() => { if (!busy) panel.current?.focus(); }, [editor, prepared, pending, busy]);
-  function preview(intent: PlanIntent, omitted: string[] = []) {
+  function preview(intent: PlanIntent, omitted: string[] = [], option?: string) {
     return run(async () => {
       const input = planIntent.parse(intent);
       const view = planReview.parse(await api.review(input));
@@ -166,16 +167,19 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
       if (direct && (direct.workId !== view.reminder?.workId || direct.reminderOn !== view.reminder.before)) throw conflict();
       const command = planConfirmation.parse({ ...input, requestId: crypto.randomUUID(),
         previewHash: view.previewHash, trialIds: view.trials.map(t => t.id) });
-      show({ view, command, omitted });
+      if (option && 'changes' in input && (input.changes.length !== view.changes.length ||
+        input.changes.some(c => !view.changes.some(r => r.slotId === c.slotId && !r.remove && !r.workId &&
+          (c.op === 'skip' ? r.state === 'skipped' : 'slot' in c && r.state === 'open' && c.slot.plannedOn === r.plannedOn))))) throw conflict();
+      show({ view, command, omitted, option });
     });
   }
-  function batch(changes: PlanChange[], omitted?: string[]) {
+  function batch(changes: PlanChange[], omitted?: string[], option?: string) {
     if (!calendar) return;
     const { stageId, planRevision, revision } = calendar;
     const group = [...queued, ...changes];
     if (group.length > 100) return tell('一次最多调整 100 条。请先确认这一组。');
     if (new Set(group.map(c => c.slotId)).size !== group.length) return tell('这条已经加入本组，请先移除再调整。');
-    return preview({ businessId, stageId, revision, planRevision, changes: group }, omitted);
+    return preview({ businessId, stageId, revision, planRevision, changes: group }, omitted, option);
   }
   function save({ command }: Prepared) {
     return run(async () => {
@@ -188,7 +192,7 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
       try { result = await api.confirm(command); }
       catch (e) {
         const code = e instanceof Error ? e.message : '';
-        if (code === 'GROWTH_VERSION_CONFLICT' && (editor || direct || queued.length) && !('undoOf' in command)) {
+        if (code === 'GROWTH_VERSION_CONFLICT' && (prepared?.option || editor || direct || queued.length) && !('undoOf' in command)) {
           show(undefined);
           forget(requestId);
           throw e;
@@ -238,12 +242,13 @@ function Session({ scope, api, storageKey }: Props & { storageKey: string }) {
       </p>}
       {pending && missing && <button onClick={() => run(() => recover(pending, true))}>返回查看最新安排</button>}
       {!pending && prepared && view && <div className={s.editor}>
+        {prepared.option && <h3>整月重排 · {prepared.option}</h3>}
         {calendar && <PlanDiff base={calendar} view={view} omitted={prepared.omitted} />}
         {view.reminder && 'workId' in scope &&
           <ReminderDiff name={scope.name} reminder={view.reminder} today={view.today} zone={view.zone} />}
         <footer>
           <button onClick={() => { show(undefined); tell(''); }}>返回</button>
-          {group && !prepared.omitted.length && group.length > queued.length && group.length < 100 &&
+          {group && !prepared.option && !prepared.omitted.length && group.length > queued.length && group.length < 100 &&
             <button onClick={() => { queue(group); edit(undefined); show(undefined); }}>加入本组，继续调整</button>}
           <button className={s.primary} onClick={() => save(prepared)}>{view.undoOf ? '确认撤销' : '确认调整'}</button>
         </footer>
@@ -282,7 +287,7 @@ function DirectReminder({ name, direct, preview }: {
 
 function Calendar({ base, edit, batch, queued, remove }: {
   queued: PlanChange[]; remove: (id: string) => void;
-  base: PlanCalendar; edit: (row: Row | 'add') => void; batch: (c: PlanChange[], omitted?: string[]) => void;
+  base: PlanCalendar; edit: (row: Row | 'add') => void; batch: (c: PlanChange[], omitted?: string[], option?: string) => void;
 }) {
   const active = base.slots.filter(r => r.state === 'open' || r.state === 'taken');
   const skipped = base.slots.filter(r => r.state === 'skipped');
@@ -307,6 +312,7 @@ function Calendar({ base, edit, batch, queued, remove }: {
         <button disabled={choices.length > 100} onClick={() => batch(choices, omitted)}>补排逾期的 {choices.length} 条</button>}
       {!ended && <button disabled={full || !base.goals.some(activeGoal)} className={s.primary} onClick={() => edit('add')}>加题</button>}
     </div>
+    {!ended && !queued.length && active.some(editable) && <MonthReplan base={base} preview={batch} />}
     {ended && <p>这段计划已经结束。</p>}
     {!base.goals.some(activeGoal) && <p>请先核对平台定位和目标，再加题。</p>}
     {full && <p>本阶段已满 200 条。</p>}

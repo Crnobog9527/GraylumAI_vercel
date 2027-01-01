@@ -11,6 +11,7 @@ export interface BenchmarkRow {
   platform: SocialPlatform;
   account: string;
   displayName?: string;
+  postsAnalyzed?: number;
   category: BenchmarkCategory | null;
   qualified: boolean;
   metrics: Pick<AccountMetrics, "followers" | "medianViews" | "engagementRate" | "postsPerWeek" | "lastPublishedAt">;
