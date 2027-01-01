@@ -1,6 +1,6 @@
 'use client';
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { lazy, Suspense, useContext, useEffect, useRef } from 'react';
+import { lazy, Suspense, useContext, useEffect, useRef, useState } from 'react';
 import { independentRows } from './writing/directory-model';
 import Link from 'next/link';
 import { Wallet } from 'lucide-react';
@@ -28,6 +28,7 @@ import { GoalCanvas } from './goal-canvas';
 import { DayContext, DayProvider } from './goal-canvas/today';
 import type { LoopPageProps } from './loop-page';
 import { PageBody } from './page-body';
+import type { DayTask } from '@repo/api/src/shared/growth/dayTasks';
 import type { GrowthSummary } from '@repo/api/src/shared/growth';
 import type { PlatformId, PlatformScope, WorkspaceSummary } from './workspace-types';
 import { useWorkspaceHistory, workspaceHistory } from './workspace-history';
@@ -163,9 +164,17 @@ function AccountArea({ view, origin, facts, paid, retryNames, notice, preview, c
     && (platform === 'all' || row.platforms.includes(platform)));
   // A target added after starting a work can be absent from the original plan.
   // Only resolve it from this actor's current task. Never insert it into the calendar or the rail.
-  const item = tasks && selected && !direct && !planned && !tasks.stale && (dayView || detailPage) && tasks.data?.tasks.find(t =>
+  const current = tasks && selected && !direct && !planned && !tasks.stale && (dayView || detailPage) && tasks.data?.tasks.find(t =>
     t.workId && (publicationId === undefined || publicationId === t.publicationId)
     && (t.slotId ?? 'work-' + t.workId) === selected && (platform === 'all' || t.platforms.includes(platform)));
+  // The day provider is keyed by actor, brand and access. Keep only the open draft's link
+  // across a temporary failure, never the list or a shortcut for a later visit.
+  const [draft, setDraft] = useState<{ search: string; task: DayTask }>();
+  const editing = dayView === 'draft' && sameBrand && !direct && !planned;
+  const item = current || (editing && tasks?.interrupted && draft?.search === search ? draft.task : undefined);
+  if (editing && item) {
+    if (draft?.search !== search || draft.task !== item) setDraft({ search, task: item });
+  } else if (draft) setDraft(undefined);
   const fallback = item && selected && facts ? { id: selected, workItemId: item.workId, title: item.label,
     legacy: item.workId && facts.legacyWorks?.includes(item.workId) ? true as const : undefined,
     platforms: item.platforms, plannedOn: facts.today, state: 'taken' as const, revision: 1, direction: null } : undefined;

@@ -6,6 +6,7 @@ import { AlertCircle, ArrowUpRight, Check, RotateCw } from 'lucide-react';
 import {
   dayCommand, readDayList, dayReceipt, routeProgress, type DayCommand, type DayList, type DayTask,
 } from '@repo/api/src/shared/growth/dayTasks';
+import { temporaryFailure } from '../account-reads';
 import type { LoopPageProps } from '../loop-page';
 import type { PlatformScope } from '../workspace-types';
 import { PlatformIcon } from '../platform-icon';
@@ -46,10 +47,11 @@ export function Today(props: Props) {
 
 type Input = Pick<Props, 'actorId' | 'businessId' | 'readOnly' | 'api'> & { refresh?: number };
 function useTasks({ actorId, businessId, readOnly, api, refresh }: Input) {
-  const [data, setData] = useState<DayList>();
+  const [{ data, stale, interrupted }, setList] = useState<{
+    data?: DayList; stale: boolean; interrupted: boolean;
+  }>({ stale: false, interrupted: false });
   const [busy, setBusy] = useState(true);
   const [unconfirmed, setUnconfirmed] = useState(false);
-  const [stale, setStale] = useState(false);
   const [message, setMessage] = useState('');
   const request = useRef<string | null>(null);
   const lock = useRef(false);
@@ -81,19 +83,19 @@ function useTasks({ actorId, businessId, readOnly, api, refresh }: Input) {
     };
     let snapshot: DayList | undefined;
     let writing = false;
+    const accept = (data: DayList) => setList({ data, stale: false, interrupted: false });
     try {
       const before = edit && data ? data : await load();
       if (!mounted.current) return;
       snapshot = before;
-      setStale(false);
       if (viewLatest) {
         remember(null);
         setMessage('已重新读取清单。上次操作结果未知，请以最新记录为准。');
-        setData(before);
+        accept(before);
         return;
       }
       if (readOnly) {
-        setData(before);
+        accept(before);
         return;
       }
       if (request.current) {
@@ -103,7 +105,7 @@ function useTasks({ actorId, businessId, readOnly, api, refresh }: Input) {
         const result = await service.receipt(sync ? request.current.slice(5) : request.current);
         if (!mounted.current) return;
         if (!result && !sync) {
-          setData(before);
+          accept(before);
           setUnconfirmed(true);
           setMessage('还没查到这次操作的结果，请稍后再核对。');
           return;
@@ -126,7 +128,7 @@ function useTasks({ actorId, businessId, readOnly, api, refresh }: Input) {
         remember(null);
       }
       const after = await load();
-      if (mounted.current) setData(after);
+      if (mounted.current) accept(after);
     } catch (error) {
       if (!mounted.current) return;
       const refused = error instanceof Error && (
@@ -134,11 +136,11 @@ function useTasks({ actorId, businessId, readOnly, api, refresh }: Input) {
         || error.message === 'REPORT_MEMBERSHIP_REQUIRED'
       );
       if (refused) remember(null);
+      const interrupted = !refused && temporaryFailure(error) && !(error instanceof Error && error.message === 'scope');
       // Keep a readable snapshot if sync failed. Never reuse it on a denied read or revoked source.
       const keep = writing && snapshot && (request.current || (error instanceof Error &&
         ['GROWTH_VERSION_CONFLICT', 'GROWTH_MEMBERSHIP_REQUIRED', 'REPORT_MEMBERSHIP_REQUIRED'].includes(error.message)));
-      setStale(!!keep);
-      setData(keep ? snapshot : undefined);
+      setList({ data: keep ? snapshot : undefined, stale: !!keep, interrupted });
       setMessage(request.current ? '这次操作的结果还没确认，请先核对。'
         : keep ? '暂时无法同步，当前清单只读，请刷新。' : '任务已变化或暂时无法读取，请刷新。');
     } finally {
@@ -158,7 +160,7 @@ function useTasks({ actorId, businessId, readOnly, api, refresh }: Input) {
     return () => { mounted.current = false; };
     // Actor, brand and write access remount this view. Platform changes only filter the full list.
   }, [key, refresh]);
-  return { data, busy, message, stale, unconfirmed, pending: !!request.current, update };
+  return { data, busy, message, stale, interrupted, unconfirmed, pending: !!request.current, update };
 }
 
 export const DayContext = createContext<ReturnType<typeof useTasks> | null>(null);
