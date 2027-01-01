@@ -85,8 +85,7 @@ export function reviewAdvice(input: AdviceInput): Advice[] {
   const strong = enough && !weak.length && comparable.some(f => f.value > 0 && f.value >= HIGH * f.median!);
   const available = order.filter(k => (k !== 'title' || platform === 'youtube') && (k !== 'cover' || platform !== 'x')
     && changes[k].some(text => !tried.has(text)));
-  if (!available.length && !out.some(x => x.variable)) {
-    out.length = 0;
+  if (!available.length && !out.length) {
     note('7', exhausted);
     return out;
   }

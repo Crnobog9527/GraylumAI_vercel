@@ -60,3 +60,15 @@ it('prioritizes a weak opening, reserves the old choices and keeps explanations 
   expect(first({ day7, hasShot: true, handbook: true }).hint).toBeUndefined();
   expect(first({}).facts).toEqual([]);
 });
+
+it('keeps the observation period first and never offers exhausted weak parts', () => {
+  expect(first({ mature: false, tried: Object.values(changes).flat() })).toMatchObject({ rule: '4', variable: null });
+  for (let bits = 0; bits < 64; bits++) {
+    const tried = [changes.opening, changes.ending, changes.format].flatMap((texts, i) => bits & (1 << i) ? [...texts] : []);
+    const day7 = ['views', 'engage_rate', 'comment_rate'].map((name, i) => fact(name, bits & (8 << i) ? 50 : 100));
+    const items = reviewAdvice({ ...base, day7, tried });
+    for (const item of items) expect(tried).not.toContain(item.change);
+    if ((bits & 24) === 24 && !(bits & 1)) expect(items[0]?.variable).toBe('opening');
+    if ((bits & 63) === 63) expect(items[0]).toMatchObject({ variable: null, reason: '偏低的这几处都试过了' });
+  }
+});

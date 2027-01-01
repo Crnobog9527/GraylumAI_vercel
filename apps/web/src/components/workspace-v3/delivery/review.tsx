@@ -57,7 +57,7 @@ function ReviewPage(props: LoopPageProps & { results?: readonly ReviewResult[]; 
   const selected = works.find(row => row.id === slotId);
   const matches = sources.filter(row => row.source.id === slotId);
   const active = matches.length === 1 ? matches[0] : undefined;
-  const result = active && resultFor(active.pub);
+  const latest = active && resultFor(active.pub);
   const prior = active && priorDecision(facts, active.pub);
   const rows = works.flatMap(source => source.platforms.filter(p => scope === 'all' || p === scope)
     .map(platform => {
@@ -71,11 +71,13 @@ function ReviewPage(props: LoopPageProps & { results?: readonly ReviewResult[]; 
         .filter(p => p.platform === platform && p.status === 'published') : undefined;
       return { source, platform, status, practice, scheduled, live, posts, current: live && resultFor(live) };
     }));
-  const [lockedKey, lock] = useState<string>();
+  const [locked, lock] = useState<{ key: string; result?: ReviewResult }>();
   const key = [slotId, active?.pub.id, active?.pub.revision, prior?.id, prior?.revision, prior?.state].join(':');
   // A refreshed decision can replace the dialog contents before the old request settles.
-  const saving = lockedKey === key;
-  const setSaving = (busy: boolean) => lock(current => busy ? key : current === key ? undefined : current);
+  const saving = locked?.key === key;
+  // Keep the retry command mounted even if the write response and the follow-up read both fail.
+  const result = saving ? locked.result : latest;
+  const setSaving = (busy: boolean) => lock(current => busy ? { key, result } : current?.key === key ? undefined : current);
   const [screen, show] = useState({ key, step: 'card' as Step });
   if (screen.key !== key) show({ key, step: 'card' });
   const pickingEmpty = screen.step === 'pick' && active && !nextSlots(facts, active.pub).length;
@@ -252,7 +254,7 @@ function Suggestion({ publicationId, step, go, result, refresh, pub, source, fac
   const destinationName = destination ? slotName(destination) : '暂无可用安排';
   const basis = active?.variable === null ? <p>{active.reason}</p> : <>
     <h3><Sparkles aria-hidden="true" size={16} />下一条，我建议只试一处</h3>
-    <strong>{variable === 'direction' ? (active?.key === 'direction-1' ? '按计划换一个例子' : '按计划换方向')
+    <strong>{variable === 'direction' ? (advice.startsWith('按计划换一个例子') ? '按计划换一个例子' : '按计划换方向')
       : result && label ? '可以试试改' + label : label ? '先改' + label : '下一条只改一处'}，其他部分照旧</strong>
     <div className={s.comparison}>
       <div>

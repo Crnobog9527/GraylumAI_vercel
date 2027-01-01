@@ -24,6 +24,8 @@ const fixture = `
   let offered, persisted;
   trpc.growth.reviewResults = { useQuery: ({ publicationIds }) => {
     if (!scenario) return answer(null);
+    if (args.has('offline') && log.includes('refetch') && !persisted)
+      return { data:undefined, isFetchedAfterMount:true, isError:true, refetch:async () => log.push('refetch') };
     const both = extra && publicationIds.length === 2 && publicationIds.includes('${id(30)}');
     if (!publicationIds.includes('${id(6)}') || (!both && publicationIds.length !== 1)) throw Error('Wrong publication');
     window.reviewIds = publicationIds;
@@ -123,6 +125,7 @@ const fixture = `
       item.content[0] = { ...item.content[0], version: 4, id: '${id(10)}', body: '另一个窗口刚保存的新稿' };
       throw new Error('GROWTH_VERSION_CONFLICT');
     }
+    if (args.has('offline') && !log.includes('refetch')) throw new Error('response lost');
     if (args.has('commit')) {
       const state = cmd.result?.kind || cmd.decision;
       if (cmd.adviceKey) {
@@ -955,6 +958,29 @@ it('desktop advice retains saved evidence and never substitutes a draft-incompat
     await button('确认采纳').click();
     expect(await page.evaluate('window.deliveryLog.find(x=>typeof x==="object")'))
       .toMatchObject({ variable: 'ending', metric: 'comments', target: { id: id(14) } });
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);
+
+it('desktop advice preserves a decision when both save response and refetch are lost', async () => {
+  const { page, close, errors } = await openTab(browser, html, { width: 1440, height: 900, summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(5000);
+    const url = ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&real&scenario=full&advice&slot=' + id(5);
+    const dialog = page.getByRole('dialog');
+    const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+    await page.goto(url + '&offline&commit');
+    await button('下一条就试它').click();
+    await button('确认采纳').click();
+    await browserExpect(button('重试同一决定')).toBeEnabled();
+    await browserExpect(dialog).toContainText('互动率 2%，以往 5 条的中位数 5%');
+    await button('重试同一决定').click();
+    await browserExpect(dialog).toContainText('已采纳');
+    await browserExpect(dialog).toContainText('互动率 2%，以往 5 条的中位数 5%');
+    const saves = await page.evaluate<unknown[]>('window.deliveryLog.filter(x=>typeof x==="object")');
+    expect(saves).toHaveLength(2);
+    expect(saves[0]).toHaveProperty('requestId');
+    expect(saves[1]).toEqual(saves[0]);
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 30000);
