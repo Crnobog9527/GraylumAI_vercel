@@ -101,7 +101,9 @@ BEGIN
    affected:=c.withdrawn;
    FOR t IN SELECT v FROM jsonb_array_elements(ctx->'trials') v WHERE (v->>'id')::uuid=ANY(affected) LOOP
     r:=targets->(t->>'slot');
-    IF (t->>'state'='withdrawn' AND t->'published'='true' AND (t->'lessonLive'='true' OR (t->>'variable'='direction' AND t->'lesson'='null'::jsonb)) AND t->'executed'='false'
+    IF (t->>'state'='withdrawn' AND t->'published'='true' AND t->'executed'='false'
+      AND (t->'lessonLive'='true' OR (t->'lesson'='null'::jsonb AND (t->>'variable'='direction' OR EXISTS(
+        SELECT FROM growth_publications gp WHERE gp.id=(t->>'publication')::uuid AND gp.actor_id=a AND gp.business_id=b AND gp.simulated))))
       AND r->>'state'='open' AND r->'platforms'?(t->>'platform') AND t->'work'=r->'work_item_id'
       AND t->>'sourceWork' IS DISTINCT FROM r->>'work_item_id'
       AND EXISTS(SELECT FROM jsonb_array_elements(prior->'trials') v WHERE v->'id'=t->'id' AND v->>'state'='accepted'

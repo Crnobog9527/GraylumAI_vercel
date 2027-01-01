@@ -21,6 +21,42 @@ const bulk = `WITH w AS MATERIALIZED (SELECT n,growth_test.work($1,$2,$3,'work '
  SELECT $1,$7,w.id,k.platform,k.connection,p.id,'manual','published',p.posted_at,p.post_url
  FROM w CROSS JOIN k JOIN p ON p.platform_post_id='scale_'||k.platform||w.n`;
 
+// One account, two thousand posts. Read the five day-seven metrics for the largest allowed batch.
+async function measureAdvice(c, m) {
+  const connection = m.connections.instagram;
+  await c.query(`INSERT INTO social_posts(actor_id,connection_id,source,platform_post_id,posted_at)
+    SELECT $1,$2,'postforme','peer_'||i,now()-(400+i)*interval '1 day' FROM generate_series(1,1000) i`, [m.a, connection]);
+  await c.query(`INSERT INTO social_post_facts(post_id,actor_id,connection_id,business_id,platform,posted_at,day7_on,day7)
+    SELECT id,actor_id,connection_id,$2,'instagram',posted_at,(posted_at AT TIME ZONE 'UTC')::date+7,
+      jsonb_build_object('views',100+row_number() OVER (ORDER BY posted_at,id),'likes',6,'comments',2,'shares',1,'saves',1)
+    FROM social_posts WHERE connection_id=$1 AND posted_at<=now()-interval '7 days'`, [connection,m.business]);
+  await c.query('ANALYZE social_posts,social_post_facts,growth_publications');
+  const batch = await c.query(`SELECT id FROM growth_publications WHERE connection_id=$1 AND published_at<=now()-interval '7 days'
+    ORDER BY published_at DESC,id LIMIT 200`, [connection]);
+  assert.equal(batch.rowCount, 200);
+  for (const size of [1, 30, 200]) {
+    const ids = batch.rows.slice(0, size).map(row => row.id);
+    const read = async () => (await c.query('SELECT growth_review_results($1,$2,$3,true) v', [m.a,m.business,ids])).rows[0].v;
+    const legacy = async () => (await c.query('SELECT growth_review_results($1,$2,$3) v', [m.a,m.business,ids])).rows[0].v;
+    await legacy();
+    const start = performance.now();
+    const original = await legacy();
+    const legacyMs = Math.round(performance.now()-start);
+    const first = await read();
+    const from = performance.now();
+    const rows = await read();
+    const ms = Math.round(performance.now()-from);
+    assert.equal(rows.length, size);
+    assert.deepEqual(rows, first);
+    assert.ok(rows.every(row => row.dayFacts.length === 5 && row.dayFacts.every(f => f.count >= 1000)));
+    const byId = new Map(rows.map(row => [row.id,row]));
+    for (const row of original) {
+      for (const key of Object.keys(row)) assert.deepEqual(byId.get(row.id)[key],row[key]);
+    }
+    console.log('Advice read, 2000 posts, publications:',size,'legacy ms:',legacyMs,'with advice ms:',ms);
+  }
+}
+
 try {
   await db.client.query(growthSql());
   const { c, member, goals, today, run } = await tools(db);
@@ -44,6 +80,7 @@ try {
     const row = { works, coldP95: p95(cold), warmP95: p95(warm), bytes: JSON.stringify(out).length, publications: out.publications.length,
       days: out.days.length, pageMs: page['Execution Time'], pageBuffers: page.Plan['Shared Hit Blocks'] };
     report.reads.push(row);
+    if (works === 1000) await measureAdvice(c, m);
     assert.equal(row.publications, Math.min(200, works * 4));
     assert.ok(out.days.every(day => day.unread === 0 && day.value > 0));
     assert.ok(row.coldP95 <= 500 && row.warmP95 <= 500, `${works} works: p95 ${row.coldP95} / ${row.warmP95} ms`);

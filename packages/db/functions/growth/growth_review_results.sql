@@ -108,6 +108,11 @@ BEGIN
  ), canonical AS (
   SELECT DISTINCT ON(connection_id,platform_post_id) * FROM eligible
   ORDER BY connection_id,platform_post_id,source='manual',updated_at DESC,id
+ ), requested_links AS MATERIALIZED (
+  -- Resolve only requested publications before matching by link, not every canonical post against the entire account.
+  SELECT g.*,o.link FROM requested g
+   LEFT JOIN eligible e ON e.id=g.post_id AND e.connection_id=g.connection_id AND e.platform=g.platform
+   LEFT JOIN canonical o ON o.connection_id=e.connection_id AND o.platform_post_id=e.platform_post_id
  ), posts AS (
   SELECT DISTINCT ON(connection_id,link) * FROM canonical ORDER BY connection_id,link,source='manual',updated_at DESC,id
  ), raw AS (
@@ -127,35 +132,47 @@ BEGIN
    CASE platform WHEN 'x' THEN coalesce(m->'public_metrics.bookmark_count',m->'saves')
     WHEN 'instagram' THEN coalesce(m->'saved',m->'saves') ELSE m->'saves' END saves
   FROM raw
- ), numbers AS (
+ ), numbers AS MATERIALIZED (
   SELECT id,connection_id,posted_at,source,platform,reach::numeric n,
    CASE WHEN jsonb_typeof(likes)='number' AND likes>='0'::jsonb THEN likes::numeric END l,
    CASE WHEN jsonb_typeof(comments)='number' AND comments>='0'::jsonb THEN comments::numeric END c,
    CASE WHEN jsonb_typeof(shares)='number' AND shares>='0'::jsonb THEN shares::numeric END s,
    CASE WHEN jsonb_typeof(saves)='number' AND saves>='0'::jsonb THEN saves::numeric END saved
   FROM normalized WHERE jsonb_typeof(reach)='number' AND reach>='0'::jsonb
- ), measures AS (
-  SELECT x.id,x.connection_id,x.posted_at,x.source,k,val,(saved IS NOT NULL) has_saves
-  FROM numbers x CROSS JOIN LATERAL (VALUES
-   (CASE WHEN platform='x' THEN 'impressions' ELSE 'views' END,n),
-   ('engage_rate',(l+c+s+coalesce(saved,0))/nullif(n,0)),('comment_rate',c/nullif(n,0)),
-   ('share_rate',s/nullif(n,0)),('save_rate',saved/nullif(n,0))) z(k,val) WHERE val IS NOT NULL
+ ), rates AS MATERIALIZED (
+  SELECT id,connection_id,posted_at,source,platform,n,(saved IS NOT NULL) has_saves,
+    (l+c+s+coalesce(saved,0))/nullif(n,0) engagement,c/nullif(n,0) comments,
+    s/nullif(n,0) shares,saved/nullif(n,0) saves
+  FROM numbers
+ ), peers AS MATERIALIZED (
+  -- percentile_cont takes doubles. Convert each historical value once, keeping exact current values for the snapshot.
+  SELECT connection_id,posted_at,has_saves,n::float8 n,engagement::float8 engagement,
+    comments::float8 comments,shares::float8 shares,saves::float8 saves FROM rates
  ), shots AS (
   SELECT DISTINCT ON(p.id) p.id,p.posted_at,p.connection_id,jsonb_build_object('id',d.id,'postId',p.id,'platform',d.platform,
     'source',d.source,'rates',d.rates,'openingText',null,'videoSeconds',d.video_seconds,'dropSecond',d.drop_second,
     'capturedOn',d.captured_on,'reviewRunId',null) shot
   FROM posts p JOIN social_post_diagnostics d ON d.actor_id=a AND d.business_id=b AND d.post_id=p.id AND d.platform=p.platform
   WHERE d.source='screenshot' AND d.captured_on<=(now() AT TIME ZONE 'UTC')::date ORDER BY p.id,d.captured_on DESC,d.id
- ), enriched AS (
+ ), enriched AS MATERIALIZED (
   SELECT g.id,g.original || jsonb_build_object(
    'mature',coalesce(p.posted_at,g.published_at)<=now()-interval '7 days','direction',src.direction,
-   'dayFacts',coalesce((SELECT jsonb_agg(jsonb_build_object('name',x.k,'value',x.val,'median',peer.mid,'count',peer.n,
-    'source',CASE WHEN x.source='manual' THEN 'user' ELSE 'computed' END) ORDER BY x.k)
-    FROM measures x CROSS JOIN LATERAL (
-      SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY y.val) mid,count(*) n FROM measures y
-      WHERE y.connection_id=x.connection_id AND y.posted_at<x.posted_at AND y.id<>x.id AND y.k=x.k
-       AND (x.k<>'engage_rate' OR y.has_saves=x.has_saves)
-    ) peer WHERE x.id=p.id),'[]'),
+   -- One history scan per requested post for all five metrics. Keep each sample count independent.
+   'dayFacts',coalesce((SELECT jsonb_agg(jsonb_build_object('name',f.k,'value',f.val,'median',f.mid,'count',f.n,
+    'source',CASE WHEN x.source='manual' THEN 'user' ELSE 'computed' END) ORDER BY f.k)
+    FROM rates x CROSS JOIN LATERAL (
+     SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY y.n) reach,count(*) nr,
+      percentile_cont(0.5) WITHIN GROUP (ORDER BY y.engagement) FILTER(WHERE y.has_saves=x.has_saves) engagement,
+      count(y.engagement) FILTER(WHERE y.has_saves=x.has_saves) ne,
+      percentile_cont(0.5) WITHIN GROUP (ORDER BY y.comments) comments,count(y.comments) nc,
+      percentile_cont(0.5) WITHIN GROUP (ORDER BY y.shares) shares,count(y.shares) ns,
+      percentile_cont(0.5) WITHIN GROUP (ORDER BY y.saves) saves,count(y.saves) nv
+     FROM peers y WHERE y.connection_id=x.connection_id AND y.posted_at<x.posted_at
+    ) peer CROSS JOIN LATERAL (VALUES
+      (CASE WHEN x.platform='x' THEN 'impressions' ELSE 'views' END,x.n,peer.reach,peer.nr),
+      ('engage_rate',x.engagement,peer.engagement,peer.ne),('comment_rate',x.comments,peer.comments,peer.nc),
+      ('share_rate',x.shares,peer.shares,peer.ns),('save_rate',x.saves,peer.saves,peer.nv)
+    ) f(k,val,mid,n) WHERE x.id=p.id AND f.val IS NOT NULL),'[]'),
    'shot',(SELECT shot FROM shots WHERE id=p.id),
    'history',coalesce((SELECT jsonb_agg(shot ORDER BY posted_at DESC,id) FROM (
     SELECT * FROM shots s WHERE s.connection_id=p.connection_id AND s.posted_at<p.posted_at AND s.id<>p.id
@@ -191,10 +208,8 @@ BEGIN
       AND t.carried_out IS NOT FALSE AND ((t.state='settled' AND t.result_publication_id=g.id)
        OR (t.state='accepted' AND t.decided_at<=g.published_at)) ORDER BY t.decided_at DESC,t.id LIMIT 1)
   ) body
-  FROM requested g LEFT JOIN growth_plan_slots src ON src.work_item_id=g.work_item_id AND src.actor_id=a AND src.business_id=b
-   LEFT JOIN eligible e ON e.id=g.post_id AND e.connection_id=g.connection_id AND e.platform=g.platform
-   LEFT JOIN canonical o ON o.connection_id=e.connection_id AND o.platform_post_id=e.platform_post_id
-   LEFT JOIN posts p ON p.connection_id=o.connection_id AND p.link=o.link
+  FROM requested_links g LEFT JOIN growth_plan_slots src ON src.work_item_id=g.work_item_id AND src.actor_id=a AND src.business_id=b
+   LEFT JOIN posts p ON p.connection_id=g.connection_id AND p.link=g.link
  )
  SELECT coalesce(jsonb_agg(body || jsonb_build_object('snapshot',encode(sha256(convert_to(body::text,'utf8')),'hex')) ORDER BY id),'[]')
  INTO result FROM enriched;

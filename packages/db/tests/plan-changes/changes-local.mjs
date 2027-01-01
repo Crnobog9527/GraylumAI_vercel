@@ -363,6 +363,29 @@ try {
   const accept=async slot=>call('decide_review',{businessId,requestId:id(),publicationId:pub,expectedPublicationRevision:1,variable:'opening',decision:'accepted',
     target:{kind:'slot',id:slot,expectedRevision:await slotRev(slot),contentVersionId:null,copyVersionId:null},
     change:'缩短开头',metric:'views',basis:{watchedVideo:false,comparedPosts:1,asOf:new Date().toISOString(),facts:[]}});
+  await scenario(async()=>{
+    const {tryId}=await accept(slotId);
+    await query('update growth_tries set lesson_id=null where id=$1',[tryId]);
+    const skipped=await save(await advance([await skip(slotId)]));
+    await assert.rejects(preview(undo(skipped)),/GROWTH_TARGET_TAKEN/);
+  });
+  await scenario(async()=>{
+    await query('update growth_publications set simulated=true where id=$1',[pub]);
+    const count=()=>scalar('select count(*) from growth_lessons where business_id=$1',[businessId]);
+    const before=await count();
+    const cmd={businessId,requestId:id(),publicationId:pub,expectedPublicationRevision:1,variable:'opening',decision:'accepted',
+      target:{kind:'slot',id:slotId,expectedRevision:await slotRev(slotId),contentVersionId:null,copyVersionId:null},
+      change:'缩短开头',metric:'views',lessonId:null,basis:{watchedVideo:false,comparedPosts:0,asOf:new Date().toISOString(),facts:[]}};
+    const result=await scalar('select growth_decide_review($1,$2,$3)',[a,cmd,{}]);
+    assert.equal(result.lessonId,null);
+    const state=()=>scalar('select state from growth_tries where id=$1',[result.tryId]);
+    const skipped=await save(await advance([await skip(slotId)]));
+    assert.equal(await state(),'withdrawn');
+    await save(undo(skipped));
+    assert.equal(await state(),'accepted');
+    assert.equal(await count(),before);
+  });
+  console.log('PASS rehearsal undo restores the trial without a lesson, missing lesson on a real opening stays blocked');
   const pending=await prepare(await advance([await skip(slotId)]));
   const {tryId}=await accept(slotId);
   const trial=()=>scalar('select to_jsonb(t) from growth_tries t where id=$1',[tryId]);
