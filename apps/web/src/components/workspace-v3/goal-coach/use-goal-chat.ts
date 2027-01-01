@@ -42,7 +42,9 @@ function reconcile(draft: Draft, view: TurnView) {
   const recorded = view.messages.find(m => m.role === 'assistant' && (m.requestId === sent.requestId || m.rootRequestId === sent.requestId));
   // Another device can close a different turn during a lost POST. Its reply cannot confirm this request.
   const lastMessage = last && view.messages.find(m => m.turnId === last.turnId && m.requestId);
-  const closed = last && last.turnId !== sent.before && (sent.turnId === last.turnId ||
+  // turn_resume_close records the old pause as failed/resumed before the new turn answers.
+  const parent = sent.action.kind === 'resume' && last?.turnId === sent.action.turn;
+  const closed = last && !parent && last.turnId !== sent.before && (sent.turnId === last.turnId ||
     (sent.turnId === undefined && (!lastMessage || lastMessage.requestId === sent.requestId) &&
       (!last.rootRequestId || last.rootRequestId === sent.requestId)));
   const paused = pauseMark(view);

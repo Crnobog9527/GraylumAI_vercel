@@ -556,3 +556,43 @@ it('prepends earlier goal messages on scroll without losing the reading position
     expect(posts).toEqual([]);
   } finally { await close(); }
 }, 20000);
+
+for (const mode of ['dropped', 'silent', 'failed']) it('distinguishes a resumed parent from the new turn before opened: ' + mode, async () => {
+  const { page, panel, close, errors } = await coachTab();
+  const posts: { kind: string; requestId: string; resumeOf: number }[] = [];
+  let done = false;
+  try {
+    await page.route('**/api/turn*', route => {
+      if (route.request().method() === 'POST') {
+        posts.push(route.request().postDataJSON());
+        if (mode === 'silent') return;
+        return route.abort('failed');
+      }
+      const activeTurn = !posts.length ? { turnId: 7, state: 'paused', pauseReason: 'waiting_credits', updatedAt: 't1' }
+        : done ? null : { turnId: 8, state: 'running' };
+      // turn_resume_close closes the paused parent as failed/resumed when its successor opens.
+      const lastTurn = !posts.length ? { turnId: 1, failureCode: null }
+        : !done ? { turnId: 7, closeKind: 'failed', failureCode: 'resumed' }
+        : { turnId: 8, failureCode: mode === 'failed' ? 'turn_provider_busy' : null };
+      const messages = done && mode !== 'failed' ? [
+        { seq: 2, turnId: 8, role: 'user', content: '原问题', requestId: posts[0]!.requestId },
+        { seq: 3, turnId: 8, role: 'assistant', content: '续写完成', requestId: posts[0]!.requestId },
+      ] : [];
+      return route.fulfill({ json: { messages, activeTurn, lastTurn, calls: [] } });
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await ui(panel).toContainText('这一轮已暂停');
+    const check = page.waitForResponse(r => posts.length > 0 && r.url().includes('/api/turn?'), { timeout: 16000 });
+    await panel.getByRole('button', { name: '继续', exact: true }).click();
+    await check;
+    await ui(panel).not.toContainText('这一轮已暂停');
+    await ui(panel).toContainText(/正在思考|正在回复/);
+    await ui(panel).not.toContainText(/RESUMED|没有完成/);
+    done = true;
+    await ui(panel).toContainText(mode === 'failed' ? '模型服务繁忙' : '续写完成', { timeout: 6500 });
+    await ui(panel).not.toContainText(/RESUMED|没有完成|正在思考|正在回复/);
+    await ui(panel.getByText('续写完成', { exact: true })).toHaveCount(mode === 'failed' ? 0 : 1);
+    expect(posts).toMatchObject([{ kind: 'resume', resumeOf: 7 }]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);
