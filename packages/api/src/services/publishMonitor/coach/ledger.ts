@@ -22,6 +22,7 @@ export function matches(match: Match, fact: Pick<Fact, 'pillarKey' | 'platform' 
 
 /** Median of the same pillar (and platform) over the 8 weeks before proposal, without posts already doing the change. */
 export function freezeBaseline(match: Match, metric: string, facts: Fact[], proposedOn: string) {
+  facts = facts.filter(f => !f.workErased && !f.simulated);
   const end = utcDay(proposedOn), start = end - 56;
   const tags = match.format_tags ?? [];
   const pool = facts.filter(f => f.pillarKey === match.pillar_key && (!match.platform || f.platform === match.platform)
@@ -82,7 +83,14 @@ function decide(e: Experiment, matched: string[], values: number[], extra: { shi
 
 /** Day-7 experiments (views, engagement_rate, ...) are settled on facts; rate experiments on confirmed diagnostics. */
 export function conclude(e: Experiment, facts: Fact[], diagnostics: Diagnostic[]): Conclusion {
+  const erasedMatch = e.erasedMatch || facts.some(f => f.workErased && !f.simulated && matches(e.match, f) && inPeriod(f.postedAt, e));
+  // Exclude before calculating volume, platform shifts, matches or rates, including direct callers.
+  facts = facts.filter(f => !f.workErased && !f.simulated);
   const matchedFacts = facts.filter(f => matches(e.match, f) && inPeriod(f.postedAt, e));
+  if (erasedMatch && !matchedFacts.length) {
+    return { verdict: 'inconclusive', reason: 'data_unavailable', lean: null, matched_posts: [],
+      samples: 0, median: null, vs_baseline: null, next_status: 'concluded' };
+  }
   const platforms = e.match.platform ? [e.match.platform] : [...new Set(matchedFacts.map(f => f.platform))];
   // Platforms are never mixed in one verdict: a named platform is required, and an old experiment without one that spans several
   // platforms can only be inconclusive (a change in where the user posts is not an effect).
