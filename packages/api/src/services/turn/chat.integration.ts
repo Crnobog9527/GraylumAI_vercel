@@ -7,6 +7,7 @@ import { pricingConfig } from '../__tests__/fixtures/runtimePricing';
 import { clearTestOpenRouterKey, seedTestOpenRouterKey } from '../models/openRouterKey.testing';
 import { ensurePositioningProfilePlans } from '../__tests__/fixtures/positioningProfilePlans';
 import { clearCatalogCache, withCatalogRequest } from './settings/catalogCache';
+import { runResumedTurn } from './resumeTurn';
 import { CONTINUED_REPLY_MARK } from './history';
 import type { PositioningClassifier } from './admission/positioningGate';
 import { POSITIONING_MARKER } from './admission/positioningFallback';
@@ -30,7 +31,7 @@ if (!connectionString?.startsWith('postgres://postgres@127.0.0.1:') || !connecti
 const db = new pg.Client({ connectionString });
 const MODEL = 'anthropic/claude-sonnet-5.5', ROUTE = 'anthropic';
 const slots: CounterStore = { take: async () => 1, drop: async () => undefined };
-const SETTINGS = [CORE_PATH_SETTING, RUNTIME_PAYG_SETTING, 'primary_model_id', 'billing_credits_per_usd', 'billing_token_price_multiplier',
+const SETTINGS = ['workspace_v3', CORE_PATH_SETTING, RUNTIME_PAYG_SETTING, 'primary_model_id', 'billing_credits_per_usd', 'billing_token_price_multiplier',
   'runtime_rw_v2', 'billing_payg_start_thresholds', 'runtime_payg_providers', 'billing_overdraft_credits'];
 let saved: Array<{ key: string; value: unknown }> = [];
 beforeAll(async () => {
@@ -125,7 +126,7 @@ type OnClose = (args: Record<string, unknown>, send: () => RpcAnswer) => RpcAnsw
 const LOST: Awaited<RpcAnswer> = { data: null, error: { message: 'TypeError: fetch failed' } };
 async function turn(input: { actor: string; session: string; text: string; transport: typeof fetch; gate?: PositioningClassifier;
   onEvent?: (event: TurnEvent) => void; newWork?: NewWork; images?: string[]; requestId?: string; slots?: CounterStore; onClose?: OnClose;
-  continueOf?: number; workItem?: boolean }) {
+  continueOf?: number; workItem?: boolean; goal?: import('../../shared/coachScope').GoalView }) {
   const { admin, calls } = countingAdmin(), events: TurnEvent[] = [];
   const direct = turnClients(admin), { onClose } = input;
   const clients = onClose ? { ...direct, write: { rpc: (name: string, args: Record<string, unknown>) => name === 'turn_close'
@@ -134,7 +135,7 @@ async function turn(input: { actor: string; session: string; text: string; trans
     gate: { classify: input.gate ?? allowGate }, newWork: input.newWork ?? { message: admit, calls: admit } },
   { actorId: input.actor, sessionId: input.session, requestId: input.requestId ?? randomUUID(), text: input.text,
     ...(input.images ? { images: input.images } : {}), ...(input.continueOf ? { continueOf: input.continueOf } : {}),
-    ...(input.workItem ? { workItem: true } : {}) }, e => { events.push(e); input.onEvent?.(e); }));
+    ...(input.goal ? { goal: input.goal } : {}), ...(input.workItem ? { workItem: true } : {}) }, e => { events.push(e); input.onEvent?.(e); }));
   return { events, calls };
 }
 
@@ -1210,4 +1211,85 @@ it('RUNTIME: CORE-PATH-V2 close: a turn left open (both closes lost) is ended by
   expect(again.data).toMatchObject({ replay: true, closeKind: 'interrupted', chargedCredits: 0 });
   expect(await balance(f.actor)).toBe(1000);
   expect(await ledgerRows(f.actor)).toBe(before);
+});
+
+it('RUNTIME: goal coach uses real summary, isolates brand and view histories and bills a free actor once', async () => {
+  const { actor } = await setup();
+  const second = await workItem(actor), first = await workItem(actor);
+  const other = await setup(), outside = await workItem(other.actor);
+  const url = process.env.V3_LOCAL_REST!;
+  const env = { NODE_ENV:'development', SIM_ORIGIN:'http://127.0.0.1:5011', SIM_KEEP_COMPILED:'1',
+    NEXT_PUBLIC_APP_URL:'http://127.0.0.1:5012', NEXT_PUBLIC_SUPABASE_URL:url, WORKSPACE_GOAL_COACH:'1' };
+  for (const [k,v] of Object.entries(env)) vi.stubEnv(k,v);
+  try {
+    await db.query("insert into system_settings(key,value) values('workspace_v3',$1) on conflict(key) do update set value=excluded.value",
+      [JSON.stringify({version:1, enabled:true, userIds:[actor,other.actor]})]);
+    await db.query("update opc_accounts set platform='youtube' where actor_id in ($1,$2)", [actor,other.actor]);
+    const bodies: string[] = [];
+    const transport: typeof fetch = async (_url, init) => {
+      bodies.push(String(init?.body));
+      return sse('gen-scope-' + bodies.length, ['Synthetic answer']);
+    };
+    async function send(businessId:string, view:'all'|'youtube', text:string, requestId=randomUUID(), owner=actor) {
+      const session = (await db.query('select goal_coach_session($1,$2,$3,$4,true) id', [owner,randomUUID(),businessId,view])).rows[0].id;
+      const output = await turn({ actor:owner, session, goal:{ businessId,view }, transport, requestId, text });
+      return { ...output, session };
+    }
+    const request = randomUUID();
+    const initial = await send(first.business, 'all', 'BRAND_A_ALL', request);
+    expect(initial.events.at(-1),JSON.stringify(initial.events)).toMatchObject({type:'result'});
+    const balance = async () => (await db.query('select credits from profiles where id=$1',[actor])).rows[0].credits;
+    const remaining = await balance();
+    expect(remaining).toBeLessThan(1000);
+    await send(first.business, 'all', 'BRAND_A_ALL', request);
+    expect(await balance()).toBe(remaining);
+    expect(bodies).toHaveLength(1);
+    await send(second.business, 'all', 'BRAND_B_ALL');
+    await send(first.business, 'youtube', 'BRAND_A_YOUTUBE');
+    const next = await send(first.business, 'all', 'BACK_TO_ALL');
+    expect(next.session).toBe(initial.session);
+    expect(next.calls.filter(x=>x==='rpc/growth_summary')).toHaveLength(1);
+    expect(bodies[1]).not.toContain('BRAND_A_ALL');
+    expect(bodies[2]).not.toMatch(/BRAND_[AB]_ALL/);
+    expect(bodies[3]).toContain('BRAND_A_ALL');
+    expect(bodies[3]).not.toMatch(/BRAND_B_ALL|BRAND_A_YOUTUBE|graylum:plan/);
+    expect(bodies[3]).toContain('no_stage');
+    const view = (await db.query('select turn_session_view($1,$2) v',[actor,initial.session])).rows[0].v;
+    expect(JSON.stringify(view.messages)).not.toMatch(/no_stage|BRAND_B_ALL|BRAND_A_YOUTUBE/);
+    expect(view.goal).toEqual({businessId:first.business,view:'all'});
+    await send(outside.business, 'all', 'OTHER_PERSON', randomUUID(), other.actor);
+    expect(bodies[4]).toContain('OTHER_PERSON');
+    expect(bodies[4]).not.toMatch(/BRAND_[AB]|BACK_TO_ALL/);
+    await send(first.business, 'all', 'RETURN');
+    expect(bodies[5]).not.toContain('OTHER_PERSON');
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it('RUNTIME: revoking goal access while paused refunds the original hold without sending a model request', async () => {
+  const { actor } = await setup(12);
+  const { business } = await workItem(actor);
+  const goal = { businessId: business, view: 'all' };
+  const session = (await db.query("select goal_coach_session($1,$2,$3,'all',true) id", [actor, randomUUID(), business])).rows[0].id;
+  const policy = { q:100, uTurnUsd:0, billing:'actual', overdraftCredits:20, minCredits:4, historyItems:100, inputBytes:1000,
+    limits:{ model:2, paidTools:0, freeTools:0 }, stopLoss:{ limitUsd:1000, p:8, poolSize:8, uFastUsd:1, uBigUsd:5 }, goalCoach:goal };
+  const id = (await db.query("select turn_open($1,$2,$3,'chat',$4) v", [actor,session,randomUUID(),policy])).rows[0].v.turnId;
+  const begin = async (seq:number) => (await db.query(`select turn_call_begin($1,$2,$3,'model',$4,null,null,
+    repeat('a',64),null,6,0.01,0.005,0.00001,1000,100,true) v`, [actor,id,seq,randomUUID()])).rows[0].v;
+  await begin(1);
+  await db.query('select turn_call_identity($1,$2,1,$3)', [actor,id,'gen-'+id]);
+  await db.query("select turn_call_record($1,$2,1,'ok',0.015,0.015,'{}',null,repeat('b',64),$3)", [actor,id,'{"choices":[]}']);
+  expect((await begin(2)).paused).toBe(true);
+  await db.query('select turn_pause_save($1,$2,$3)', [actor,id,{kind:'chat',text:'paused',goal}]);
+  const balance = async () => (await db.query('select credits from profiles where id=$1',[actor])).rows[0].credits;
+  expect(Number(await balance())).toBe(3);
+  const { admin } = countingAdmin(), transport = vi.fn(), events: TurnEvent[] = [];
+  vi.stubEnv('WORKSPACE_GOAL_COACH','0');
+  try {
+    await withCatalogRequest(() => runResumedTurn({ admin, clients:turnClients(admin), slots, transport,
+      gate:{ classify:allowGate }, newWork:{message:admit,calls:admit} },
+    { actorId:actor,sessionId:session,requestId:randomUUID(),resumeOf:id }, e => events.push(e)));
+    expect(events).toEqual([{ type:'error',code:'TURN_SESSION_DENIED' }]);
+    expect(transport).not.toHaveBeenCalled();
+    expect(Number(await balance())).toBe(12);
+  } finally { vi.unstubAllEnvs(); }
 });

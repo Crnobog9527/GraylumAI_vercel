@@ -30,7 +30,7 @@ export function workspaceV3Allows(value: unknown, userId: string): boolean {
 }
 
 /** Do not turn a failed lookup into a successful revocation. Keep the row and database errors private. */
-export async function readWorkspaceV3Access(admin: SupabaseClient, userId: string): Promise<{ enabled: boolean }> {
+export async function readWorkspaceV3Access(admin: Pick<SupabaseClient, 'from'>, userId: string): Promise<{ enabled: boolean }> {
   try {
     const { data, error } = await readSettingRow(admin, WORKSPACE_V3_KEY);
     if (error) throw error;

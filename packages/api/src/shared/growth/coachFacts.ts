@@ -54,8 +54,8 @@ export function coachFacts(summary: GrowthSummary, scope: GrowthPlatform | 'all'
   const open = slots.filter(slot => left(slot).length > 0), ahead = open.filter(slot => !unsure(slot));
   if (open.length > ahead.length) unknown.push({ code: 'plan_unconfirmed', platform: null });
   // Only advice the user accepted, and only lessons that count right now: a rejected or switched-off one must not come back.
-  const tries = summary.tries.filter(row => row.state === 'accepted' && inScope(row.platform));
-  const lessons = summary.lessons.filter(row => inScope(row.platform) && lessonInUse(row, row.choice));
+  const tries = summary.tries.filter(row => !row.sourceDeleted && row.state === 'accepted' && inScope(row.platform));
+  const lessons = summary.lessons.filter(row => !row.sourceDeleted && inScope(row.platform) && lessonInUse(row, row.choice));
   // Fill the normal budget with current targets and explicit choices first. Never cut those to meet the budget.
   const slotIds = new Set(slots.map(slot => slot.id));
   const workIds = new Set(slots.flatMap(slot => slot.workItemId ? [slot.workItemId] : []));
@@ -63,7 +63,7 @@ export function coachFacts(summary: GrowthSummary, scope: GrowthPlatform | 'all'
   const selectedTries = prioritize(tries, TRIES, row =>
     !!((row.targetSlotId && slotIds.has(row.targetSlotId)) || (row.targetWorkItemId && workIds.has(row.targetWorkItemId))));
   const selectedLessons = prioritize(lessons, LESSONS, row => row.choice === 'on');
-  const testing = summary.lessons.filter(row => inScope(row.platform) && row.choice === 'auto' && lessonGrade(row) === 'testing').length;
+  const testing = summary.lessons.filter(row => !row.sourceDeleted && inScope(row.platform) && row.choice === 'auto' && lessonGrade(row) === 'testing').length;
   return {
     asOf: summary.asOf, today, scope,
     stage: stage && { number: stage.number, startsOn: stage.startsOn, endsOn: addDays(stage.startsOn, STAGE_DAYS - 1), week: stageWeek(stage.startsOn, today),

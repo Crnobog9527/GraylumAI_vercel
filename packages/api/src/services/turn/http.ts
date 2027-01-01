@@ -1,4 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { goalView } from '../../shared/coachScope';
+import { goalCoachEnabled } from './goalCoach';
 import { admitCoachReport, type AdmittedCoach, admitCoach, coachScope, reservedCoach } from '../coachAccess';
 import { chatImagesField } from './provider/imageInput';
 import { z } from 'zod';
@@ -30,7 +32,7 @@ const common = { sessionId: z.string().uuid(), requestId: z.string().uuid() };
 export const turnRequest = z.discriminatedUnion('kind', [
   // V2-10: what the composer chose for this message: a Skill the model loads first, library documents it reads first.
   z.object({ kind: z.literal('chat'), ...common, text: z.string().trim().min(1).max(200_000), moduleId: z.string().uuid().optional(),
-    workItem: z.literal(true).optional(),
+    workItem: z.literal(true).optional(), goal: goalView.optional(),
     references: z.array(z.object({ kind: z.literal('library_document'), documentId: z.string().uuid(),
       version: z.number().int().positive() }).strict()).min(1).max(8).optional(),
     // PUBLISH-MONITOR B2: JPEG data URLs for this message only (chatImage.ts checks them and keeps them nowhere).
@@ -135,6 +137,12 @@ async function answerTurn(request: Request, deps: TurnHttpDeps, input: z.infer<t
       finishChangedCoach(deps.chat.admin, deps.userClient(request), actorId, input), false);
     return ended ? Response.json({ ok: true }) : json(403, 'TURN_MENTOR_DENIED');
   }
+  const goalChat = input.kind === 'chat' && input.goal;
+  if (goalChat && (!goalCoachEnabled() || input.workItem || input.moduleId || input.references || input.images || pilot?.enabled === false))
+    return json(403, 'TURN_SESSION_DENIED');
+  if (input.kind === 'resume' && pilot?.enabled && !input.coach && goalCoachEnabled()) {
+    return stream(emit => runResumedTurn(deps.chat, { ...input, actorId, goalOnly: true }, emit));
+  }
   if (input.kind === 'resume' && (pilot || input.coach)) {
     if (!pilot?.enabled || !input.coach) return json(403, 'TURN_MENTOR_DENIED');
     const resumed = await swallow('coach_resume_denied',
@@ -147,7 +155,7 @@ async function answerTurn(request: Request, deps: TurnHttpDeps, input: z.infer<t
     if (!pilot?.enabled || !input.coach || !await swallow('coach_report_denied',
       admitCoachReport(deps.chat.admin, deps.userClient(request), actorId, input), false))
       return json(403, 'TURN_MENTOR_DENIED');
-  } else if (pilot || (input.kind === 'mentor' && input.coach)) {
+  } else if ((pilot && !goalChat) || (input.kind === 'mentor' && input.coach)) {
     if (!pilot?.enabled || input.kind !== 'mentor' || !input.coach || input.images || input.researchRefreshId
       || input.continueOf || !input.organizeAfter)
       return json(403, 'TURN_MENTOR_DENIED');
@@ -182,6 +190,6 @@ async function answerTurn(request: Request, deps: TurnHttpDeps, input: z.infer<t
     ...(input.continueOf ? { continueOf: input.continueOf } : {}), ...(input.images ? { images: input.images } : {}) }, emit));
   const chosen = { ...(input.moduleId ? { moduleId: input.moduleId } : {}), ...(input.references ? { references: input.references } : {}) };
   return stream(emit => runChatTurn(chat, { actorId, sessionId: input.sessionId, requestId: input.requestId, text: input.text,
-    ...(input.workItem ? { workItem: true } : {}), ...(Object.keys(chosen).length ? { chosen } : {}),
+    ...(input.goal ? { goal: input.goal } : {}), ...(input.workItem ? { workItem: true } : {}), ...(Object.keys(chosen).length ? { chosen } : {}),
     ...(input.images ? { images: input.images } : {}), ...(input.continueOf ? { continueOf: input.continueOf } : {}) }, emit));
 }

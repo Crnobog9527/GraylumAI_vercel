@@ -3,6 +3,7 @@
  * All rights reserved.
  * This code is proprietary and confidential.
  */
+import { WORKSPACE_V3_KEY } from '../../workspaceV3/access';
 import { COACH_SWITCH, REVIEW_SWITCH } from '../../publishMonitor/reviewSettings';
 import { VOICE_EXAMPLES_SETTING } from './voiceExamplesSetting';
 import type {SupabaseClient} from '@supabase/supabase-js';
@@ -36,7 +37,7 @@ export async function readAdmissionConfiguration(admin: SupabaseClient): Promise
   // DB-RW PR-B: kept in this process while the settings catalog is unchanged (catalogCache.ts).
   try {
     return await catalogRead(admin, 'settings', 'admission', () => admin.from('system_settings').select('key,value,raw:value::text').in('key', [
-      RUNTIME_RATE_LIMIT_KEY, MODEL_IDENTITY_GUARD_KEY, 'primary_model_id', RESEARCH_TOOLS_KEY,
+      WORKSPACE_V3_KEY, RUNTIME_RATE_LIMIT_KEY, MODEL_IDENTITY_GUARD_KEY, 'primary_model_id', RESEARCH_TOOLS_KEY,
       PURPOSE_BUDGET_KEY, SUMMARY_MODEL_SETTING, SUMMARY_OUTPUT_SETTING,
       LIBRARY_AGENT_READ_KEY, LIBRARY_RETRIEVAL_KEY, OWN_POSTS_SWITCH, 'publish_monitor_enabled', REVIEW_SWITCH, COACH_SWITCH,
       PAYG_HOST_SETTING, PAYG_PRODUCTION_SETTING, BILLING_UNIT_SETTING_KEYS.creditsPerUsd, BILLING_UNIT_SETTING_KEYS.multiplier,

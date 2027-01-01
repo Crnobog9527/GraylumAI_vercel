@@ -4,7 +4,7 @@ import { coachScope, type ResolvedCoachScope } from './index';
 
 const id = (n:number) => '00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const common = { businessId:id(1), segmentId:id(2) };
-const goal = { ...common, entry:'goal',node:'goal',view:'all',stageId:null,seenGoalRevision:null } as const;
+const goal = { businessId:id(1), entry:'goal',node:'goal',view:'all',stageId:null,seenGoalRevision:null } as const;
 const work = { ...common, entry:'work',projectId:id(3),workItemId:id(4),node:'title',
   seenEdition:{kind:'general',revision:3} } as const;
 const specific = { ...work, seenEdition:{kind:'specific',platform:'youtube',revision:1} } as const;
@@ -15,7 +15,7 @@ it.each([goal,{...goal,view:'instagram',stageId:id(6),seenGoalRevision:2},chapte
   expect(coachScope.parse(value)).toEqual(value);
 });
 
-it.each([{...goal,actorId:id(9)},{...goal,accountProjectId:id(3)},{...goal,bindingId:id(6)},
+it.each([{...goal,segmentId:id(14)},{...goal,actorId:id(9)},{...goal,accountProjectId:id(3)},{...goal,bindingId:id(6)},
   {...goal,view:undefined},{...goal,stageId:undefined},{...goal,entry:'chat'},{...goal,sessionId:id(8)},
   {...work,node:'shot'},{...work,businessId:null},{...work,segmentId:undefined},{...work,accessRevision:2},
   {...work,targetId:id(8)},{...work,selectedId:id(7)},{...work,editions:[specific.seenEdition]},
@@ -26,7 +26,7 @@ it.each([{...goal,actorId:id(9)},{...goal,accountProjectId:id(3)},{...goal,bindi
 
 it('same display name does not equate brands, views or discussions, even with one carrier account',()=>{
   const resolved:ResolvedCoachScope={actorId:id(10),sessionId:id(11),accountProjectId:id(12),purpose:'goal',scope:goal};
-  for(const other of [{...goal,businessId:id(13)},{...goal,view:'youtube'},{...goal,segmentId:id(14)}]){
+  for(const other of [{...goal,businessId:id(13)},{...goal,view:'youtube'}]){
     expect(coachScope.parse(other)).not.toEqual(resolved.scope);
   }
 });

@@ -6,7 +6,8 @@ import {reportEnabled} from '../services/report/service';
 import {reportOffer} from '../services/report/fees';
 import {reportPreflight,reportPreflightInput} from '../services/report/preflight';
 import {readRuntimeSessionScope} from '../services/opc/runtimeSessionScope';
-import {runtimeStart} from '../services/opc/runtimeStart';
+import { goalView } from '../shared/coachScope';
+import {goalSession, runtimeStart} from '../services/opc/runtimeStart';
 import { z } from 'zod';
 import { protectedProcedure,router } from '../trpc';
 import {loadStagingPolicy,assertStagingReadAccess} from '../services/turn/settings/stagingPolicy';
@@ -119,6 +120,10 @@ export const runtimeRouter=router({
   const corePathV2=Boolean(readCoreConfig(await choiceSettings));
   return {models:choices,skills,defaultSkill:skills.find(skill=>skill.moduleId===workModuleId)??null,mode:realContract(ctx.real).host.mode,corePathV2};
  }),
+ goalConversation:maintenanceProcedure.input(goalView).query(({ctx,input}) =>
+  goalSession(ctx.userScopedSupabase,ctx.supabaseAdmin!,input)),
+ startGoalConversation:procedure.input(z.strictObject({goal:goalView,requestId:z.string().uuid()})).mutation(({ctx,input}) =>
+  goalSession(ctx.userScopedSupabase,ctx.supabaseAdmin!,input.goal,input.requestId)),
  start:procedure.input(z.object({requestId:z.string().uuid(),scope:z.unknown()}).strict()).mutation(({ctx,input})=>runtimeStart(ctx.userScopedSupabase,ctx.supabaseAdmin!,input.requestId,input.scope)),
  // Only what the page needs to pick its workspace: which conversation, its scope, the host mode and whether it is an older
  // conversation with no turns (shown as unsupported). No history, executions or work rows are read here.
