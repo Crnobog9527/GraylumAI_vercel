@@ -6,6 +6,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 
 let browser: Browser;
 let code: string;
+let css: string;
 beforeAll(async () => {
   const require = createRequire(import.meta.url);
   const vite = createRequire(require.resolve('vitest/package.json')).resolve('vite');
@@ -13,7 +14,7 @@ beforeAll(async () => {
   const src = fileURLToPath(new URL('../../../../', import.meta.url));
   const entry = src + 'library-fixture.tsx';
   const stubs: Record<string,string> = {
-    'next/link': 'export default function Link(){return null}',
+    'next/link': 'import {createElement} from "react"; export default function Link({href,children}){return createElement("a",{href},children)}',
     'next/dynamic': 'export default () => () => null',
     '@/components/opc/workspace-frame': 'export const WorkspaceFrame=({children})=>children',
     '@/hooks/use-scan-recognition': 'export const useScanRecognition=()=>({})',
@@ -24,11 +25,28 @@ beforeAll(async () => {
       const write={useMutation:()=>({mutateAsync:async input=>{window.writes.push(input);return {revision:3}}})};
       const item={workItemId:'a',revision:1,title:'旧题',brief:'旧简报',day:'2025-02-01',sourceAvailable:true,
         contentType:'article',content:[{kind:'brief',id:'v',version:1,status:'final',body:'正文',contentAvailable:true}]};
-      export const trpc={opc:{library:{useQuery(){
+      const id='e09b7908-9c3d-4009-a393-cdccf4f31515';
+      export const trpc={
+        useUtils:()=>({}), useQueries:()=>[read({items:[]})],
+        workspaceV3:{summary:{useQuery:()=>({...read({brands:[{id,platforms:[{platform:'x'},{platform:'tiktok'}]}]}),isFetchedAfterMount:true})}},
+        growth:{summary:{useQuery:()=>read({businessId:id,slots:location.search.includes('oldStage')?[]:[{workItemId:'a',direction:'手作',platforms:['x','tiktok']}],
+          publications:[{workItemId:'a',state:'published',platform:'tiktok',simulated:false}]})}},
+        voice:{state:{useQuery:()=>read({})}},
+        library:{directory:{useQuery:()=>read([{ordinal:0,title:'第 1 页'}])},
+          segments:{useQuery:()=>read([{ordinal:0,title:'第 1 页',body:'陶泥揉制步骤'}])},list:{useQuery:()=>read({documents:[{id:'doc',filename:'陶艺手册.pdf',status:'ready'}]})},delete:write,setPurpose:write},
+        opc:{library:{useQuery(){
         const [value,set]=useState(item);
         window.refresh=()=>set({...item,revision:2,title:'新题',brief:'新简报',day:'2025-02-02',contentType:'image_text',
           publication:{revision:2,status:'published',publishedDate:'2025-02-03',plannedDate:'2025-02-02',publishedVersion:1}});
-        return read({businesses:[{businessId:'b',accounts:[{projectId:'p',account:'陶艺',platform:'x',items:[value]}]}]});
+        const [failed,fail]=useState(false);
+        window.failRead=()=>fail(true);
+        if(location.search.includes('pendingWorks'))return {isPending:true};
+        if(location.search.includes('failedWorks'))return {isPending:false,error:{message:'network'}};
+        const view=location.search.includes('returnTo');
+        const data=read({businesses:[{businessId:id,accounts:[{projectId:'p',account:'陶艺',platform:'x',
+          items:[view?{...value,sourceAvailable:false,lastActivityAt:'2026-12-29T17:30:00Z'}:value]}]},
+          ...(view?[{businessId:'other',accounts:[{projectId:'q',account:'烘焙',platform:'x',items:[{...value,title:'别的品牌'}]}]}]:[])]});
+        return failed?{...data,isSuccess:false,error:{message:'server unavailable'}}:data;
       }},list:{useQuery:()=>read({drafts:[]})},editLibrary:write,publicationUiChange:write,saveContentManual:write},
       fusionReview:{versionMarks:{useQuery:()=>read({})}}};`,
   };
@@ -50,6 +68,11 @@ beforeAll(async () => {
     }],build:{write:false,lib:{entry,name:'LibraryTest',formats:['iife']}}});
   const output = Array.isArray(bundle) ? bundle[0].output : bundle.output;
   code = output.find((item:{type:string})=>item.type==='chunk').code;
+  css = output.filter((asset:{type:string;fileName:string})=>asset.type==='asset' && asset.fileName.endsWith('.css'))
+    .map((asset:{source:string})=>asset.source).join('\n');
+  if(process.env.WORKSPACE_V3_SHOTS) await (await import('node:fs/promises')).writeFile(process.env.WORKSPACE_V3_SHOTS+'/library.html',
+    '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>'+css+
+    '</style><div id="root"></div><script>'+code.replaceAll('</script','<\\/script')+'</script>');
   browser = await chromium.launch();
 },60000);
 afterAll(async()=>{await browser?.close();});
@@ -100,3 +123,73 @@ it.each([['publication',false],['topic',false],['publication',true],['topic',tru
       }
   }finally{await page.close();}
 },30000);
+
+it.each([390,1440])('filters the same library in both views without changing the return link at %i',async width=>{
+  const page=await browser.newPage({viewport:{width,height:900},timezoneId:'Asia/Shanghai'});
+  const errors:string[]=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.setDefaultTimeout(3000);
+  try {
+    await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><div id="root"></div>'}));
+    const target='/app/workspace?business=e09b7908-9c3d-4009-a393-cdccf4f31515&tab=review&platform=tiktok';
+    await page.goto('https://library.test/app/library?'+new URLSearchParams({returnTo:target}));
+    await page.addStyleTag({content:css});
+    await page.addScriptTag({content:code});
+    const dir=page.getByRole('region',{name:'全部资料'});
+    await ui(dir).toContainText('陶艺手册.pdf');
+    if(process.env.WORKSPACE_V3_SHOTS) await page.screenshot({path:process.env.WORKSPACE_V3_SHOTS+'/library-'+width+'.png'});
+    await ui(dir).not.toContainText('别的品牌');
+    await ui(dir.getByRole('button',{name:/旧题/})).toContainText('2026-12-30');
+    await dir.getByRole('button',{name:/陶艺手册/}).click();
+    await ui(page.getByRole('dialog')).toContainText('陶泥揉制步骤');
+    await page.keyboard.press('Escape');
+    await dir.getByRole('button',{name:/^TikTok/}).click();
+    await ui(dir.getByRole('button',{name:/旧题/})).toContainText('已发布');
+    await dir.getByLabel('搜索资料').fill('正文');
+    await ui(dir).not.toContainText('陶艺手册.pdf');
+    await dir.getByLabel('内容方向').selectOption('手作');
+    await dir.getByLabel('作品形式').selectOption('文章');
+    await dir.getByLabel('分组').selectOption('direction');
+    await dir.getByLabel('排序').selectOption('name');
+    await dir.getByLabel('网格视图').click();
+    await dir.getByRole('button',{name:/旧题/}).click();
+    await ui(page.getByRole('dialog')).toContainText('正文');
+    await page.evaluate('window.failRead()');
+    await ui(page.getByText(/现有资料不会因此消失/)).toBeVisible();
+    await ui(page.getByRole('dialog')).toContainText('正文');
+    await page.getByText('关闭',{exact:true}).click();
+    await dir.getByRole('button',{name:/封面和视频/}).click();
+    await ui(dir).toContainText('暂无可展示');
+    await dir.getByText('清除筛选').click();
+    await ui(dir).toContainText('陶艺手册.pdf');
+    await ui(page.getByRole('link')).toHaveAttribute('href',target);
+    expect(await dir.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+    expect(await page.evaluate('window.writes')).toEqual([]);
+    expect(errors).toEqual([]);
+  }finally{await page.close();}
+},20000);
+
+it.each(['oldStage','pendingWorks','failedWorks'])('keeps accurate platform results and counts for %s', async scenario=>{
+  const page=await browser.newPage();
+  try {
+    await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><div id="root"></div>'}));
+    const target='/app/workspace?business=e09b7908-9c3d-4009-a393-cdccf4f31515&tab=review&platform=tiktok';
+    await page.goto('https://library.test/app/library?'+new URLSearchParams({returnTo:target,scenario}));
+    await page.addScriptTag({content:code});
+    const dir=page.getByRole('region',{name:'全部资料'});
+    await ui(dir).toContainText('陶艺手册.pdf');
+    if(scenario==='oldStage'){
+      await dir.getByRole('button',{name:/^TikTok/}).click();
+      await ui(dir.getByRole('button',{name:/旧题/})).toContainText('已发布');
+      await dir.getByRole('button',{name:/^X\s/}).click();
+      await ui(dir.getByRole('button',{name:/旧题/})).toContainText('已定稿');
+    }else{
+      for(const title of ['全部平台','作品与稿件','定位报告']) {
+        await ui(dir.getByRole('button',{name:new RegExp('^'+title)})).toContainText('—');
+      }
+      await dir.getByRole('button',{name:/^作品与稿件/}).click();
+      await ui(dir).not.toContainText('没有匹配项');
+      await ui(dir.getByLabel('资料管理')).toBeVisible();
+    }
+  }finally{await page.close();}
+},20000);

@@ -8,13 +8,26 @@ CREATE OR REPLACE FUNCTION public.coach_pack_turn_read(p_actor_id uuid, p_sessio
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE since timestamptz := clock_timestamp() - make_interval(weeks => 52); brands jsonb; biz uuid := p_business_id;
+DECLARE work_brand uuid; since timestamptz := clock_timestamp() - make_interval(weeks => 52); brands jsonb; biz uuid := p_business_id;
 BEGIN
  IF p_actor_id IS NULL OR p_session_id IS NULL THEN RAISE EXCEPTION 'COACH_PACK_TURN_READ_INVALID' USING ERRCODE='22023'; END IF;
  IF NOT EXISTS (SELECT 1 FROM runtime_sessions s WHERE s.id = p_session_id AND s.actor_id = p_actor_id
      AND s.content_deleted_at IS NULL AND s.erased_at IS NULL)
    OR EXISTS (SELECT 1 FROM account_erasure_requests r WHERE r.profile_id = p_actor_id) THEN
   RETURN jsonb_build_object('kind', 'unavailable', 'reason', 'source_deleted');
+ END IF;
+ -- Resolve legacy, shared and platform work sessions again, including revoked positioning sources.
+ IF EXISTS (SELECT FROM runtime_sessions s WHERE s.id=p_session_id AND s.actor_id=p_actor_id
+   AND s.scope->>'kind'='work_item') THEN
+  SELECT t.business_id INTO work_brand FROM library_turn_scope(p_actor_id,p_session_id) t
+   WHERE t.mode IN ('legacy','shared','target');
+  IF work_brand IS NULL THEN
+   RETURN jsonb_build_object('kind','unavailable','reason','source_deleted');
+  END IF;
+  IF biz IS NOT NULL AND biz<>work_brand THEN
+   RETURN jsonb_build_object('kind','unavailable','reason','brand_not_found');
+  END IF;
+  biz:=work_brand;
  END IF;
  -- The brands a review can cover: the scheduled coach's (an own connection, the brand neither erased nor archived).
  IF biz IS NULL THEN
@@ -32,7 +45,9 @@ BEGIN
   RETURN jsonb_build_object('kind', 'unavailable', 'reason', 'brand_not_found');
  END IF;
  -- The rows of publish_monitor_review_pack_rows(actor, brand, 52), each table by the owner.
- RETURN jsonb_build_object('kind', 'coach_rows', 'businessId', biz, 'rows', jsonb_build_object(
+ RETURN jsonb_build_object('kind', 'coach_rows', 'businessId', biz,
+  'businessName', (SELECT b.name FROM opc_businesses b WHERE b.actor_id=p_actor_id AND b.id=biz),
+  'rows', jsonb_build_object(
   'profile', (SELECT jsonb_build_object('strategyVersionId', p.strategy_version_id, 'pillars', p.pillars,
     'pillarsSource', p.pillars_source, 'pillarMixTarget', p.pillar_mix_target, 'strategyCheckedAt', p.strategy_checked_at)
    FROM social_coach_profiles p WHERE p.actor_id = p_actor_id AND p.business_id = biz),
@@ -52,7 +67,11 @@ BEGIN
     'source', sp.source, 'title', sp.title_excerpt, 'url', sp.post_url, 'pillarKey', f.pillar_key, 'pillarSource', f.pillar_source, 'formatTags', f.format_tags,
     'basis', f.settled_basis, 'day7', f.day7, 'day7On', f.day7_on, 'day30', f.day30, 'day30On', f.day30_on,
     'importCumulative', f.import_cumulative, 'importOn', f.import_on, 'missing', f.missing_fields) ORDER BY f.posted_at DESC)
-   FROM (SELECT * FROM social_post_facts q WHERE q.actor_id = p_actor_id AND q.business_id = biz AND q.posted_at >= since
+   FROM (SELECT * FROM social_post_facts q WHERE q.actor_id = p_actor_id AND q.business_id = biz
+    AND EXISTS (SELECT FROM social_posts p JOIN social_connections c ON c.id=p.connection_id AND c.actor_id=p_actor_id
+     WHERE p.actor_id=p_actor_id AND p.id=q.post_id AND c.business_id=biz AND c.role='own' AND NOT p.work_erased
+     AND NOT EXISTS (SELECT FROM growth_publications gp WHERE gp.actor_id=p_actor_id AND gp.post_id=p.id AND gp.simulated))
+    AND q.posted_at >= since
     ORDER BY q.posted_at DESC LIMIT 1500) f JOIN social_posts sp ON sp.id = f.post_id AND sp.actor_id = p_actor_id), '[]'),
   'recent', coalesce((SELECT jsonb_agg(jsonb_build_object('postId', sp.id, 'platform', c.platform, 'postedAt', sp.posted_at,
     'title', sp.title_excerpt,
@@ -61,15 +80,30 @@ BEGIN
    FROM social_posts sp JOIN social_connections c ON c.id = sp.connection_id AND c.actor_id = p_actor_id AND c.role = 'own'
     AND c.business_id = biz
    -- pack_rows' LEFT JOIN, spelled as subselects (an outer join's ON does not hold the owner key for the free-read scan).
-   WHERE sp.actor_id = p_actor_id AND sp.posted_at >= clock_timestamp() - interval '14 days'
+   WHERE sp.actor_id = p_actor_id AND NOT sp.work_erased
+     AND NOT EXISTS (SELECT FROM growth_publications gp WHERE gp.actor_id=p_actor_id AND gp.post_id=sp.id AND gp.simulated)
+    AND sp.posted_at >= clock_timestamp() - interval '14 days'
     AND NOT EXISTS (SELECT 1 FROM social_post_facts f WHERE f.actor_id = p_actor_id AND f.post_id = sp.id
      AND (f.day7 IS NOT NULL OR f.import_cumulative IS NOT NULL))), '[]'),
-  'experiments', coalesce((SELECT jsonb_agg(to_jsonb(e) - 'actor_id' - 'business_id' ORDER BY e.created_at DESC)
+  'experiments', coalesce((SELECT jsonb_agg(to_jsonb(e) - 'actor_id' - 'business_id' || jsonb_build_object(
+    'erasedMatch',e.status IN ('proposed','running','extended') AND EXISTS (
+     SELECT FROM social_post_facts f JOIN social_posts p ON p.id=f.post_id AND p.actor_id=p_actor_id
+      JOIN social_connections c ON c.id=p.connection_id AND c.actor_id=p_actor_id AND c.role='own' AND c.business_id=biz
+     WHERE f.actor_id=p_actor_id AND f.business_id=biz AND p.work_erased
+      AND NOT EXISTS (SELECT FROM growth_publications gp WHERE gp.actor_id=p_actor_id AND gp.post_id=p.id AND gp.simulated)
+      AND f.posted_at >= (e.period_start::timestamp AT TIME ZONE 'UTC')
+      AND f.posted_at < ((e.period_end+1)::timestamp AT TIME ZONE 'UTC')
+      AND f.pillar_key=e.match->>'pillar_key'
+      AND (e.match->>'platform' IS NULL OR f.platform=e.match->>'platform')
+      AND to_jsonb(f.format_tags) @> coalesce(e.match->'format_tags','[]'::jsonb))) ORDER BY e.created_at DESC)
    FROM (SELECT * FROM social_review_experiments q WHERE q.actor_id = p_actor_id AND q.business_id = biz
     ORDER BY q.created_at DESC LIMIT 100) e), '[]'),
   'diagnostics', coalesce((SELECT jsonb_agg(jsonb_build_object('id', d.id, 'postId', d.post_id, 'platform', d.platform,
     'source', d.source, 'rates', d.rates, 'openingText', d.opening_text, 'videoSeconds', d.video_seconds, 'dropSecond', d.drop_second,
     'capturedOn', d.captured_on, 'reviewRunId', d.review_run_id) ORDER BY d.captured_on DESC)
    FROM (SELECT * FROM social_post_diagnostics q WHERE q.actor_id = p_actor_id AND q.business_id = biz
+    AND EXISTS (SELECT FROM social_posts p JOIN social_connections c ON c.id=p.connection_id AND c.actor_id=p_actor_id
+     WHERE p.actor_id=p_actor_id AND p.id=q.post_id AND c.business_id=biz AND c.role='own' AND NOT p.work_erased
+     AND NOT EXISTS (SELECT FROM growth_publications gp WHERE gp.actor_id=p_actor_id AND gp.post_id=p.id AND gp.simulated))
     AND q.captured_on >= (since AT TIME ZONE 'UTC')::date ORDER BY q.captured_on DESC LIMIT 30) d), '[]')));
 END $function$;

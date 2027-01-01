@@ -29,7 +29,7 @@ export const COACH_REVIEW_INSTRUCTIONS = '\nWhen the user asks for a review of t
   + 'suggestions are proposals only, nothing is created, published or saved. No coach_json block.';
 
 const turnRead = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('coach_rows'), businessId: z.string().uuid(), rows: packRowsSchema }),
+  z.object({ kind: z.literal('coach_rows'), businessId: z.string().uuid(), businessName: z.string().nullish(), rows: packRowsSchema }),
   z.object({ kind: z.literal('coach_brands'), brands: z.array(z.object({ id: z.string().uuid(), name: z.string().nullable() })) }),
   z.object({ kind: z.literal('coach_review'), status: z.literal('no_brand') }),
   z.object({ kind: z.literal('unavailable'), reason: z.string() }),
@@ -46,5 +46,5 @@ export async function readCoachReview(read: TurnClients['read'], actorId: string
   if (result.kind === 'coach_review') return { text: JSON.stringify({ kind: 'coach_review', status: 'no_brand', note: NO_BRAND }) };
   if (result.kind === 'unavailable') return { text: JSON.stringify(result) };
   const review = buildPack({ rows: result.rows, cadence: 'chat', businessId: result.businessId, now, handbooks });
-  return { text: JSON.stringify({ kind: 'coach_review', status: 'available', review }) };
+  return { text: JSON.stringify({ kind: 'coach_review', status: 'available', business_name: result.businessName, review }) };
 }

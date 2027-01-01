@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { UseQueryResult } from '@tanstack/react-query';
 import type { WorkspaceSummary } from './workspace-types';
+import { isUnauthorizedError } from '@/lib/auth-recovery';
 import { notFound } from 'next/navigation';
 import { WorkspaceFailure, WorkspaceLoading } from './workspace-loading';
 import { statusOf } from '@/trpc/read-retry';
@@ -10,9 +11,10 @@ import { WorkspaceShell } from './workspace-shell';
 
 export function WorkspaceData({ summary, sample }: { summary: UseQueryResult<WorkspaceSummary, unknown>; sample: boolean }) {
   if (sample) return <WorkspaceShell summary={SAMPLE_WORKSPACE} />;
-  if (summary.isPending || !summary.isFetchedAfterMount) return <WorkspaceLoading />;
-  const status = statusOf(summary.error);
-  if (status === 403 || status === 401) notFound();
+  if (summary.isPending || !summary.isFetchedAfterMount || isUnauthorizedError(summary.error)) {
+    return <WorkspaceLoading />;
+  }
+  if (statusOf(summary.error) === 403) notFound();
   if (!summary.isError && summary.data) return <WorkspaceShell summary={summary.data} />;
   return <WorkspaceFailure message="账号数据没有读到，请再试一次。"
     fetching={summary.isFetching} retry={() => void summary.refetch()} />;

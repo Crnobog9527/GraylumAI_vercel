@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION public.posts_turn_read(p_actor_id uuid, p_session_id 
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE since timestamptz; since_day date; today date := (clock_timestamp() AT TIME ZONE 'UTC')::date; data jsonb; review jsonb;
+DECLARE work_brand uuid; since timestamptz; since_day date; today date := (clock_timestamp() AT TIME ZONE 'UTC')::date; data jsonb; review jsonb; brands jsonb;
 BEGIN
  IF p_actor_id IS NULL OR p_session_id IS NULL OR p_window_days IS NULL OR p_window_days NOT BETWEEN 1 AND 90
    OR p_review IS NULL OR p_benchmarks IS NULL THEN
@@ -18,6 +18,15 @@ BEGIN
      AND s.content_deleted_at IS NULL AND s.erased_at IS NULL)
    OR EXISTS (SELECT 1 FROM account_erasure_requests r WHERE r.profile_id = p_actor_id) THEN
   RETURN jsonb_build_object('kind', 'unavailable', 'reason', 'source_deleted');
+ END IF;
+ -- Resolve legacy, shared and platform work sessions again, including revoked positioning sources.
+ IF EXISTS (SELECT FROM runtime_sessions s WHERE s.id=p_session_id AND s.actor_id=p_actor_id
+   AND s.scope->>'kind'='work_item') THEN
+  SELECT t.business_id INTO work_brand FROM library_turn_scope(p_actor_id,p_session_id) t
+   WHERE t.mode IN ('legacy','shared','target');
+  IF work_brand IS NULL THEN
+   RETURN jsonb_build_object('kind','unavailable','reason','source_deleted');
+  END IF;
  END IF;
  since := clock_timestamp() - make_interval(days => p_window_days);
  since_day := (since AT TIME ZONE 'UTC')::date;
@@ -29,7 +38,8 @@ BEGIN
     'delayed', c.status = 'connected' AND c.consent_auto_track AND (c.last_success_at IS NULL
      OR c.last_success_at < clock_timestamp() - interval '2 days') AND (c.refresh_day IS NULL OR c.refresh_day < today - 1),
     'manualRefreshAt', c.manual_refresh_at) ORDER BY c.created_at, c.id)
-   FROM social_connections c WHERE c.actor_id = p_actor_id AND c.role = 'own' AND c.status NOT IN ('deleting', 'pending_selection')), '[]'::jsonb),
+   FROM social_connections c WHERE c.actor_id = p_actor_id AND c.role = 'own' AND (work_brand IS NULL OR c.business_id=work_brand)
+    AND c.status NOT IN ('deleting', 'pending_selection')), '[]'::jsonb),
   'posts', coalesce((SELECT jsonb_agg(jsonb_build_object('id', p.id, 'connectionId', p.connection_id, 'source', p.source,
     'url', p.post_url, 'postedAt', p.posted_at, 'postedAtSource', p.posted_at_source, 'firstSeenAt', p.created_at,
     'titleExcerpt', p.title_excerpt, 'workItemId', p.work_item_id,
@@ -38,18 +48,33 @@ BEGIN
      FROM social_metric_snapshots s WHERE s.actor_id = p_actor_id AND s.post_id = p.id AND s.captured_on >= since_day
      ORDER BY s.captured_on DESC LIMIT 1)) ORDER BY coalesce(p.posted_at, p.created_at) DESC, p.id)
    FROM (SELECT q.* FROM social_posts q JOIN social_connections c ON c.id = q.connection_id AND c.actor_id = p_actor_id
-    WHERE q.actor_id = p_actor_id AND c.role = 'own' AND c.status NOT IN ('deleting', 'pending_selection')
+    WHERE q.actor_id = p_actor_id AND NOT q.work_erased
+     AND NOT EXISTS (SELECT FROM growth_publications gp WHERE gp.actor_id=p_actor_id AND gp.post_id=q.id AND gp.simulated)
+     AND c.role = 'own' AND (work_brand IS NULL OR c.business_id=work_brand)
+    AND c.status NOT IN ('deleting', 'pending_selection')
      AND coalesce(q.posted_at, q.created_at) >= since
     ORDER BY coalesce(q.posted_at, q.created_at) DESC, q.id LIMIT 500) p), '[]'::jsonb)) INTO data;
- IF NOT p_review THEN RETURN jsonb_build_object('kind', 'posts', 'data', data); END IF;
+ -- Keep data and review compatible with strict clients during a database-first rollout.
+ SELECT coalesce(jsonb_object_agg(c.id,jsonb_build_object('businessId',c.business_id,'name',
+   (SELECT b.name FROM opc_businesses b WHERE b.actor_id=p_actor_id AND b.id=c.business_id
+      AND b.erased_at IS NULL AND b.archived_at IS NULL))),'{}') INTO brands
+ FROM social_connections c WHERE c.actor_id=p_actor_id AND (work_brand IS NULL OR c.business_id=work_brand)
+  AND ((c.role='own' AND c.status NOT IN ('deleting','pending_selection'))
+    OR (p_review AND p_benchmarks AND c.role='benchmark' AND c.status='connected' AND c.consent_read));
+ IF NOT p_review THEN RETURN jsonb_build_object('kind', 'posts', 'brands', brands, 'data', data); END IF;
  -- The review's history in this one read: the 30 newest own posts, and the benchmark supplement of a plan that has it.
- WITH accounts AS (SELECT c.id, c.platform FROM social_connections c WHERE c.actor_id = p_actor_id AND c.role = 'benchmark'
+ WITH accounts AS (SELECT c.id, c.platform FROM social_connections c WHERE c.actor_id = p_actor_id AND c.role = 'benchmark' AND (work_brand IS NULL OR c.business_id=work_brand)
    AND c.status = 'connected' AND c.consent_read AND p_benchmarks),
  own AS (SELECT q.id FROM social_posts q JOIN social_connections c ON c.id = q.connection_id AND c.actor_id = p_actor_id
-   WHERE q.actor_id = p_actor_id AND c.role = 'own' AND c.status NOT IN ('deleting', 'pending_selection')
+   WHERE q.actor_id = p_actor_id AND NOT q.work_erased
+     AND NOT EXISTS (SELECT FROM growth_publications gp WHERE gp.actor_id=p_actor_id AND gp.post_id=q.id AND gp.simulated)
+     AND c.role = 'own' AND (work_brand IS NULL OR c.business_id=work_brand)
+    AND c.status NOT IN ('deleting', 'pending_selection')
     AND q.posted_at >= since AND q.posted_at <= clock_timestamp() ORDER BY q.posted_at DESC, q.id LIMIT 30),
  benchmark AS (SELECT q.* FROM social_posts q JOIN accounts c ON c.id = q.connection_id
-   WHERE q.actor_id = p_actor_id AND q.posted_at >= since AND q.posted_at <= clock_timestamp() ORDER BY q.posted_at DESC, q.id LIMIT 30)
+   WHERE q.actor_id = p_actor_id AND NOT q.work_erased
+     AND NOT EXISTS (SELECT FROM growth_publications gp WHERE gp.actor_id=p_actor_id AND gp.post_id=q.id AND gp.simulated)
+     AND q.posted_at >= since AND q.posted_at <= clock_timestamp() ORDER BY q.posted_at DESC, q.id LIMIT 30)
  SELECT jsonb_build_object(
   'histories', coalesce((SELECT jsonb_agg(jsonb_build_object('postId', o.id, 'snapshots', coalesce((SELECT jsonb_agg(
     jsonb_build_object('capturedOn', s.captured_on, 'metrics', s.metrics, 'missingFields', to_jsonb(s.missing_fields), 'source', s.source)
@@ -70,6 +95,7 @@ BEGIN
      WHERE s.actor_id = p_actor_id AND s.connection_id = c.id AND s.post_id IS NULL AND s.metrics ? 'followers'
       AND NOT ('followers' = ANY(s.missing_fields)) AND s.captured_on = today - 7 LIMIT 1),
     'note', CASE WHEN c.source = 'postforme' THEN '平台不提供' ELSE '未取到时不比较' END))
-   FROM social_connections c WHERE c.actor_id = p_actor_id AND c.role = 'own' AND c.status = 'connected'), '[]')) INTO review;
- RETURN jsonb_build_object('kind', 'posts', 'data', data, 'review', review);
+   FROM social_connections c WHERE c.actor_id = p_actor_id AND c.role = 'own' AND (work_brand IS NULL OR c.business_id=work_brand)
+    AND c.status = 'connected'), '[]')) INTO review;
+ RETURN jsonb_build_object('kind', 'posts', 'brands', brands, 'data', data, 'review', review);
 END $function$;
