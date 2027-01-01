@@ -87,6 +87,12 @@ describe('parseReportDataBlock', () => {
     expect(none.fallback.thisWeek).toContain('注册账号');
   });
 
+  it('keeps per-topic pillars and reads reports written without them', () => {
+    const topic = SAMPLE_REPORT_DATA.topics![0]!;
+    const topics = [{ ...topic, pillar: '制作过程' }, topic];
+    expect(parseReportDataBlock(block(row('topics', topics))).data.topics).toEqual(topics);
+  });
+
   it('cuts a list at its maximum and records the rest', () => {
     const topic = SAMPLE_REPORT_DATA.topics![0];
     const parsed = parseReportDataBlock(block(row('topics', Array.from({ length: 14 }, () => topic))));

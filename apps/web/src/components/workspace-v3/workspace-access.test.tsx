@@ -51,6 +51,17 @@ it('hides previous data on a new mount and after an unsuccessful refresh', () =>
   expect(failed).not.toContain('/app/positioning');
 });
 
+it('keeps cached grants and account data hidden while the provider recovers a login', () => {
+  const expired = { isFetchedAfterMount: true, isError: true, error: { data: { httpStatus: 401 } } };
+  access.mockReturnValue({ ...expired, data: { enabled: true } });
+  summary.mockReturnValue({ ...expired, data: { source: 'live', brands: [] } });
+  expect(render(<WorkspaceGate />)).toContain('signed-in-shell');
+  expect(render(<WorkspaceData summary={summary()} sample={false} />)).toContain('signed-in-shell');
+  access.mockReturnValue({ data: { enabled: true }, isFetchedAfterMount: true });
+  member.mockReturnValue(expired);
+  expect(render(<WorkspaceGate />)).toContain('signed-in-shell');
+});
+
 it.each(['access', 'summary', 'membership', 'none'])('requires fresh credits and withholds warnings when waiting for %s', waiting => {
   access.mockReturnValue({ data: { enabled: true }, isFetchedAfterMount: waiting !== 'access' });
   summary.mockReturnValue({ data: { source: 'live', brands: [] }, isFetchedAfterMount: waiting !== 'summary' });

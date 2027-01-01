@@ -1,4 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { topicEvidence } from './topic-context';
 import { useState } from 'react';
 import { CalendarDays, ChevronRight, Lightbulb, Plus, Sparkles } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
@@ -34,18 +35,20 @@ function directory({ page, slots, brief }: Props) {
   const plans: Idea[] = slots.map(slot => {
     const ids = slot.platforms.filter(p => view.platform === 'all' || view.platform === p);
     const linked = ids.some(p => platforms.includes(p));
-    const matches = linked ? topics.filter(topic => topic.title.trim() === planTitle(slot)) : [];
+    const { topic, suggestion } = linked ? topicEvidence(brief, planTitle(slot) ?? '', slot, facts) : {};
+    const details = fields(topic, linked);
+    if (suggestion) details.why = '验证「' + suggestion + '」';
     return {
       id: 'plan:' + slot.id, title: slot.title?.trim() || '待定选题', slot, platforms: ids,
-      direction: slot.direction?.trim() || '方向待定', source: slot.workItemId ? '已做成作品' : '计划',
-      ...fields(matches.length === 1 ? matches[0] : undefined, linked),
+      direction: slot.direction?.trim() || '方向待定', source: slot.workItemId ? '已做成作品' : suggestion ? '按方向补题' : '计划',
+      ...details,
     };
   });
   const pool: Idea[] = topics.flatMap((topic, index) => {
     const title = topic.title.trim();
-    if (facts.slots.some(slot => planTitle(slot) === title)) return [];
-    // The report has no per-topic pillar or plan date.
-    return [{ id: 'report:' + index + ':' + title, title, platforms, source: '定位推荐', direction: '', ...fields(topic) }];
+    if (facts.slots.some(slot => slot.platforms.some(p => platforms.includes(p)) && planTitle(slot) === title)) return [];
+    const direction = brief.pillars.find(d => d === clean(topic.pillar)) ?? '';
+    return [{ id: 'report:' + index + ':' + title, title, platforms, source: '定位推荐', direction, ...fields(topic) }];
   });
   // Match LocalPlan's UTF-16 limit without splitting a trailing emoji.
   const pillars = brief.local ? [brief.local.topic.slice(0, 80).replace(/[\uD800-\uDBFF]$/, '').trim()] : brief.pillars;
@@ -160,7 +163,7 @@ export function TopicDirectory({ page, slots, brief }: Props) {
       {!slots.length && <p className={s.empty}>还没有可用的安排。<button onClick={() => page.open('goals')}>查看目标和计划</button></p>}
       <div className={s.columns}>
         {columns.map(direction => {
-          const items = ideas.filter(x => x.direction === direction);
+          const items = [...plans, ...extra].filter(x => x.direction === direction);
           const shown = items.filter(x => state(x) === tab);
           return <section className={s.column} key={direction}>
             <header><i><Lightbulb size={17} /></i><b title={direction}>

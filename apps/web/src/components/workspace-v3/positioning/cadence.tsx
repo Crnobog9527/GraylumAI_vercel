@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { firstPlanDates, firstPlanTopics, type PlanTopic } from '@repo/api/src/shared/firstPlanDates';
 import { addDays } from '@repo/api/src/shared/growth';
-import { firstPlanDates } from '@repo/api/src/shared/firstPlanDates';
 import type { PlanRow } from './month-grid';
 
 export const frequencies = {
@@ -13,6 +13,12 @@ export const frequencies = {
 export type Rate = keyof typeof frequencies;
 const rates = Object.keys(frequencies) as Rate[];
 const week = (start: string, date: string) => Math.floor((Date.parse(date) - Date.parse(start)) / 604800000);
+
+export function trialPurpose(start: string | undefined, slot: PlanRow, rows: PlanRow[]) {
+  const repeat = start && week(start, slot.plannedOn) > 0 && rows.some(row =>
+    row.plannedOn < slot.plannedOn && row.direction === slot.direction && row.platforms.some(p => slot.platforms.includes(p)));
+  return repeat ? '换个例子能否再有回应' : '这个方向能否吸引人';
+}
 
 export function calendar(start: string, today: string) {
   const three = firstPlanDates(start, today);
@@ -37,11 +43,11 @@ export function options(start: string, today: string, selected: Rate) {
   return { dates, current, notice, choices: rates.filter(rate => seen.get(dates[rate].join()) === rate && (rate !== 'three' || current !== rate)) };
 }
 
-export function schedule(start: string, dates: string[], rate: Rate, directions: string[], first: PlanRow) {
-  const initial = dates.filter(day => week(start, day) < 2).length;
-  const count = rate === 'three' || rate === 'four' ? initial : Math.max(initial, directions.length);
-  return dates.map((plannedOn, i) => ({ ...first, plannedOn, title: i ? null : first.title,
-    direction: i < count ? directions[i % directions.length]! : null }));
+export function schedule(start: string, dates: string[], rate: Rate, directions: string[],
+  first: Pick<PlanRow, 'title' | 'platforms'>, topics?: readonly PlanTopic[]) {
+  const reduced = rate !== 'three' && rate !== 'four';
+  return firstPlanTopics(start, dates, directions, first.title!, topics, reduced)
+    .map(row => ({ ...row, platforms: first.platforms }));
 }
 
 export function experiments(start: string, rows: PlanRow[], single: boolean) {
