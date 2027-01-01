@@ -590,7 +590,7 @@ it('carries the six report topics into individually actionable slots after reloa
   try {
     page.setDefaultTimeout(4000);
     await page.goto(ORIGIN + '/app/workspace?sixTopics');
-    await button('查看首月目标和计划').click();
+    await ui(button('查看首月目标和计划')).toHaveCount(0);
     await button('确认目标，预览计划').click();
     const dialog = page.getByRole('dialog');
     const titles = ['一只杯子怎么做', '拉坯要用哪种刀', '透明釉怎么调', '怎样接稳杯把', '修坯刀怎么磨', '釉面为什么开裂'];
@@ -624,7 +624,7 @@ it.each(['shortNames', 'firstOnly', 'latePlan', 'directions=1', 'directions=3'])
     try {
       page.setDefaultTimeout(4000);
       await page.goto(ORIGIN + '/app/workspace?' + (supplied ? 'sixTopics&' : '') + mode);
-      await button('查看首月目标和计划').click();
+      await ui(button('查看首月目标和计划')).toHaveCount(0);
       await button('确认目标，预览计划').click();
       const dialog = page.getByRole('dialog');
       await ui(dialog.locator('li strong[title]').first()).toHaveText('一只杯子怎么做');
@@ -667,7 +667,7 @@ it.each([1440, 1280])('opens six consecutive works despite the previous director
   try {
     page.setDefaultTimeout(5000);
     await page.goto(ORIGIN + '/app/workspace?sixTopics&race');
-    await button('查看首月目标和计划').click();
+    await ui(button('查看首月目标和计划')).toHaveCount(0);
     await button('确认目标，预览计划').click();
     const titles = await page.getByRole('dialog').locator('li strong[title]').allTextContents();
     expect(titles).toHaveLength(6);
@@ -721,7 +721,7 @@ it.each(['otherBrand', 'archived', 'deleted', 'denied', 'leave'])(
     try {
       page.setDefaultTimeout(5000);
       await page.goto(ORIGIN + '/app/workspace?sixTopics&race');
-      await button('查看首月目标和计划').click();
+      await ui(button('查看首月目标和计划')).toHaveCount(0);
       await button('确认目标，预览计划').click();
       await button('就按这个来').click();
       await button('去定选题').click();
@@ -752,7 +752,7 @@ it.each(['slow', 'unavailable', 'otherWork', 'leave'])('only reads back a confir
   try {
     page.setDefaultTimeout(5000);
     await page.goto(ORIGIN + '/app/workspace?sixTopics&race&checkPlan');
-    await button('查看首月目标和计划').click();
+    await ui(button('查看首月目标和计划')).toHaveCount(0);
     await button('确认目标，预览计划').click();
     await button('就按这个来').click();
     await button('去定选题').click();
