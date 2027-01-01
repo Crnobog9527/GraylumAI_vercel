@@ -22,7 +22,7 @@ export const PERSISTED_PATHS: ReadonlySet<string> = new Set([
   'runtime.view', 'runtime.choices', 'user.getUserProfile', 'user.getEntitlements', 'credits.getBalance', 'publishMonitor.features',
   // The data review page (Owner 2026-12-10: show the last read at once, then refresh). Only the user's own connections, post data
   // and weekly trend; no token or secret is in them. A refused re-read (membership ended, switch off) still wins over the copy.
-  'publishMonitor.connections', 'publishMonitor.data', 'publishMonitor.trend',
+  'publishMonitor.connections', 'publishMonitor.data', 'publishMonitor.trend', 'growth.summary',
 ]);
 /** The reads that are per conversation: only the most recent ones are kept. */
 const PER_CONVERSATION = new Set(['runtime.view', 'opc.sessionResults']);
@@ -34,6 +34,9 @@ export const MAX_BYTES = 1_500_000;
  * says (the copy is shown meanwhile), and they are still saved: invalid here means "not confirmed yet", not "gone". An invalidation that
  * comes later (a deleted conversation or result; the provider wraps invalidateQueries) takes the hash out (forgetPending), and the read is no longer saved.
  */
+// Only a snapshot restored for this login may stand in for the first delivery read.
+const restoredPlans = new WeakMap<object, string>();
+export const restoredPlanOwner = (data: object) => restoredPlans.get(data);
 const restoredPending = new Set<string>();
 export const forgetPending = (hash: string) => { restoredPending.delete(hash); };
 const worthSaving = (query: { queryHash: string; state: { isInvalidated: boolean } }) => !query.state.isInvalidated || restoredPending.has(query.queryHash);
@@ -101,9 +104,9 @@ export function persistQueryCache(client: QueryClient, userId: string | null, op
     let queries = limitQueries([...merged.values()], now);
     const write = () => JSON.stringify({ v: 1, build, userId, savedAt: now, queries } satisfies Saved);
     let text = write();
-    // Over the cap: drop the least recently updated per-conversation reads first, then give up.
+    // Over the cap: drop the least recently updated conversation and plan reads first, then give up.
     while (text.length > MAX_BYTES) {
-      const oldest = queries.filter(query => PER_CONVERSATION.has(queryPath(query.queryKey) ?? ''))
+      const oldest = queries.filter(query => queryPath(query.queryKey) === 'growth.summary' || PER_CONVERSATION.has(queryPath(query.queryKey) ?? ''))
         .sort((a, b) => a.state.dataUpdatedAt - b.state.dataUpdatedAt)[0];
       if (!oldest) { clearPersistedCache(options); return; }
       queries = queries.filter(query => query !== oldest);
@@ -132,7 +135,13 @@ export function restoreQueryCache(client: QueryClient, userId: string | null, op
     const queries = limitQueries(saved.queries as Queries, options?.now ?? Date.now());
     // Mark only the saved snapshots stale. The provider treats invalidateQueries as
     // a real change (e.g. deletion) and discards inactive directories on that call.
-    for (const query of queries) query.state.isInvalidated = true;
+    for (const query of queries) {
+      query.state.isInvalidated = true;
+      const data = query.state.data;
+      if (queryPath(query.queryKey) === 'growth.summary' && data && typeof data === 'object') {
+        restoredPlans.set(data, userId);
+      }
+    }
     hydrate(client, { mutations: [], queries });
     for (const query of queries) restoredPending.add(query.queryHash);
     return queries.length > 0;
@@ -142,12 +151,15 @@ export function restoreQueryCache(client: QueryClient, userId: string | null, op
   }
 }
 
-const directoryReads = new Set(['opc.library', 'opc.businesses', 'publishMonitor.data', 'publishMonitor.connections', 'publishMonitor.trend']);
+const directoryReads = new Set([
+  'growth.summary', 'opc.library', 'opc.businesses', 'publishMonitor.data', 'publishMonitor.connections', 'publishMonitor.trend',
+]);
 
 // A deletion while away must not paint the old directory on the next mount.
 // Active readers keep their normal invalidation/refetch behavior.
 export function forgetInvalidatedRead<TError>(query: Query<unknown, TError>) {
   forgetPending(query.queryHash);
+  if (query.state.data && typeof query.state.data === 'object') restoredPlans.delete(query.state.data);
   if (!query.getObserversCount() && directoryReads.has(queryPath(query.queryKey) ?? '')) {
     void query.cancel({ silent: true });
     query.setState({ data: undefined, dataUpdatedAt: 0, status: 'pending', fetchStatus: 'idle', isInvalidated: true });

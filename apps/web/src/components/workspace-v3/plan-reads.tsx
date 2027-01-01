@@ -1,6 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { createContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { isTransientReadError } from '@/trpc/read-retry';
+import { restoredPlanOwner } from '@/lib/persisted-cache';
+import { readSessionUserIdSync } from '@/lib/session-user';
 import { trpc } from '@/trpc/client';
 import { useDelayedRefresh, useGoalReads, useNavigationRefresh } from './account-reads';
 import { DirectoryReads, useWorkLibrary, WorkLibrary } from './directory-reads';
@@ -13,10 +15,10 @@ function usePlan(businessId: string, editing: boolean, speculative: boolean) {
   const query = trpc.growth.summary.useQuery({ businessId }, {
     // Use the separate directory batch while the first batch is pending. A stale hint must
     // never delay the real summary, and the library itself waits for a confirmed business.
-    trpc: { context: { workspaceDirectory: speculative } },
+    trpc: { context: { workspaceDirectory: speculative, workspacePlan: true } },
     refetchOnMount: 'always', refetchOnWindowFocus: 'always', retry: false,
   });
-  const hasWorks = query.isFetchedAfterMount && query.data?.businessId === businessId
+  const hasWorks = query.data?.businessId === businessId
     && (query.data.slots.some(slot => !!slot.workItemId) || !!query.data.independentWorks?.length);
   const library = useWorkLibrary(editing, !speculative);
   const delayed = useDelayedRefresh(library);
@@ -54,7 +56,15 @@ export function PlanReads({ businessId, view, admitted, speculative, children }:
   const visit = view ? view.tab + ':' + view.platform : '';
   useNavigationRefresh(visit, [membership, profile, brands, grant, query, library]);
   const facts = query.isFetchedAfterMount && query.data?.businessId === businessId ? plan.facts : undefined;
-  const content = retry || opening === 'retrying' || (!query.isFetchedAfterMount && !query.isError)
+  // A restored list is only for display. Details and editors still need this visit's plan.
+  const owner = profile.isFetchedAfterMount && !profile.isError ? profile.data?.id : undefined;
+  const preview = !query.isFetchedAfterMount && query.isFetching && !query.isError && admitted && !speculative
+    && (view?.tab === 'schedule' || view?.tab === 'review') && !new URLSearchParams(search).has('slot')
+    && view.brand.id === businessId && query.data?.businessId === businessId
+    && !!owner && owner === restoredPlanOwner(query.data) && owner === readSessionUserIdSync()
+    && brands.isFetchedAfterMount && !brands.isError && brands.data?.some(b => b.businessId === businessId && !b.isArchived)
+    && !library.isError;
+  const content = retry || opening === 'retrying' || (!preview && !query.isFetchedAfterMount && !query.isError)
     ? <WorkspaceLoading label="正在读取目标和计划…" /> : children;
   return <Plan.Provider value={plan}>
     <WorkLibrary.Provider value={library}>

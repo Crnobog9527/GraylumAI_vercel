@@ -39,10 +39,9 @@ export function transportLink(options: TransportOptions): TRPCLink<AppRouter> {
         true: httpBatchLink(shared),
         false: httpBatchLink(batch),
       }),
-      // An explicit plan in the head is independent of account admission. Keep both
-      // request shapes stable regardless of React subscription order.
-      false: shared === batch ? httpBatchLink(batch) : splitLink({
-        condition: op => !!window.__takeWorkspaceOpening && op.path === 'growth.summary',
+      // Keep admission independent even when the head script lost the startup race.
+      false: splitLink({
+        condition: op => op.context.workspacePlan === true && op.path === 'growth.summary',
         true: httpBatchLink(shared),
         false: httpBatchLink(shared),
       }),

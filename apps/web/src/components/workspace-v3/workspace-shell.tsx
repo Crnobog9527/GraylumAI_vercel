@@ -83,10 +83,13 @@ function LiveAccount({ view, origin }: { view: WorkspaceView; origin: unknown })
     return <main className={styles.pane}><p role="alert">暂时读不到当前账号的计划。
       <button type="button" onClick={() => void query.refetch()}>重试</button></p></main>;
   }
-  if (!query.isFetchedAfterMount || !facts) {
+  if (!facts) {
     return <main className={styles.pane}><p role="status">正在读取目标和计划…</p></main>;
   }
   const paid = ['pro', 'gold'].includes(membership.data?.level ?? '');
+  if (!query.isFetchedAfterMount) {
+    return <AccountArea key="snapshot" view={view} origin={origin} facts={facts} preview />;
+  }
   const notice = <>
     {memberDelayed && <p role="alert">会员资格暂时未能更新。<button onClick={() => void membership.refetch()}>重试</button></p>}
     {planDelayed && <p role="alert">计划暂时未能更新，显示上次读取的内容。<button onClick={() => void query.refetch()}>重试</button></p>}
@@ -129,7 +132,8 @@ function LoopPage(props: LoopPageProps) {
 }
 
 /** One account's pages. Mounted anew for another brand, so nothing of the brand before it stays on the screen. */
-function AccountArea({ view, origin, facts, paid, retryNames, notice }: {
+function AccountArea({ view, origin, facts, paid, retryNames, notice, preview }: {
+  preview?: boolean;
   notice?: React.ReactNode;
   view: WorkspaceView; origin: unknown; facts?: GrowthSummary; paid?: boolean; retryNames?: () => void;
 }) {
@@ -201,7 +205,8 @@ function AccountArea({ view, origin, facts, paid, retryNames, notice }: {
       <div className={styles.center}>
         <AccountHeader view={view} origin={origin} sample={!facts} paid={paid} writing={tab === 'works' && !!slot?.workItemId}
           onOpenTab={openTab} onScope={showScope} />
-        <main key={JSON.stringify([tab, platform, slotId, scheduleDate, dayView, publicationId])} className={styles.pane} data-workspace-pane="">
+        <main key={JSON.stringify([tab, platform, slotId, scheduleDate, dayView, publicationId])} className={styles.pane}
+          data-workspace-pane="" inert={preview} aria-busy={preview}>
           {retryNames && tab !== 'works' && <p role="alert" className={styles.nameError}>
             作品名暂不可用。<button type="button" onClick={retryNames}>重新读取</button>
           </p>}

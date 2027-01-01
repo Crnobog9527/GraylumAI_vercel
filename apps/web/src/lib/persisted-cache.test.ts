@@ -170,7 +170,7 @@ describe('persisted chat view', () => {
   });
 });
 
-it.each(['opc.library', 'publishMonitor.data', 'publishMonitor.trend', 'opc.businesses'])(
+it.each(['growth.summary', 'opc.library', 'publishMonitor.data', 'publishMonitor.trend', 'opc.businesses'])(
   'forgets a refused %s in memory and on the next reload, including a restored pending read', path => {
     const queryKey = key(path.split('.'));
     const options = { storage: storage(), now: NOW, build: 'test' };
