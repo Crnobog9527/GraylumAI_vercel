@@ -63,12 +63,12 @@ function useCanvasIO(businessId: string): CanvasIO {
     preview: input => utils.canvasPreview.fetch(input, fresh),
     save: input => save.mutateAsync(input),
     create: input => create.mutateAsync(input),
+    refreshDay: () => { if (plan?.canRefreshDay) void tasks?.update(); },
     change: async input => {
       const result = await change.mutateAsync(input);
       // The new work must also be listed if the user skips the shortcut and goes straight to the directory.
       if (input.op === 'derive') await utils.summary.invalidate({ businessId });
       if (input.op === 'target' || input.op === 'confirm') refreshResults();
-      else if (input.op === 'save' && input.action !== 'edit' && plan?.canRefreshDay()) void tasks?.update();
       return result;
     },
     resolve: input => resolve.mutateAsync(input),

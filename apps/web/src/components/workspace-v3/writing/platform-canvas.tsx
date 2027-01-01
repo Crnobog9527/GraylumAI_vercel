@@ -110,6 +110,14 @@ function Editor({ actor, day, initial, focus, io, readOnly, back, open, schedule
   const disabled = blocked || readOnly || obsolete || frozen || (!t && !shared) || !!needsScript || !!d?.canReplaceMedia;
   const changed = editPatch(draft?.changes ?? {}, value);
   const dirty = Object.keys(drafts).length > 0 || basisDirty;
+  // A failed daily read can remove a task-only work and unmount this editor.
+  // Wait for all drafts, including other platforms, then recheck the current permission.
+  const pendingDayRefresh = useRef(false);
+  useEffect(() => {
+    if (!pendingDayRefresh.current || dirty || busy || basisBusy) return;
+    pendingDayRefresh.current = false;
+    io.refreshDay?.();
+  });
   const mode = { active, all, collapsed, select: (n: number) => {
     collapse(all ? collapsed.includes(n) ? collapsed.filter(i => i !== n) : [...collapsed, n]
       : active === n && !collapsed.includes(n) ? [n] : []);
@@ -246,8 +254,12 @@ function Editor({ actor, day, initial, focus, io, readOnly, back, open, schedule
     if (input.op === 'save' && media === false) return;
     const cmd = media ? media.command : input;
     let attempted = false;
-    const send = () => {
-      if (!media || !media.claims.length || !io.media) return io.change(cmd);
+    const send = async () => {
+      if (!media || !media.claims.length || !io.media) {
+        const result = await io.change(cmd);
+        if (cmd.op === 'save' && cmd.action !== 'edit') pendingDayRefresh.current = true;
+        return result;
+      }
       const retry = attempted;
       attempted = true;
       return io.media.save(media, retry);

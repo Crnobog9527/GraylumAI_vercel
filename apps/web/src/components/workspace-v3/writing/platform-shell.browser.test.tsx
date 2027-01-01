@@ -98,6 +98,7 @@ const fixture = `
       }},
       today:{query:async()=>{
         window.todayReads = (window.todayReads || 0) + 1;
+        if (window.failDaily) throw Error('network');
         if (window.dayOff) {
           window.refusedDaily = true;
           throw Error('GROWTH_OFF');
@@ -1015,7 +1016,7 @@ it.each([true,false])('preserves the active platform draft until leaving the wor
   } finally { await close(); }
 }, 20000);
 
-it.each(['before', 'during', 'never'])('keeps other drafts on save when daily refresh is disabled %s', async timing => {
+it.each(['before', 'during', 'unseen', 'offline', 'save', 'discard', 'clean'])('protects platform drafts during daily refresh: %s', async timing => {
   const { page, close, errors } = await openTab(browser, html, { summary });
   page.setDefaultTimeout(4000);
   try {
@@ -1026,12 +1027,14 @@ it.each(['before', 'during', 'never'])('keeps other drafts on save when daily re
     await page.goto(base + 'topics');
     await page.getByLabel('今天的安排').getByText('今日新稿').click();
     const body = page.getByRole('textbox', { name:'正文', exact:true });
-    await body.fill('平台草稿未存');
+    if (timing !== 'clean') await body.fill('平台草稿未存');
     const scope = page.getByLabel('稿件范围');
     await scope.getByRole('button',{name:/TikTok/}).click();
     const reads = await page.evaluate<number>('window.todayReads');
     const disable = () => page.evaluate('window.dayOff = true; window.refreshCapabilities({dayActorId:undefined, stamp:2})');
     if (timing === 'before') await disable();
+    if (timing === 'unseen') await page.evaluate('window.dayOff = true');
+    if (timing === 'offline') await page.evaluate('window.failDaily = true');
     if (timing === 'during') await page.evaluate('window.holdSave = true');
     await page.getByRole('button',{name:'另存一版',exact:true}).click();
     if (timing === 'during') {
@@ -1042,9 +1045,24 @@ it.each(['before', 'during', 'never'])('keeps other drafts on save when daily re
     }
     await ui(page.getByText('已另起草稿，原稿与确认不变。')).toBeVisible();
     expect(await page.evaluate('window.refusedDaily')).toBeUndefined();
-    expect(await page.evaluate<number>('window.todayReads') > reads).toBe(timing === 'never');
-    await scope.getByRole('button',{name:/X ·/}).click();
-    await ui(body).toHaveValue('平台草稿未存');
+    if (timing !== 'clean') {
+      expect(await page.evaluate('window.todayReads')).toBe(reads);
+      await scope.getByRole('button',{name:/X ·/}).click();
+      await ui(body).toHaveValue('平台草稿未存');
+      if (timing === 'save') {
+        await page.getByRole('button',{name:'保存平台稿',exact:true}).click();
+      } else {
+        page.once('dialog', dialog => dialog.accept());
+        await page.getByRole('button',{name:'放弃修改',exact:true}).click();
+      }
+      await ui(page.getByRole('button',{name:'放弃修改',exact:true})).toHaveCount(0);
+    }
+    if (timing === 'before' || timing === 'during') {
+      expect(await page.evaluate('window.todayReads')).toBe(reads);
+    } else {
+      await page.waitForFunction(n => Reflect.get(window,'todayReads') > n, reads);
+      expect(!!await page.evaluate('window.refusedDaily')).toBe(timing === 'unseen');
+    }
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);

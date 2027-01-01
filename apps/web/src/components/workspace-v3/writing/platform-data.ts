@@ -30,6 +30,7 @@ export type CanvasIO = {
     save: (input:MediaEdit,retry:boolean)=>Promise<{versionId:string;revision:number}>;
   };
   load: (key: WorkKey) => Promise<CanvasData>;
+  refreshDay?: () => void;
   change: (command: CanvasCommand) => Promise<CanvasResult>;
   history: (input: PlatformHistoryKey) => Promise<PlatformHistory>;
   compare: (input: BasisDetailKey) => Promise<BasisDetail>;

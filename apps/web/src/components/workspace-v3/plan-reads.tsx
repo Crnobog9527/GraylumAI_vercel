@@ -57,14 +57,8 @@ function usePlan(businessId: string, tab: WorkspaceView['tab'] | undefined, sear
   if (startReceipt[0] && (tab !== 'topics' || startReceipt[0].origin !== location.href)) startReceipt[1](undefined);
   const held = useEditingPlan(businessId, tab, slot, raw);
   const query = held ? { ...raw, data: held.data, dataUpdatedAt: held.dataUpdatedAt } : raw;
-  // A save may finish after the capability changed. Never refresh a retained task
-  // list for a different or disabled actor, as a refused read removes the open work.
-  const dayActor = useRef<string | undefined>(undefined);
-  useLayoutEffect(() => {
-    dayActor.current = raw.data?.dayActorId;
-    return () => { dayActor.current = undefined; };
-  }, [raw.data?.dayActorId]);
-  const canRefreshDay = () => !!dayActor.current && dayActor.current === query.data?.dayActorId;
+  // Never refresh the editor's retained task list for a different or disabled actor.
+  const canRefreshDay = !!raw.data?.dayActorId && raw.data.dayActorId === query.data?.dayActorId;
   const hasWorks = query.data?.businessId === businessId
     && (query.data.slots.some(slot => !!slot.workItemId) || !!query.data.independentWorks?.length);
   const library = useWorkLibrary(tab === 'works' && !!slot, !speculative);
