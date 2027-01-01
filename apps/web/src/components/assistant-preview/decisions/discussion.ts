@@ -31,8 +31,11 @@ export function postponed(q:string) {
 }
 export function undecided(q:string) {
   const text=q.replace(/\s/g,'');
+  // A tentative reply should not add a card. Clearing an existing field needs a stronger signal.
+  const parts=text.split(/[，,。；;！？!?]/);
+  if(parts.some(p=>/(?:再说|再定|再决定|再考虑|想想|想一想|考虑一下|先不定)(?:了|吧)?$/.test(p))) return true;
   if(postponed(q) || advice(q) || /不知道|不确定|没想好|没想清楚|没考虑好|没决定|没选好|只是举例|还在考虑|随便|你定吧/.test(text)) return true;
-  return text.split(/[，,。；;！？!?]/).some(part=>{
+  return parts.some(part=>{
     const intent=requestPart(part);
     return /^(?:不要|不想|不用|别|不)(?:再|更)?(?:做决定|确定|决定|定(?!期)|改|换|折中|短|轻松|加|试|选|填|继续|回答)/.test(intent) ||
       /^(?:不要|不用|不了|不急|不着急|不考虑|不做|不发|不弄|不需要)(?:了|吧)?$/.test(intent);

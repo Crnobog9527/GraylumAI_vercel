@@ -423,3 +423,30 @@ it('uses the field options and a complete custom answer, never a frequency objec
     expect(sampleAnswer(fields[2],q).kind).toBe('unclear');
   }
 });
+
+it.each(['下周再说','等数据出来再说','明天再定','忙完这阵再说','让我好好想想','我要考虑一下'])(
+  'holds a postponed proposal without undoing an existing field: %s',async q=>{
+    for(const scene of [revision('示例'),pillar(3),chapter,angles,next]){
+      const result=await scene.respond(q,scene.initial,[scene.initial[0]]);
+      expect(result.rejected).toBe(true);
+      expect(result.add).toBeUndefined();
+    }
+    expect(sampleAnswer(fields[0],q).kind).toBe('unclear');
+  },
+);
+it.each(['老客不多','新客从哪来','复购率太低','本地客人少','预约量少','推广好难','我的想法是先不定'])(
+  'does not record observations or deferrals as choices: %s',q=>{
+    expect(sampleAnswer(fields[0],q).kind).not.toBe('choose');
+  },
+);
+it.each([
+  [0,'就用老客带新客','老客带新客'],[0,'就用新客转化','新客转化'],[0,'改成本地婚礼单','本地婚礼单'],
+  [1,'改成图文为主','图文为主'],[1,'就用直播切片','直播切片'],[2,'改成每天一条','每天一条'],
+  [2,'每周 2 到 3 条','每周 2 到 3 条'],[3,'改成只放价格表','只放价格表'],
+] as const)('preserves a concrete field instruction in %s: %s',(index,q,value)=>{
+  expect(sampleAnswer(fields[index],q)).toEqual({kind:'choose',value});
+});
+
+it.each(['每周三到两条','每周 5 到 2 条','每周 2 到 3 条太多了'])('leaves invalid or disputed ranges open: %s',q=>{
+  expect(sampleAnswer(fields[2],q).kind).toBe('unclear');
+});

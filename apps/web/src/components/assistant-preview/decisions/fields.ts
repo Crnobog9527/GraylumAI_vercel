@@ -23,9 +23,17 @@ function namedChoice(field:string[],text:string) {
 function customAnswer(field:string[],text:string) {
   const value=text.replace(/^(?:我想|我)?(?:选择|选|就用|用|改成|改为|定为|换成)/,'').trim();
   // A number embedded in feedback is not an instruction to change the frequency.
-  if(field[0]==='频率' && /^(?:每周|一周)/.test(value))
-    return /^(?:每周|一周)\s*[1-9一两二三四五六七八九十]\d*\s*(?:条|次)$/.test(value)?value:undefined;
+  if(field[0]==='频率' && /^(?:每周|一周|每天)/.test(value)) {
+    const frequency=/^(?:每周|一周|每天)\s*([1-9]\d*|[一两二三四五六七八九十])(?:\s*到\s*([1-9]\d*|[一两二三四五六七八九十]))?\s*(?:条|次)$/;
+    const range=value.match(frequency);
+    if(!range) return;
+    const count=(n:string)=>Number(n) || '一二三四五六七八九十'.indexOf(n.replace('两','二'))+1;
+    return !range[2] || count(range[1])<=count(range[2]) ? value : undefined;
+  }
   if(/太多|太少|不了|不合适|不行|不对|不想|不够|不到|困难|错了|只是|待定|再说|再定|做不到|算了/.test(value)) return;
+  if(value===text && /^(?:本地|新客|老客|复购|预约|推广)/.test(value)) return;
+  if(value!==text && field[0]==='形式' && /^(?:图文|短视频|直播|图片)(?:为主|切片|连载|问答)?$/.test(value)) return value;
+  if(value!==text && field[0]==='主页' && /^只放.+表$/.test(value)) return value;
   if(/^我的想法(?:是.+)?$/.test(value)) return value;
   if(/^这项改为(?:周末|置顶|每周|提高|推广|吸引).+/.test(value)) return value;
   const parts=value.split(/[，,]/).map(s=>s.trim());
