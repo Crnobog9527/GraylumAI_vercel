@@ -1,6 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { option, type Scene } from './discussion';
 
+export const needsExplanation=(q:string)=>q.includes('为什么') || /^(我)?(还)?(不知道|不确定|没想好|怎么选)[。？！?!]*$/.test(q);
+
 export function adapt(platform:string,field:string[],source:string,why:string,required:boolean):Scene {
   const [key,first,second,other]=field;
   const label=platform+' · '+key;
@@ -8,7 +10,7 @@ export function adapt(platform:string,field:string[],source:string,why:string,re
   return {title:label,context:reason,intro:'正在聊「'+key+'」。你可以选一种，或直接说自己的想法。',
     quick:[first,second,...(field[4]?[field[4]]:[]),...(required?['为什么这么建议？']:[])],initial:[option('default',first,reason),option('alt',second,'另一种做法，需另行验证')],
     async respond(q){
-      if(q.includes('为什么')) return {reply:reason+'。先试「'+first+'」，再看效果。',highlight:'default'};
+      if(needsExplanation(q)) return {reply:reason+'。先试「'+first+'」，再看效果。',highlight:'default'};
       const next=q.includes('换个打法') ? other : q;
       return {reply:next,add:[option('own:'+next,next,'还需验证，不改其他项')]};
     }};

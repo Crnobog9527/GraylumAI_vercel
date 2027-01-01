@@ -7,7 +7,7 @@ import type { Values } from '../panel';
 function card({name,hint,dates,issue,skipped}:Pace):Values {
   // Keep blocked options disabled without showing the API batch limit in the preview.
   return {id:name,label:name,reason:hint,detail:'保留 '+dates.length+' 条，减少 '+skipped+' 条\n'+dates.join('、'),
-    disabled:issue.replace('超过单次 100 条上限，',''),limit:name.match(/\d+/)?.[0]??''};
+    hideDetail:issue && !dates.length ? 'yes' : '',disabled:issue.replace('超过单次 100 条上限，',''),limit:name.match(/\d+/)?.[0]??''};
 }
 
 export function replanOptions(base:PlanCalendar) {

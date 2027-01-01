@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { option, add, describe, own, type Scene } from '../discussion';
+import { option, add, describe, reject, own, type Scene } from '../discussion';
 const custom=(text:string,reason:string)=>add(option('user:'+text,text,reason));
 export type Matrix=Record<string,string[]>;
 const grid=(m:Matrix)=>Object.entries(m).map(([k,v])=>k+' → '+v.join('、')).join('\n');
@@ -18,12 +18,12 @@ export function division(matrix:Matrix, platforms:string[]):Scene {
       if(q.includes('少改')) return describe('soft','只改客人故事，原来的其他格子都保留。');
       const direction=Object.keys(matrix).find(k=>q.includes(k));
       const platform=platforms.find(p=>q.toLowerCase().includes(p.toLowerCase()));
-      if(!direction || !platform) return {reply:'要改哪个方向，发到哪个平台？请一起说。'};
+      if(!direction || !platform) return reject('要改哪个方向，发到哪个平台？请一起说。');
       const previous=picked[0] ?? options.find(o=>o.id.startsWith('edit:'));
       const base:Matrix=previous ? JSON.parse(previous.matrix) : matrix;
       const next=/不发|取消|撤下|移除/.test(q) ? base[direction].filter(p=>p!==platform) :
         /只发/.test(q)?[platform]:[...new Set([...base[direction],platform])];
-      if(!next.length) return {reply:'这个方向至少要保留一个平台。'};
+      if(!next.length) return reject('这个方向至少要保留一个平台。');
       const result={...base,[direction]:next};
       return add({...option('edit:'+grid(result),direction+' → '+next.join('、'),'只影响以后默认值',grid(result)),
         matrix:JSON.stringify(result)},'只调整了这一行。');

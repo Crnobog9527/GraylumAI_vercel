@@ -36,9 +36,9 @@ export function Session({scope,scene,role,onBack,children,extra,onAnswer}:Props)
     const result=await scene.respond(q,all,picked);
     const extra:Values[]|undefined=result.add?.map(v=>({...v,fresh:'新'}));
     const choices=result.replace ?? (extra && [...extra,...all.filter(v=>!extra.some(e=>e.id===v.id)).map(v=>({...v,fresh:''}))]);
-    return {reply:result.reply,options:choices,highlight:result.highlight??extra?.[0]?.id,
+    return {reply:result.reply,options:result.rejected ? all : choices,highlight:result.highlight??extra?.[0]?.id,
       auto:extra?.length===1 ? extra[0].id : undefined,
-      clear:result.split || (extra?.length===1 && !!extra[0].disabled)};
+      clear:result.rejected || result.split || (extra?.length===1 && !!extra[0].disabled)};
   }
   function confirm() {
     if(!ready) return;
@@ -59,7 +59,7 @@ export function Session({scope,scene,role,onBack,children,extra,onAnswer}:Props)
               onClick={()=>chat.toggle(i)}>
               <span aria-hidden>{selected.includes(i)?'✓':scene.multi?'□':'○'}</span>
               <span><b>{v.label} {v.fresh && <em>{v.fresh}</em>}</b><small>{v.reason}</small>
-                {v.detail && (!v.total || selected.includes(i)) && <small>{v.detail}</small>}
+                {v.detail && !v.hideDetail && (!v.total || selected.includes(i)) && <small>{v.detail}</small>}
                 {v.disabled && <em>{v.disabled}</em>}</span>
             </button>)}
             {!options.length && <p>可以点右边的快捷问法，也可以自己说。</p>}

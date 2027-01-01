@@ -234,3 +234,39 @@ it('counts a protected day today in a custom weekly cap and detects unchanged we
   const weekend = replan(base);
   expect((await weekend.respond('只排周末', weekend.initial, [])).add![0].disabled).toBe('与现有安排相同');
 });
+
+it.each([
+  '周末没空','周末不行，只能工作日','我周末没空，只能周三','周末可以，周六有空，周日不行',
+  '不要每周 4 条','每周十五条','少发一条','最多减两条','一条都不想减','周二没空',
+  '每周 10 条','这两周每周最多 0 条，先停一下','每周 2 条，周三没空','每周 2.5 条',
+])('rejects unsupported schedule constraints without guessing: %s',async q=>{
+  for(const s of [schedule,replan(calendar(true))]){
+    const answer=await s.respond(q,s.initial,[s.initial[0]]);
+    expect(answer.add).toBeUndefined();
+    expect(answer).toMatchObject({rejected:true});
+  }
+});
+it('recognizes the no-cut card only when offered and explains the current first card',async()=>{
+  const late=replan(calendar(true));
+  const keep=(await late.respond('一条不减',late.initial,[])).add![0];
+  expect(keep).toEqual(late.initial[1]);
+  expect(keep.detail).toContain('减少 0 条');
+  expect(await schedule.respond('一条不减',schedule.initial,[])).toMatchObject({rejected:true});
+  const two=(await schedule.respond('一周最多两次',schedule.initial,[])).add![0];
+  expect(two.limit).toBe('2');
+  const weekend=(await schedule.respond('只排周末',schedule.initial,[two])).add![0];
+  expect(await schedule.respond('为什么推荐第一个？',[weekend,...schedule.initial],[two]))
+    .toEqual({highlight:weekend.id,reply:weekend.reason});
+});
+it.each(['定 2万5','这个月定 100','一共 8000 或 9000','不要定 2 万'])('does not silently accept a partial or refused goal: %s',async q=>{
+  const answer=await context.respond(q,context.initial,[context.initial[0]]);
+  expect(answer.add).toBeUndefined();
+  expect(answer).toMatchObject({rejected:true});
+});
+
+it('accepts explicit weekend and weekly limits in either order',async()=>{
+  const a=await schedule.respond('每周两条，只排周末',schedule.initial,[]);
+  const b=await schedule.respond('只排周末，每周两条',schedule.initial,[]);
+  expect(a.add).toEqual(b.add);
+  expect(a.add?.[0].weekend).toBe('true');
+});

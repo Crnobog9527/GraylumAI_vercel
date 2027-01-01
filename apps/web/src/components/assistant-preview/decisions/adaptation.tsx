@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useEffect, useState } from 'react';
 import { useThread } from '../panel';
-import { adapt } from './fields';
+import { adapt, needsExplanation } from './fields';
 import { Session, type Scope } from './session';
 import s from './session.module.css';
 
@@ -22,7 +22,7 @@ export function Adaptation({scope,fields,evidence,reasons,onBack}:Props) {
     initial:[],quick:[],respond:async()=>({reply:'想改哪一项？点左边那一项的「聊聊」。'}),
   } : adapt(scope.platform,field,evidence[index%evidence.length],reasons[index%reasons.length],required.includes(index));
   function input(text:string) {
-    if(index===null || text.includes('为什么')) return false;
+    if(index===null || needsExplanation(text)) return false;
     const values:Record<string,string>={...answers,[field[0]]:text.includes('换个打法')?field[3]:text};
     change({basis:scope.source,values});
     focus(required.find(i=>!values[fields[i][0]])??null);

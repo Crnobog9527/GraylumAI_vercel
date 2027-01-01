@@ -6,12 +6,13 @@ import { combinedChoices, goalChoices, num, proposal, status } from './goals';
 import { replanOptions, customPlan } from './schedule';
 import type { PlanCalendar } from '@repo/api/src/shared/growth';
 
-export type Reply = {reply:string; add?:Values[]; split?:boolean; highlight?:string; replace?:Values[]};
+export type Reply = {reply:string; rejected?:boolean; add?:Values[]; split?:boolean; highlight?:string; replace?:Values[]};
 export type Scene = {
   title:string; intro:string; context:string; quick:string[]; initial:Values[]; multi?:boolean; placeholder?:string;
   respond:(q:string, options:Values[], picked:Values[])=>Promise<Reply>;
 };
 export const option=(id:string,label:string,reason:string,detail=''):Values=>({id,label,reason,detail});
+export const reject=(reply:string)=>({reply,rejected:true});
 export const describe=(id:string,reply:string)=>({highlight:id,reply});
 export const add=(item:Values,reply='已另列一版。原方案还在，选好后再确认。')=>({add:[item],reply});
 export const own=(q:string)=>q.replace(/^(我想|改成|还是|换成)/,'').trim();
@@ -21,13 +22,23 @@ export function replan(base:PlanCalendar):Scene {
     intro:'先保留没试过的方向和开头。调整日期不会调整目标，也不会发布。',initial,
     quick:['我只有周末有空','一周最多 2 条','为什么推荐第一个？'],
     async respond(q,options,picked){
-      if(q.includes('为什么')) return describe(initial[0].id,initial[0].reason);
-      const n=q.match(/(?:^|[^0-9])([1-5一二两三四五])\s*条/)?.[1];
+      const first=options[0]??initial[0];
+      const text=q.replace(/\s/g,'').replace(/[。！!？?]+$/,'');
+      if(/^为什么(推荐第一个|这么排|这么建议)?$/.test(text)) return describe(first.id,first.disabled || first.reason);
+      const named=options.find(v=>!v.limit && v.label===text);
+      if(named) return add(named,named.disabled || named.reason);
+
+      // Only accept a complete frequency or weekend constraint, never a number inside a different request.
+      const prior=picked[0]??first;
+      const parts=text.split(/[，,]/);
+      const request=parts.length===2 && parts[1].includes('周末') ? parts[1]+'，'+parts[0] : text;
+      const days=request.match(/^(?:我)?(?:(?:只有|只能|只排|只在|只)?周末(?:有空|可以|方便)?|不限周末|取消周末(?:限制)?)/)?.[0];
+      const rest=days ? request.slice(days.length).replace(/^[，,]/,'') : request;
+      const cap=rest.match(/^(?:我)?(?:每周|一周|每星期|改回|改成|换成)?(?:最多|只能|只)?(?:排|发|做|拍)?([1-5一二两三四五])(?:条|次)$/);
+      if(!cap && (!days || rest)) return reject('没能按这个条件重排。可以说「一周最多两条」或「只排周末」。');
       const counts:Record<string,number>={一:1,两:2,二:2,三:3,四:4,五:5};
-      const prior=picked[0]??options[0];
-      const limit=n ? counts[n]??Number(n) : Number(prior.limit||2);
-      const weekend=/不限周末|取消周末/.test(q)?false:q.includes('周末')||prior.weekend==='true';
-      if(!n && !q.includes('周末')) return {reply:'可以说只排周末，或者每周最多几条。'};
+      const limit=cap ? counts[cap[1]]??Number(cap[1]) : Number(prior.limit||2);
+      const weekend=days ? !/不限|取消/.test(days) : prior.weekend==='true';
       const next=customPlan(base,weekend,limit);
       return add(next,next.disabled || next.reason);
     }};
@@ -50,18 +61,21 @@ export function goal(b:Basis,combined=false):Scene {
     async respond(q){
       if(q.includes('为什么')) return combined?{reply:'各平台按剩余目标的比例分配，已经结束的周不变。'}:describe(goalChoices(b)[0]?.id,reason+(b.fewer?'少发会增加剩余每条的压力。':intro));
       if(q.includes('做不到')) return {reply:'没有惩罚。少发先看时间安排，每条都低再试开头。'};
-      if(/条|每周|百分|%/.test(q)) return {reply:'这里调整整月目标，提醒频率请单独商量。'};
-      const m=q.replaceAll(',','').match(/(\d+(?:\.\d+)?)\s*(万|千|k|w)?/i);
-      if(!m) return {reply:'想给哪个平台定多少？也可以说一共多少。'};
+      if(/条|每周|百分|%/.test(q)) return reject('这里调整整月目标，提醒频率请单独商量。');
+      const numbers=[...q.replace(/(?<=\d),(?=\d{3}\b)/g,'').matchAll(/(\d+(?:\.\d+)?)\s*(万|千|k|w)?/gi)];
+      if(numbers.length>1 || /不要|不想|别定|不定|万[一二两三四五六七八九]/.test(q))
+        return reject('请重填一个明确的目标数字，比如 25,000。');
+      const m=numbers[0];
+      if(!m) return reject('想给哪个平台定多少？也可以说一共多少。');
       const n=Number(m[1])*(/万|w/i.test(m[2])?10000:/千|k/i.test(m[2])?1000:1);
       const named=PLATFORM_IDS.filter(k=>k==='x'?/(^|[^a-z])x([^a-z]|$)/i.test(q):q.toLowerCase().includes(k));
       const all=/一共|总共|全部|合计|总数/.test(q) || (combined && !named.length);
       if(named.some(k=>!b.facts.goal?.platforms.some(g=>g.platform===k)) || /负|-\d/.test(q))
-        return {reply:'请指定有目标的平台和有效正整数。'};
-      if(named.length>1) return {reply:'想分别定还是一共？请再说清楚。'};
+        return reject('请指定有目标的平台和有效正整数。');
+      if(named.length>1) return reject('想分别定还是一共？请再说清楚。');
       const scope=all?'all':named[0]??b.platform;
-      if(all && new Set(b.facts.goal?.platforms.map(g=>g.metric)).size>1) return {reply:'展示和播放不能相加，请分平台指定。'};
+      if(all && new Set(b.facts.goal?.platforms.map(g=>g.metric)).size>1) return reject('展示和播放不能相加，请分平台指定。');
       const item=proposal(b,scope+n,'自定目标',n,scope,'已结束周不动，未来仅作估计');
-      return item?add(item,all?'按剩余目标占比分配，左边列出取整结果。':'只调整指定平台，其他平台不变。'):{reply:'请重填。需高于已结束周合计加 100，缺少分配依据时请分平台指定。'};
+      return item?add(item,all?'按剩余目标占比分配，左边列出取整结果。':'只调整指定平台，其他平台不变。'):reject('请重填。需高于已结束周合计加 100，缺少分配依据时请分平台指定。');
     }};
 }

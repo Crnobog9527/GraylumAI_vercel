@@ -185,3 +185,53 @@ it('does not confirm a previous weekly choice after the new cap is refused', asy
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 30000);
+
+it.each([
+  ['按剩下的时间重排','为什么推荐第一个？','我周末没空，只能周三'],
+  ['按剩下的时间重排','为什么推荐第一个？','这两周每周最多 0 条，先停一下'],
+  ['和教练商量目标','为什么这么建议？','这个月定 100'],
+  ['改平台分工','为什么这么分？','定价透明不发 Instagram'],
+])('clears refused conditions but preserves questions in %s (%s / %s)',async (menu,why,request)=>{
+  const {page,errors,close}=await openTab(browser,html,{width:1280});
+  const btn=(name:string)=>page.getByRole('button',{name,exact:true});
+  const box=page.getByLabel('给教练发消息');
+  const selected=page.getByLabel('选一个').locator('[aria-pressed=true]');
+  const first=page.getByLabel('选一个').locator('button').first();
+  try {
+    await page.goto(ORIGIN);
+    await btn(menu).click();
+    if(menu==='按剩下的时间重排') await btn('无漏发').click();
+    await first.click();
+    await btn(why).click();
+    await ui(page.getByRole('log')).toContainText(why);
+    await ui(btn('确认想法')).toBeEnabled();
+    await ui(selected).toHaveCount(1);
+    await box.fill(request);
+    await box.press('Enter');
+    await ui(page.getByRole('log')).toContainText(request);
+    await ui(page.getByText('正在回复…')).toHaveCount(0);
+    await ui(selected).toHaveCount(0);
+    await ui(btn('确认想法')).toBeDisabled();
+    await first.click();
+    await ui(btn('确认想法')).toBeEnabled();
+    expect(errors).toEqual([]);
+  } finally {await close();}
+},20000);
+
+it('keeps an undecided adaptation answer open for discussion',async()=>{
+  const {page,errors,close}=await openTab(browser,html,{width:1440});
+  try {
+    await page.goto(ORIGIN);
+    await page.getByRole('button',{name:'平台适配',exact:true}).click();
+    const box=page.getByLabel('给教练发消息');
+    await box.fill('不知道');
+    await box.press('Enter');
+    await ui(page.getByRole('log')).toContainText('不知道');
+    await ui(page.getByText('正在回复…')).toHaveCount(0);
+    await ui(page.getByText('你定的',{exact:true})).toHaveCount(0);
+    await ui(page.getByRole('button',{name:/用途 ·/})).toHaveAttribute('aria-pressed','true');
+    await page.getByRole('button',{name:'拉新',exact:true}).click();
+    await ui(page.getByText('你定的',{exact:true})).toHaveCount(1);
+    expect(errors).toEqual([]);
+  } finally {await close();}
+},20000);
