@@ -1,3 +1,7 @@
+-- Additive and repeatable. Existing callers may omit the nullable evidence field.
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+
 -- Keep retry evidence across pause cleanup. Reversion: roll back callers first, retain evidence;
 -- restore the prior full definitions in a subsequent migration only after draining paused mentors.
 ALTER TABLE public.session_messages ADD COLUMN IF NOT EXISTS research_operation_ids uuid[];
@@ -463,3 +467,5 @@ BEGIN
 END $function$;
 REVOKE ALL ON FUNCTION public.turn_coach_session_view(uuid,uuid,integer,uuid,jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.turn_coach_session_view(uuid,uuid,integer,uuid,jsonb) TO service_role;
+
+COMMIT;
