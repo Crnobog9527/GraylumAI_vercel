@@ -16,7 +16,7 @@ it('checks precedence and the actual fallback reason across every combination', 
     const expected = flag(1) ? '1' : flag(2) ? '2' : flag(4) ? '3b' : !flag(8) ? '4' : !flag(16) || !flag(32) ? '7'
       : flag(64) ? '5' : flag(128) ? '6' : '7';
     expect(one?.rule).toBe(expected);
-    expect(others.length).toBeLessThan(5);
+    expect([one!, ...others].filter(x => x.variable).length).toBeLessThanOrEqual(5);
     if (expected === '7') expect(one?.reason).toBe(!flag(16) ? '还没有数据，只是猜想' : !flag(32) ? '可比的作品还不够，只是猜想' : '和平时差不多，看不出该先改哪里');
     if (expected === '4') expect(one?.variable).toBeNull();
   }
@@ -37,8 +37,26 @@ it('never mixes reach measures, overwrites a weak interaction signal or resurrec
   expect(first({ day7: [...day7, fact('comment_rate', 60)] }).variable).toBe('ending');
   expect(first({ platform: 'x', day7: [fact('impressions', 50)] }).metric).toBe('impressions');
   expect(first({ day7, tried: [changes.opening[0]] }).change).toBe(changes.opening[1]);
-  expect(first({ day7, tried: [...changes.opening] })).toMatchObject({ rule: '7', reason: '能试的几处都试过了，可以和教练商量换个方向' });
+  const [note, ...items] = reviewAdvice({ ...base, day7, tried: [...changes.opening] });
+  expect(note).toMatchObject({ rule: '7', variable: null, reason: '偏低的这几处都试过了' });
+  expect(items.some(x => x.variable)).toBe(true);
   expect(first({ tried: Object.values(changes).flat() }).variable).toBeNull();
   expect(first({ current }).change).toBe(current.change);
   expect(first({ current: { ...current, results: 3 } }).rule).toBe('7');
+});
+it('prioritizes a weak opening, reserves the old choices and keeps explanations out of the five choices', () => {
+  const day7 = [fact('views', 50), fact('engage_rate', 50), fact('comment_rate', 50)];
+  expect(first({ day7 }).variable).toBe('opening');
+  for (const platform of ['instagram','tiktok','youtube'] as const) {
+    const [wait, ...items] = reviewAdvice({ ...base, platform, mature: false });
+    expect(wait?.variable).toBeNull();
+    expect(items).toHaveLength(5);
+    expect(items.map(x => x.variable)).toEqual(expect.arrayContaining(['opening','ending','cover',platform === 'youtube' ? 'title' : 'length']));
+  }
+  for (const value of [100, 120]) {
+    expect(first({ day7: [fact('views', value)], tried: [changes.opening[0]] }).variable).not.toBe('opening');
+  }
+  expect(first({ next: { ...next, direction: '手作' }, direction: '手作' }).change).toContain('换一个例子');
+  expect(first({ day7, hasShot: true, handbook: true }).hint).toBeUndefined();
+  expect(first({}).facts).toEqual([]);
 });

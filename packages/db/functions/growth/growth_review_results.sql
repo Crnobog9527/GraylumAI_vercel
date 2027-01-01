@@ -160,7 +160,7 @@ BEGIN
    'history',coalesce((SELECT jsonb_agg(shot ORDER BY posted_at DESC,id) FROM (
     SELECT * FROM shots s WHERE s.connection_id=p.connection_id AND s.posted_at<p.posted_at AND s.id<>p.id
     ORDER BY s.posted_at DESC,s.id LIMIT 10) h),'[]'),
-   'next',(SELECT jsonb_build_object('id',s.id,'phase',CASE WHEN s.direction IS NOT NULL AND
+   'next',(SELECT jsonb_build_object('id',s.id,'direction',s.direction,'phase',CASE WHEN s.direction IS NOT NULL AND
       (s.planned_on<st.starts_on+14 OR NOT EXISTS(SELECT FROM growth_plan_slots earlier WHERE earlier.stage_id=s.stage_id
         AND earlier.direction=s.direction AND earlier.planned_on<s.planned_on AND earlier.state IN ('open','taken') AND NOT earlier.undone_add))
       THEN 'direction' WHEN s.planned_on<st.starts_on+21 THEN 'opening' ELSE 'length' END)
@@ -169,9 +169,19 @@ BEGIN
        AND s.work_item_id IS NULL AND g.platform=ANY(s.platforms) AND s.planned_on>=src.planned_on
        AND NOT EXISTS(SELECT FROM growth_tries t WHERE t.target_slot_id=s.id AND t.state='accepted')
      ORDER BY s.planned_on,s.id LIMIT 1),
-   'tried',coalesce((SELECT jsonb_agg(DISTINCT l.statement ORDER BY l.statement) FROM growth_lessons l
-     WHERE l.business_id=b AND l.actor_id=a AND (l.platform IS NULL OR l.platform=g.platform)
-      AND NOT l.source_deleted AND (l.choice='off' OR l.origin='review')),'[]'),
+   'saved',(SELECT jsonb_build_object('tryId',t.id,'item',t.basis->'advice') FROM growth_tries t
+     WHERE t.actor_id=a AND t.business_id=b AND t.publication_id=g.id AND t.platform=g.platform AND NOT t.source_deleted
+      AND t.state='accepted' AND jsonb_typeof(t.basis->'advice')='object' ORDER BY t.decided_at DESC,t.id LIMIT 1),
+   'tried',coalesce((SELECT jsonb_agg(x.statement ORDER BY x.statement) FROM (
+     SELECT l.statement FROM growth_lessons l WHERE l.business_id=b AND l.actor_id=a
+       AND (l.platform IS NULL OR l.platform=g.platform) AND l.choice='off'
+     UNION
+     SELECT t.change FROM growth_tries t JOIN growth_publications src_pub ON src_pub.id=t.publication_id
+       AND src_pub.actor_id=a AND src_pub.business_id=b AND src_pub.platform=g.platform AND NOT src_pub.simulated
+       AND src_pub.state='published'
+      WHERE t.actor_id=a AND t.business_id=b AND t.platform=g.platform AND NOT t.source_deleted
+       AND (t.state='accepted' OR (t.state='settled' AND t.carried_out IS TRUE))
+   ) x),'[]'),
    'current',(SELECT jsonb_build_object('variable',t.variable,'metric',t.metric,'change',t.change,
        'lessonId',l.id,'results',l.better+l.same+l.worse)
      FROM growth_tries t JOIN growth_lessons l ON l.id=t.lesson_id AND l.actor_id=a AND l.business_id=b

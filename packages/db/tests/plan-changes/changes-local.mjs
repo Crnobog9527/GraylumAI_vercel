@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID as id} from 'node:crypto';
 import {registerHooks} from 'node:module';
 import {Client} from 'pg';
+import {reviewChain} from './review-advice.mjs';
 import {replay,reviewGuards} from '../platform-position/replay.mjs';
 import {checkAccess} from '../open-grants/list.mjs';
 import {localDb,read} from '../runtime-view-perf/local-db.mjs';
@@ -307,6 +308,15 @@ try {
   const {workItemId,slot:taken}=await makeWork();
   const pub=await scalar(`insert into growth_publications(actor_id,business_id,work_item_id,platform,source,state,published_at)
      values($1,$2,$3,'youtube','manual','published',now()) returning id`,[a,businessId,workItemId]);
+  await scenario(async()=>{
+    const slots=[id(),id(),id()];
+    const additions=[];
+    for (const slot of slots) additions.push(add(slot,
+      {...fields,platforms:['youtube'],plannedOn:await day(6+additions.length),direction:null}));
+    await save(await advance(additions));
+    await reviewChain(c,a,businessId,stageId,pub,goals.find(g=>g.platform==='youtube').bindingId,slots);
+  });
+  console.log('PASS review candidates through three real adoptions, saved evidence, history and transition readers');
   // An accepted direction needs no lesson. Keep the old trial snapshot byte-for-byte for undo.
   await scenario(async()=>{
     await query('update growth_plan_slots set planned_on=$2 where id=$1',[taken,await day(0)]);
@@ -318,6 +328,9 @@ try {
       adviceKey:'direction-0',digest:'d'.repeat(64),decision:'accepted',
       target:{kind:'slot',id:slot,expectedRevision:await slotRev(slot),contentVersionId:null,copyVersionId:null}});
     const write=(p,server)=>scalar('select growth_decide_review($1,$2,$3)',[a,p,server]);
+    assert.equal((await snapshot()).next.id,slotId);
+    assert.equal((await snapshot()).next.phase,'direction');
+    assert.equal((await snapshot()).next.direction,(await row(slotId)).direction);
     const p=await command(slotId);
     const server={variable:'direction',change:'按计划换方向，先不改拍法',metric:'views',snapshot:(await snapshot()).snapshot,
       basis:{watchedVideo:false,comparedPosts:0,asOf:new Date().toISOString(),facts:[]}};
@@ -338,9 +351,11 @@ try {
       await save(await advance([add(slot)]));
       const cmd={...await command(slot),adviceKey:i?'continue':'opening-0'};
       const saved=await write(cmd,{...server,snapshot:(await snapshot()).snapshot,variable:'opening',change:'缩短开头',lessonId});
+      assert.ok((await snapshot()).tried.includes('缩短开头'));
       if(i) assert.equal(saved.lessonId,lessonId);
       lessonId=saved.lessonId;
       await call('settle_try',{businessId,requestId:id(),tryId:saved.tryId,expectedRevision:1,result:{kind:'withdrawn'}});
+      assert.ok(!(await snapshot()).tried.includes('缩短开头'));
     }
     assert.equal(Number(await count()),Number(before)+1);
     await assert.rejects(write({...p,adviceKey:'other'},null),/REQUEST_REUSED/);

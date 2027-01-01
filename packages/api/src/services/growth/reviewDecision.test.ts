@@ -1,5 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { expect, it, vi } from 'vitest';
+import * as books from '../publishMonitor/coach/handbooks';
+import { handbookSchema } from '../publishMonitor/coach/funnel';
 import { decideReview, readReviewResults, reviewCommand } from './reviewResults';
 const id = '60000000-0000-4000-8000-000000000001';
 const input = { businessId: id, publicationIds: [id], advice: true };
@@ -28,7 +30,7 @@ it('sends only choices in the fingerprint and saves exactly the displayed eviden
   const cmd = { ...choice, digest: row!.digest! };
   expect(reviewCommand.safeParse({ ...cmd, basis: { facts: [] } }).success).toBe(false);
   await decideReview({ rpc } as never, id, cmd, true);
-  expect(rpc.mock.calls[3]?.[1]).toMatchObject({ p: cmd, p_server: { variable: 'title', basis: { facts: row!.advice![0]!.facts } } });
+  expect(rpc.mock.calls[3]?.[1]).toMatchObject({ p: cmd, p_server: { variable: 'title', basis: { advice: row!.advice![0]! } } });
   expect(rpc.mock.calls[3]?.[1].p).toEqual(cmd);
 });
 it('keeps the old contract when off or not requested, and overwrites invented facts from old pages when on', async () => {
@@ -45,7 +47,7 @@ it('keeps the old contract when off or not requested, and overwrites invented fa
   rpc.mockResolvedValueOnce(ok(null)).mockResolvedValueOnce(ok([{ ...legacy, snapshot, mature, next, direction, tried, current, dayFacts, shot, history }]))
     .mockResolvedValueOnce(ok(receipt));
   await decideReview(db, id, command, true);
-  expect(rpc.mock.calls.at(-1)?.[1].p_server.basis).toMatchObject({ comparedPosts: 5, facts: dayFacts });
+  expect(rpc.mock.calls.at(-1)?.[1].p_server.basis).toMatchObject({ comparedPosts: 5, advice: { facts: dayFacts } });
 });
 it('reuses the same server lesson through three continuations and checks a concurrent save again after a database conflict', async () => {
   const rpc = vi.fn();
@@ -72,4 +74,27 @@ it('uses per-metric screenshot counts, changes the suggestion, and does not expo
   expect(after?.advice?.[0]).toMatchObject({ variable: 'length', facts: [{ source: 'screenshot', count: 3, median: 0.5 }] });
   expect(after?.digest).not.toBe(before?.digest);
   expect(after).not.toHaveProperty('shot');
+});
+it('uses the first failed handbook layer and archives its reference without changing legacy evidence', async () => {
+  const platform = 'tiktok';
+  const book = handbookSchema.parse({ platform, version: 'fixture', calibration: 'owner_confirmed', labels: {},
+    funnel: [
+      { layer: 'finish', name: '完播', basics: true, keys: ['complete_rate'], pass: { complete_rate: { min: 0.5 } } },
+      { layer: 'hook', name: '开头', basics: true, keys: ['retain_3s'], pass: { retain_3s: { min: 0.7 } } },
+    ] });
+  const loader = vi.spyOn(books, 'loadCoachHandbooks').mockResolvedValue(new Map([[platform, book]]));
+  try {
+    const shot = { id, postId: id, platform, source: 'screenshot', rates: { complete_rate: 0.2, retain_3s: 0.4 },
+      openingText: null, videoSeconds: null, dropSecond: null, capturedOn: '2026-12-25', reviewRunId: null };
+    const data = ok([{ ...publication, platform, shot }]);
+    const rpc = vi.fn().mockResolvedValueOnce(data).mockResolvedValueOnce(ok(null))
+      .mockResolvedValueOnce(data).mockResolvedValueOnce(ok(receipt));
+    const db = { rpc } as never;
+    const [row] = await readReviewResults(db, id, input, true);
+    expect(row?.advice?.[0]?.key).toBe('length-0');
+    await decideReview(db, id, { ...choice, adviceKey: 'length-0', digest: row!.digest! }, true);
+    const { facts, advice } = rpc.mock.calls.at(-1)?.[1].p_server.basis;
+    expect(facts).toEqual([{ name: 'complete_rate', value: 0.2, source: 'screenshot' }]);
+    expect(advice.facts).toEqual([{ name: 'complete_rate', value: 0.2, source: 'handbook', median: 0.5, count: 0 }]);
+  } finally { loader.mockRestore(); }
 });

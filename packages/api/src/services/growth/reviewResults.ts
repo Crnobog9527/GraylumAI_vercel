@@ -40,12 +40,20 @@ export function reviewResult({ metrics, ...record }: z.infer<typeof row>) {
 }
 type Db = Pick<SupabaseClient, 'rpc'>;
 const snapshot = z.string().regex(/^[a-f0-9]{64}$/);
+const savedItem = z.object({
+  key: z.string(), variable: z.enum(['opening','title','cover','ending','length','format','direction']),
+  change: z.string(), metric: z.string(), confidence: z.enum(['data','early','guess']), reason: z.string(),
+  rule: z.enum(['1','2','3a','3b','4','5','6','7']), hint: z.boolean().optional(),
+  facts: z.array(z.object({ name: z.string(), value: count, median: count.nullable(), count: z.int().nonnegative(),
+    source: z.enum(['computed','platform','user','screenshot','handbook']) })).max(20),
+});
 const detail = row.extend({
+  saved: z.object({ tryId: z.uuid(), item: savedItem }).nullish(),
   snapshot, mature: z.boolean(), direction: z.string().nullable(),
   dayFacts: z.array(z.object({ name: z.string(), value: count, median: count.nullable(), count: z.int().nonnegative(),
     source: z.enum(['user', 'computed']) }).strict()).max(5),
   shot: diagnosticSchema.nullable(), history: z.array(diagnosticSchema).max(10), tried: z.array(z.string()),
-  next: z.object({ id: z.uuid(), phase: z.enum(['direction', 'opening', 'length']) }).strict().nullable(),
+  next: z.object({ id: z.uuid(), direction: z.string().nullable(), phase: z.enum(['direction', 'opening', 'length']) }).strict().nullable(),
   current: z.object({ variable: z.enum(TRY_VARIABLES), change: reviewDecideInput.shape.change, metric: reviewDecideInput.shape.metric,
     lessonId: z.uuid(), results: z.int().nonnegative() }).strict().nullable(),
 }).strict();
@@ -57,7 +65,9 @@ export const reviewCommand = z.union([reviewDecideInput, z.object({
     contentVersionId: z.null(), copyVersionId: z.null() }).strict().nullable(),
 }).strict().refine(x => (x.decision === 'accepted') === !!x.target)]);
 type Command = z.infer<typeof reviewCommand>;
-export type ReviewResult = ReturnType<typeof reviewResult> & { advice?: Advice[]; digest?: string; directionSlot?: string };
+export type ReviewResult = ReturnType<typeof reviewResult> & {
+  advice?: Advice[]; digest?: string; directionSlot?: string; saved?: { tryId: string; item: Advice };
+};
 
 function screenshotFacts(record: Detail, handbook: Handbook | null): Fact[] {
   const { shot, history } = record;
@@ -82,16 +92,17 @@ function screenshotFacts(record: Detail, handbook: Handbook | null): Fact[] {
 }
 
 function candidates(record: Detail, handbooks: Map<string, Handbook>) {
-  const { snapshot, dayFacts, mature, next, direction, current, tried, shot, history, ...legacy } = record;
+  const { snapshot, dayFacts, mature, next, direction, current, tried, shot, history, saved, ...legacy } = record;
   const result = reviewResult(legacy);
   const book = handbooks.get(record.platform);
   const handbook = book?.calibration === 'owner_confirmed' ? book : null;
   const latest: Fact[] = result.reach === null ? [] : [{ name: PLATFORM_METRIC[record.platform], value: result.reach,
     median: null, count: 0, source: result.manual ? 'user' : 'platform' }];
-  const advice = reviewAdvice({ platform: record.platform, mature, next, current, tried, day7: dayFacts, latest,
-    screenshots: screenshotFacts({ ...record, shot }, handbook), handbook: !!handbook, screenshotCount: history.length });
+  const advice = reviewAdvice({ platform: record.platform, mature, next, direction, hasShot: !!shot, current, tried, day7: dayFacts, latest,
+    screenshots: screenshotFacts(record, handbook), handbook: !!handbook, screenshotCount: history.length });
   const digest = createHash('sha256').update(JSON.stringify([snapshot, direction, advice])).digest('hex');
-  return { result: { ...result, advice, digest, ...(next?.phase === 'direction' ? { directionSlot: next.id } : {}) }, snapshot, current, latest };
+  return { result: { ...result, advice, digest, ...(saved ? { saved } : {}),
+    ...(next?.phase === 'direction' ? { directionSlot: next.id } : {}) }, snapshot, current, latest };
 }
 
 async function readCandidates(db: Db, actor: string, input: z.infer<typeof reviewResultsInput>) {
@@ -136,7 +147,10 @@ export async function decideReview(db: Db, actor: string, input: Command, enable
     snapshot: view?.snapshot, variable: fresh ? selected!.variable : input.variable, change: fresh ? selected!.change : input.change,
     metric: fresh ? selected!.metric : input.metric,
     lessonId: !input.target ? null : selected?.key === 'continue' ? view?.current?.lessonId : fresh ? null : input.lessonId,
-    basis: { watchedVideo: false, asOf: new Date().toISOString(), facts, comparedPosts: Math.max(0, ...facts.map(f => f.count)),
+    // stage_history_detail projects facts verbatim into the strict legacy history and transition schemas.
+    basis: { watchedVideo: false, asOf: new Date().toISOString(), comparedPosts: Math.max(0, ...facts.map(f => f.count)),
+      facts: facts.map(({ name, value, source }) => ({ name, value, source: source === 'handbook' ? 'screenshot' : source })),
+      ...(selected ? { advice: selected } : {}),
       confidence: selected?.confidence ?? 'guess', key: selected?.key ?? 'legacy' },
   };
   try {
