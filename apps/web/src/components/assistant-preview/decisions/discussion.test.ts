@@ -143,7 +143,7 @@ it('includes the final question preset',()=>{
   expect(next.initial[2]).toMatchObject({label:'结尾只问一个问题，留言更多',reason:'看的是留言数，不影响留存'});
 });
 
-it.each(['开头改短，同时更口语','开头要短，还要更直接','只改开头，结尾不变','收尾不动，开头要短'])(
+it.each(['别改结尾，开头改短','不要改结尾，只改开头','开头改短，同时更口语','开头要短，还要更直接','只改开头，结尾不变','收尾不动，开头要短'])(
   'keeps one change including its constraints: %s',async q=>{
     const result=await next.respond(q,[],[]);
     expect(result.add?.map(x=>x.label)).toEqual([q]);
@@ -309,10 +309,33 @@ it.each(['为什么减掉定价透明？','为什么是每周两条？'])('prese
   expect(result.rejected).toBeFalsy();
   expect(result.add).toBeUndefined();
 });
-it('does not turn indecision into a new free-text proposal',async()=>{
+it.each([
+  '我还不知道怎么选','我先不加，等看完数据再说','这项先跳过，等看完数据再说','暂时不做决定','晚点再定','先放一放','算了',
+  '等我想想','先不改了','下次再说','暂时不选','先跳过吧','我再考虑一下','我先不加','这项先跳过','这项我还没想清楚','先等一下',
+])(
+  'does not turn indecision into a new free-text proposal or adaptation: %s',async q=>{
+  expect((await adapt('TikTok',fields[0],'经验待验证','示例',true).respond(q,[],[])).add).toBeUndefined();
   for(const scene of [revision('示例'),pillar(3),jury(['章节','原','新','短']),angles,next]){
-    const reply=await scene.respond('我还不知道怎么选',scene.initial,[scene.initial[0]]);
+    const reply=await scene.respond(q,scene.initial,[scene.initial[0]]);
     expect(reply.add).toBeUndefined();
     expect(reply.rejected).toBe(true);
   }
+});
+
+const chapter=jury(['章节','原','新','短']);
+it.each(['不要太短','太短了','别再缩短了','不想折中'])('does not infer a rewrite from criticism: %s',async q=>{
+  expect(await chapter.respond(q,chapter.initial,[])).toMatchObject({rejected:true});
+});
+it.each(['别太轻松','太轻松了','不想换一批'])('does not infer a new angle from criticism: %s',async q=>{
+  expect(await angles.respond(q,angles.initial,[])).toMatchObject({rejected:true});
+});
+it('keeps supported positive commands and topic questions usable',async()=>{
+  expect((await revision('示例').respond('不改会怎么样？',[],[])).highlight).toBe('wait');
+  for(const [q,id] of [['用更短的话说','short'],['再短一点','short'],['折中一下','both']]){
+    expect((await chapter.respond(q,[],[])).add?.[0].id).toBe(id);
+  }
+  expect((await angles.respond('第一次买蛋糕怎么选',angles.initial,[])).add?.[0].label).toBe('第一次买蛋糕怎么选');
+  expect((await pillar(3).respond('蛋糕怎么选',[],[])).add?.[0].label).toBe('蛋糕怎么选');
+  expect((await plan.respond('把客人故事也发 X',[],[])).add?.[0].label).toBe('客人故事 → Instagram、X');
+  expect((await context.respond('我想自己定一个数',[],[])).reply).not.toContain('重填');
 });

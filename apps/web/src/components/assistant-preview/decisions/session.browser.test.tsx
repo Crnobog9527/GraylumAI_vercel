@@ -189,6 +189,8 @@ it('does not confirm a previous weekly choice after the new cap is refused', asy
 it.each([
   ['按剩下的时间重排','为什么推荐第一个？','我周末没空，只能周三'],
   ['按剩下的时间重排','为什么推荐第一个？','这两周每周最多 0 条，先停一下'],
+  ['加一个内容方向','为什么推荐第一个？','我先不加，等看完数据再说'],
+  ['这一章怎么改','两版差在哪？','不要太短'],
   ['和教练商量目标','为什么这么建议？','这个月定 100'],
   ['改平台分工','为什么这么分？','定价透明不发 Instagram'],
   ['改平台分工','为什么这么分？','定价透明别发 Instagram'],
@@ -220,7 +222,7 @@ it.each([
   } finally {await close();}
 },20000);
 
-it.each(['不知道','我还不知道怎么选'])('keeps an undecided adaptation answer open for discussion: %s',async q=>{
+it.each(['不知道','我还不知道怎么选','这项先跳过，等看完数据再说'])('keeps an undecided adaptation answer open for discussion: %s',async q=>{
   const {page,errors,close}=await openTab(browser,html,{width:1440});
   try {
     await page.goto(ORIGIN);

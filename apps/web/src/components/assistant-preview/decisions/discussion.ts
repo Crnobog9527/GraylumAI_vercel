@@ -14,7 +14,18 @@ export type Scene = {
 export const option=(id:string,label:string,reason:string,detail=''):Values=>({id,label,reason,detail});
 export const reject=(reply:string)=>({reply,rejected:true});
 export const askingWhy=(q:string)=>/^为什么[^，,。；;！？!?]*[。？！?!]*$/.test(q.trim());
-export const undecided=(q:string)=>/不知道|不确定|没想好|没决定|没选好|怎么选|选哪个|如何选|先不选|暂不选|先不定|只是举例/.test(q);
+// A topic can itself be a question ("蛋糕怎么选"). Only standalone requests for help defer it.
+export function undecided(q:string) {
+  const text=q.replace(/\s/g,'');
+  if(/不知道|不确定|没想好|没想清楚|没考虑好|没决定|没选好|只是举例|还在考虑|再说|再决定|再考虑|再想想|等我想想|想一想|考虑一下/.test(text)) return true;
+  return text.split(/[，,。；;！？!?]/).some(part=>{
+    const intent=part.replace(/^(?:我(?:们)?)?(?:这个|这项|这一步|这次|这里|用途|形式|方向)?(?:我)?(?:先|暂时|暂|还是)?/,'');
+    return /^(?:应该|该|要|到底)?(?:怎么选|选哪个|如何选|选什么|哪个好)/.test(intent) ||
+      /^(?:跳过|暂停|稍后|等一等|等等|等一下|停一下|算了|取消|放一放|缓一缓|缓缓|缓|搁置|晚点再|以后再|下次再|回头再)/.test(intent) ||
+      /^(?:不要|不想|不用|别|不)(?:再|更)?(?:做决定|确定|决定|定|改|换|折中|短|轻松|加|试|选|填|继续|回答)/.test(intent) ||
+      /^(?:不要|不用|不了|不急|不着急|不考虑|不做|不发|不弄|不需要)(?:了|吧)?$/.test(intent);
+  });
+}
 export const describe=(id:string,reply:string)=>({highlight:id,reply});
 export const add=(item:Values,reply='已另列一版。原方案还在，选好后再确认。')=>({add:[item],reply});
 export const own=(q:string)=>q.replace(/^(我想|改成|还是|换成)/,'').trim();
@@ -63,6 +74,7 @@ export function goal(b:Basis,combined=false):Scene {
     async respond(q){
       if(askingWhy(q)) return combined?{reply:'各平台按剩余目标的比例分配，已经结束的周不变。'}:describe(goalChoices(b)[0]?.id,reason+(b.fewer?'少发会增加剩余每条的压力。':intro));
       if(/^做不到怎么办[？?]?$/.test(q)) return {reply:'没有惩罚。少发先看时间安排，每条都低再试开头。'};
+      if(q==='我想自己定一个数') return reject('想把这个月的目标定为多少？比如「这个月定 25,000」。');
       if(/条|每周|百分|%/.test(q)) return reject('这里调整整月目标，提醒频率请单独商量。');
       // Parse a single, complete goal. An example or objection can also contain a valid number.
       const amount=q.trim().match(/^([^\d]*?)(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\s*([万千kw])?[。！!]?$/i);
