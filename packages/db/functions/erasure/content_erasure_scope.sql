@@ -101,6 +101,8 @@ BEGIN
  -- given a script as material (any turn that read a claimed revision) or as source, every turn of a conversation in scope; then
  -- every later turn of those conversations, whose history held the reply.
  turn_ids:=ARRAY(SELECT t.id FROM turns t WHERE t.actor_id=a AND (t.session_id=ANY(sessions)
+   -- A global goal reply can quote a platform exchange. The normal history cascade also covers its later replies.
+   OR (t.policy#>>'{goalCoach,view}'='all' AND t.policy->'goalSources' ?| sessions::text[])
    OR t.id IN (SELECT c.turn_id FROM opc_content_versions c WHERE c.actor_id=a AND c.id=ANY(content_ids) AND c.turn_id IS NOT NULL)
    OR t.request_id IN (SELECT b.request_id FROM opc_video_material_bindings b WHERE b.actor_id=a AND b.source_script_id=ANY(refs))
    OR EXISTS(SELECT 1 FROM opc_video_material_bindings b WHERE b.actor_id=a AND b.session_id=t.session_id AND b.source_script_id=ANY(refs)

@@ -126,3 +126,14 @@ it('returns only the visible coach pause preview and binding, never stored promp
   expect(await (await handleTurnView(get('?sessionId='+SESSION),deps(rpc as never))).json()).toEqual({...view,activeTurn});
   expect(rpc).toHaveBeenCalledTimes(2);
 });
+
+it('refuses a goal view with the purpose omitted, another brand, another platform, or the switch off', async () => {
+  const goal = { businessId: SESSION, view: 'youtube' };
+  const access = deps(async () => ({ data: { ...view, goal }, error: null }));
+  for (const scope of [null, { ...goal, businessId: '00000000-0000-4000-8000-000000000002' }, { ...goal, view: 'all' }, goal]) {
+    const query = '?sessionId=' + SESSION + (scope ? '&goal=' + encodeURIComponent(JSON.stringify(scope)) : '');
+    const response = await handleTurnView(get(query), access);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: 'TURN_SESSION_DENIED' });
+  }
+});

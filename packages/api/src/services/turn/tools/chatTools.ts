@@ -67,6 +67,8 @@ export type ChatToolDeps = {
     calls: (actorId: string, sessionId: string, current: { turnId: number; kept: Promise<readonly ConversationPhoto[]> | null }) => ImageToolCalls };
   /** CONTENT-CONVERSATION-2 PR3b: offer request_minutes (the chat's way to start the minutes of a free chat or a topic window). */
   minutes?: boolean;
+  /** Advice may read post data, but must never collect screenshot metrics for later reviews. */
+  readOnlyPosts?: boolean;
 };
 
 export type ChatToolsSetup = {
@@ -150,7 +152,7 @@ export async function prepareChatTools(input: { admin: SupabaseClient; read: Tur
   const libraryText = libraryAddendum(false, sourceOffered && Boolean(library));
   const workspaceRead = sourceOffered && workspaceOn;
   const workspaceText = workspaceRead ? WORKSPACE_CONTEXT_INSTRUCTIONS : '';
-  const coachText = COACH_REVIEW_INSTRUCTIONS + COACH_CAPTURE_INSTRUCTIONS;
+  const coachText = COACH_REVIEW_INSTRUCTIONS + (input.tools.readOnlyPosts ? '' : COACH_CAPTURE_INSTRUCTIONS);
   const postsText = workspaceRead && access.posts ? OWN_POSTS_INSTRUCTIONS + (access.posts.coach ? coachText : '') : '';
   const voice = !input.tools.skipVoice && input.tools.voice && catalog.length
     ? await swallow('turn_tools_voice_unavailable', input.tools.voice(input.actorId, catalog,
@@ -175,7 +177,7 @@ export async function prepareChatTools(input: { admin: SupabaseClient; read: Tur
     input.tools.benchmarkAccounts(input.actorId, input.sessionId), []) : [];
   return {
     plan, research: setup, inputLimit, definitionBytes,
-    coachCapture: Boolean(plan.sourceRoom?.posts && access.posts?.coach && access.posts.windowDays > 0),
+    coachCapture: !input.tools.readOnlyPosts && Boolean(plan.sourceRoom?.posts && access.posts?.coach && access.posts.windowDays > 0),
     sharedInstructions: gated => researchInstructions(plan) + libraryText + skillCatalogInstructions(allowedSkills(catalog, gated))
       + (imagesOffered ? IMAGE_TOOLS_INSTRUCTIONS : '') + (minutesOffered ? REQUEST_MINUTES_INSTRUCTIONS : ''),
     // VOICE-2 PR-3: a reply that may load a voice Skill keeps room for one rewrite call of its copied sentences.

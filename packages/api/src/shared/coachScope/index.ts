@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-// Standalone contract examples only. No route consumes these values. A view is a claim, never access authority.
+// A view is a claim, never access authority.
 import { z } from 'zod';
 import { GROWTH_PLATFORMS } from '../growth/platforms';
 
@@ -7,9 +7,11 @@ const id = z.string().uuid();
 const revision = z.int().positive();
 const platform = z.enum(GROWTH_PLATFORMS);
 const common = { businessId: id, segmentId: id };
-const goal = z.strictObject({
-  ...common, entry: z.literal('goal'), node: z.literal('goal'), stageId: id.nullable(),
-  view: z.union([platform, z.literal('all')]), seenGoalRevision: revision.nullable(),
+export const goalView = z.strictObject({ businessId: id.toLowerCase(), view: z.union([platform, z.literal('all')]) });
+export type GoalView = z.infer<typeof goalView>;
+const goal = goalView.extend({
+  entry: z.literal('goal'), node: z.literal('goal'), stageId: id.nullable(),
+  seenGoalRevision: revision.nullable(),
 });
 const report = z.strictObject({
   ...common, entry: z.literal('report'), node: z.literal('chapter'), projectId: id, chapterId: id, seenChapterRevision: revision,

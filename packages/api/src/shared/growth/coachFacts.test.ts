@@ -64,6 +64,14 @@ const SCENARIOS: [string, (summary: GrowthSummary) => void, (facts: Facts, words
   ['the only goals were taken out', summary => { summary.goals = [goal('x', [0, 0, 0, 0], 1)]; }, facts => {
     expect(facts.goal).toMatchObject({ state: 'no_goal', total: 0 }); expect(codes(facts)).toEqual(['no_goal']);
   }],
+  ['a real zero after a complete read', summary => { summary.days = [day('tiktok', '2026-12-05', 0)]; }, facts => {
+    expect(facts.goal?.platforms[0]).toMatchObject({ value: 0, state: 'not_met', missing: 4000 });
+    expect(codes(facts)).toEqual([]);
+  }],
+  ['a post without a date', summary => { summary.undated = [{ platform: 'tiktok', posts: 1 }]; }, facts => {
+    expect(facts.goal?.platforms[0]).toMatchObject({ value: 1500, state: 'unknown', missing: null });
+    expect(codes(facts)).toEqual(['numbers_incomplete:tiktok']);
+  }],
   ['numbers that did not arrive', summary => { summary.days = [day('tiktok', '2026-12-05', null, 1), day('x', '2026-12-06', 2400)]; }, facts => {
     expect(facts.goal).toMatchObject({ state: 'unknown', platforms: [{ value: null, missing: null }, { state: 'met' }] });
     expect(codes(facts)).toEqual(['numbers_incomplete:tiktok']);
@@ -93,7 +101,7 @@ const SCENARIOS: [string, (summary: GrowthSummary) => void, (facts: Facts, words
   }],
   ['lessons that contradict each other', (summary: GrowthSummary) => { summary.lessons = [lesson(1, 'A', { choice: 'off' }), lesson(2, 'B', { better: 0, worse: 5 }),
     lesson(3, 'C', { better: 1 }), lesson(4, 'D', { better: 0, worse: 5, choice: 'on' }), lesson(5, 'E', { sourceDeleted: true })]; }, facts => {
-    expect(facts.lessons.map(row => [row.statement, row.chosenByUser])).toEqual([['D', true], ['E', false]]);
+    expect(facts.lessons.map(row => [row.statement, row.chosenByUser])).toEqual([['D', true]]);
     expect(facts.lessonsStillTested).toBe(1);
   }],
   ['advice the user rejected, took back or already settled', summary => { summary.tries = (['rejected', 'withdrawn', 'settled'] as const).map((state, n) =>
@@ -188,4 +196,25 @@ describe('coach facts', () => {
     expect(facts.plan.slots.every(row => row.platforms.includes('x'))).toBe(true);
     expect(facts.goal).toEqual(coachFacts(summary).goal);
   });
+});
+
+it('excludes deleted sources even for explicit choices and ongoing trials', () => {
+  const summary = account('zh');
+  summary.lessons = [lesson(1, 'deleted', { choice: 'on', sourceDeleted: true }), lesson(2, 'test', { better: 1, sourceDeleted: true })];
+  summary.tries = summary.tries.map(row => ({ ...row, sourceDeleted: true }));
+  expect(coachFacts(summary)).toMatchObject({ tries: [], lessons: [], lessonsStillTested: 0 });
+});
+
+it('keeps per-platform activity without a stage, without double counting cross-posts or reporting simulated sends', () => {
+  const data = account('zh');
+  data.stage = null;
+  data.goals = [];
+  data.connections.push(connection('x',3,{status:'disconnected'}),connection('youtube',4,{lastSuccessAt:null}));
+  data.publications.push(sent(7,'instagram',{simulated:true}));
+  expect(coachFacts(data).platformActivity).toMatchObject([
+    {platform:'tiktok',connected:1,published:{works:2,publications:2},late:1,next7Days:1},
+    {platform:'youtube',connected:1,neverRead:1,published:{works:0,publications:0}},
+    {platform:'x',connections:2,connected:1,published:{works:1,publications:1},late:1,next7Days:1},
+  ]);
+  expect(coachFacts(data,'tiktok')).not.toHaveProperty('platformActivity');
 });

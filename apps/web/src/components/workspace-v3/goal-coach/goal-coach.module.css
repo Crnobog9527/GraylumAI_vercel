@@ -1,0 +1,14 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.dock { margin: 20px 20px 24px 0; }
+.dock > [role=log] { min-height: 0; scrollbar-gutter: stable; }
+.dock > [role=log] > div:has(button) { margin-bottom: 8px; }
+.dock textarea { background: transparent; }
+@media (max-width: 959px) {
+  .dock { margin: 0 12px 6px; }
+  .dock header { padding: 4px 12px; }
+  .dock > [role=log] { padding: 6px 10px; }
+  .dock > [role=log] p { margin-bottom: 4px; padding: 5px 10px; }
+  .dock > div:last-child { display: flex; align-items: center; margin: 3px 8px 7px; padding: 5px 8px; }
+  .dock textarea { min-height: 36px; height: 40px; font-size: 16px; }
+  .dock footer button { height: 38px; width: 38px; }
+}

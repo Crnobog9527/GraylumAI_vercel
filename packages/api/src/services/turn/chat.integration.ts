@@ -7,6 +7,7 @@ import { pricingConfig } from '../__tests__/fixtures/runtimePricing';
 import { clearTestOpenRouterKey, seedTestOpenRouterKey } from '../models/openRouterKey.testing';
 import { ensurePositioningProfilePlans } from '../__tests__/fixtures/positioningProfilePlans';
 import { clearCatalogCache, withCatalogRequest } from './settings/catalogCache';
+import { runResumedTurn } from './resumeTurn';
 import { CONTINUED_REPLY_MARK } from './history';
 import type { PositioningClassifier } from './admission/positioningGate';
 import { POSITIONING_MARKER } from './admission/positioningFallback';
@@ -30,7 +31,7 @@ if (!connectionString?.startsWith('postgres://postgres@127.0.0.1:') || !connecti
 const db = new pg.Client({ connectionString });
 const MODEL = 'anthropic/claude-sonnet-5.5', ROUTE = 'anthropic';
 const slots: CounterStore = { take: async () => 1, drop: async () => undefined };
-const SETTINGS = [CORE_PATH_SETTING, RUNTIME_PAYG_SETTING, 'primary_model_id', 'billing_credits_per_usd', 'billing_token_price_multiplier',
+const SETTINGS = ['workspace_v3', CORE_PATH_SETTING, RUNTIME_PAYG_SETTING, 'primary_model_id', 'billing_credits_per_usd', 'billing_token_price_multiplier',
   'runtime_rw_v2', 'billing_payg_start_thresholds', 'runtime_payg_providers', 'billing_overdraft_credits'];
 let saved: Array<{ key: string; value: unknown }> = [];
 beforeAll(async () => {
@@ -125,16 +126,16 @@ type OnClose = (args: Record<string, unknown>, send: () => RpcAnswer) => RpcAnsw
 const LOST: Awaited<RpcAnswer> = { data: null, error: { message: 'TypeError: fetch failed' } };
 async function turn(input: { actor: string; session: string; text: string; transport: typeof fetch; gate?: PositioningClassifier;
   onEvent?: (event: TurnEvent) => void; newWork?: NewWork; images?: string[]; requestId?: string; slots?: CounterStore; onClose?: OnClose;
-  continueOf?: number; workItem?: boolean }) {
+  continueOf?: number; workItem?: boolean; tools?: ChatDeps['tools']; goal?: import('../../shared/coachScope').GoalView }) {
   const { admin, calls } = countingAdmin(), events: TurnEvent[] = [];
   const direct = turnClients(admin), { onClose } = input;
   const clients = onClose ? { ...direct, write: { rpc: (name: string, args: Record<string, unknown>) => name === 'turn_close'
     ? onClose(args, () => direct.write.rpc(name, args)) : direct.write.rpc(name, args) } as unknown as typeof direct.write } : direct;
-  await withCatalogRequest(() => runChatTurn({ admin, clients, slots: input.slots ?? slots, transport: input.transport,
+  await withCatalogRequest(() => runChatTurn({ admin, clients, tools: input.tools, slots: input.slots ?? slots, transport: input.transport,
     gate: { classify: input.gate ?? allowGate }, newWork: input.newWork ?? { message: admit, calls: admit } },
   { actorId: input.actor, sessionId: input.session, requestId: input.requestId ?? randomUUID(), text: input.text,
     ...(input.images ? { images: input.images } : {}), ...(input.continueOf ? { continueOf: input.continueOf } : {}),
-    ...(input.workItem ? { workItem: true } : {}) }, e => { events.push(e); input.onEvent?.(e); }));
+    ...(input.goal ? { goal: input.goal } : {}), ...(input.workItem ? { workItem: true } : {}) }, e => { events.push(e); input.onEvent?.(e); }));
   return { events, calls };
 }
 
@@ -1210,4 +1211,264 @@ it('RUNTIME: CORE-PATH-V2 close: a turn left open (both closes lost) is ended by
   expect(again.data).toMatchObject({ replay: true, closeKind: 'interrupted', chargedCredits: 0 });
   expect(await balance(f.actor)).toBe(1000);
   expect(await ledgerRows(f.actor)).toBe(before);
+});
+
+it('RUNTIME: goal coach uses real summary, isolates brand and view histories and bills a free actor once', async () => {
+  const { actor } = await setup();
+  const second = await workItem(actor), first = await workItem(actor);
+  const other = await setup(), outside = await workItem(other.actor);
+  const url = process.env.V3_LOCAL_REST!;
+  const env = { NODE_ENV:'development', SIM_ORIGIN:'http://127.0.0.1:5011', SIM_KEEP_COMPILED:'1',
+    NEXT_PUBLIC_APP_URL:'http://127.0.0.1:5012', NEXT_PUBLIC_SUPABASE_URL:url, WORKSPACE_GOAL_COACH:'1' };
+  for (const [k,v] of Object.entries(env)) vi.stubEnv(k,v);
+  try {
+    await db.query("insert into system_settings(key,value) values('workspace_v3',$1) on conflict(key) do update set value=excluded.value",
+      [JSON.stringify({version:1, enabled:true, userIds:[actor,other.actor]})]);
+    await db.query("update opc_accounts set platform='youtube' where actor_id in ($1,$2)", [actor,other.actor]);
+    const bodies: string[] = [];
+    const transport: typeof fetch = async (_url, init) => {
+      bodies.push(String(init?.body));
+      return sse('gen-scope-' + bodies.length, ['Synthetic answer']);
+    };
+    async function send(businessId:string, view:'all'|'youtube', text:string, requestId=randomUUID(), owner=actor) {
+      const session = (await db.query('select goal_coach_session($1,$2,$3,$4,true) id', [owner,randomUUID(),businessId,view])).rows[0].id;
+      const output = await turn({ actor:owner, session, goal:{ businessId,view }, transport, requestId, text });
+      return { ...output, session };
+    }
+    const request = randomUUID();
+    const initial = await send(first.business, 'all', 'BRAND_A_ALL', request);
+    expect(initial.events.at(-1),JSON.stringify(initial.events)).toMatchObject({type:'result'});
+    const balance = async () => (await db.query('select credits from profiles where id=$1',[actor])).rows[0].credits;
+    const remaining = await balance();
+    expect(remaining).toBeLessThan(1000);
+    await send(first.business, 'all', 'BRAND_A_ALL', request);
+    expect(await balance()).toBe(remaining);
+    expect(bodies).toHaveLength(1);
+    await send(second.business, 'all', 'BRAND_B_ALL');
+    await send(first.business, 'youtube', 'BRAND_A_YOUTUBE');
+    const next = await send(first.business, 'all', 'BACK_TO_ALL');
+    expect(next.session).toBe(initial.session);
+    expect(next.calls.filter(x=>x==='rpc/growth_summary')).toHaveLength(1);
+    expect(bodies[1]).not.toContain('BRAND_A_ALL');
+    expect(bodies[2]).not.toMatch(/BRAND_[AB]_ALL/);
+    expect(bodies[3]).toContain('BRAND_A_ALL');
+    expect(bodies[3]).not.toMatch(/BRAND_B_|graylum:plan/);
+    expect(bodies[3]).toContain('BRAND_A_YOUTUBE');
+    expect(bodies[3]).toContain('platformDiscussions');
+    expect(bodies[2]).not.toContain('platformDiscussions');
+    expect(bodies[3]).toContain('no_stage');
+    const view = (await db.query('select turn_session_view($1,$2) v',[actor,initial.session])).rows[0].v;
+    expect(JSON.stringify(view.messages)).not.toMatch(/no_stage|BRAND_B_ALL|BRAND_A_YOUTUBE/);
+    expect(view.goal).toEqual({businessId:first.business,view:'all'});
+    await send(outside.business, 'all', 'OTHER_PERSON', randomUUID(), other.actor);
+    expect(bodies[4]).toContain('OTHER_PERSON');
+    expect(bodies[4]).not.toMatch(/BRAND_[AB]|BACK_TO_ALL/);
+    await send(first.business, 'all', 'RETURN');
+    expect(bodies[5]).not.toContain('OTHER_PERSON');
+    await send(outside.business, 'youtube', 'OTHER_YOUTUBE', randomUUID(), other.actor);
+    await send(second.business, 'youtube', 'BRAND_B_YOUTUBE');
+    await send(first.business, 'all', 'STRATEGY');
+    expect(bodies[8]).toContain('BRAND_A_YOUTUBE');
+    expect(bodies[8]).not.toMatch(/OTHER_YOUTUBE|BRAND_B_YOUTUBE/);
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it('RUNTIME: revoking goal access while paused refunds the original hold without sending a model request', async () => {
+  const { actor } = await setup(12);
+  const { business } = await workItem(actor);
+  const goal = { businessId: business, view: 'all' };
+  const session = (await db.query("select goal_coach_session($1,$2,$3,'all',true) id", [actor, randomUUID(), business])).rows[0].id;
+  const policy = { q:100, uTurnUsd:0, billing:'actual', overdraftCredits:20, minCredits:4, historyItems:100, inputBytes:1000,
+    limits:{ model:2, paidTools:0, freeTools:0 }, stopLoss:{ limitUsd:1000, p:8, poolSize:8, uFastUsd:1, uBigUsd:5 }, goalCoach:goal };
+  const id = (await db.query("select turn_open($1,$2,$3,'chat',$4) v", [actor,session,randomUUID(),policy])).rows[0].v.turnId;
+  const begin = async (seq:number) => (await db.query(`select turn_call_begin($1,$2,$3,'model',$4,null,null,
+    repeat('a',64),null,6,0.01,0.005,0.00001,1000,100,true) v`, [actor,id,seq,randomUUID()])).rows[0].v;
+  await begin(1);
+  await db.query('select turn_call_identity($1,$2,1,$3)', [actor,id,'gen-'+id]);
+  await db.query("select turn_call_record($1,$2,1,'ok',0.015,0.015,'{}',null,repeat('b',64),$3)", [actor,id,'{"choices":[]}']);
+  expect((await begin(2)).paused).toBe(true);
+  await db.query('select turn_pause_save($1,$2,$3)', [actor,id,{kind:'chat',text:'paused',goal}]);
+  const balance = async () => (await db.query('select credits from profiles where id=$1',[actor])).rows[0].credits;
+  expect(Number(await balance())).toBe(3);
+  const { admin } = countingAdmin(), transport = vi.fn(), events: TurnEvent[] = [];
+  vi.stubEnv('WORKSPACE_GOAL_COACH','0');
+  try {
+    await withCatalogRequest(() => runResumedTurn({ admin, clients:turnClients(admin), slots, transport,
+      gate:{ classify:allowGate }, newWork:{message:admit,calls:admit} },
+    { actorId:actor,sessionId:session,requestId:randomUUID(),resumeOf:id }, e => events.push(e)));
+    expect(events).toEqual([{ type:'error',code:'TURN_SESSION_DENIED' }]);
+    expect(transport).not.toHaveBeenCalled();
+    expect(Number(await balance())).toBe(12);
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it('RUNTIME: goal advice strips streamed diagnosis blocks without changing posts, ordinary chat can capture them', async () => {
+  const { actor, session } = await setup();
+  const { business } = await workItem(actor), other = await workItem(actor);
+  const post = randomUUID(), connection = randomUUID();
+  await db.query("update opc_accounts set platform=case when business_id=$2 then 'instagram' else 'youtube' end where actor_id=$1",
+    [actor, business]);
+  await db.query(`insert into social_connections(id,actor_id,business_id,account_project_id,role,source,platform,status,consent_read)
+    select $1,actor_id,business_id,project_id,'own','manual',platform,'connected',true from opc_accounts where business_id=$2`,
+    [connection, other.business]);
+  await db.query(`insert into social_posts(id,actor_id,connection_id,source,platform_post_id,posted_at)
+    values($1,$2,$3,'manual','test-post',now())`, [post,actor,connection]);
+  const diagnostics = async () => (await db.query('select rates from social_post_diagnostics where post_id=$1',[post])).rows;
+  const tools: ChatDeps['tools'] = { workspace: async () => ({ sources:[], strategy:false,
+    posts:{windowDays:30,benchmarks:false,review:true,coach:true} }) };
+  const goal = { businessId:business, view:'instagram' } as const;
+  const coach = (await db.query("select goal_coach_session($1,$2,$3,'instagram',true) id",[actor,randomUUID(),business])).rows[0].id;
+  await db.query("insert into system_settings(key,value) values('workspace_v3',$1) on conflict(key) do update set value=excluded.value",
+    [JSON.stringify({version:1, enabled:true, userIds:[actor]})]);
+  const bodies: string[] = [];
+  const transport: typeof fetch = async (_,init) => {
+    bodies.push(String(init?.body));
+    return sse('gen-diag-'+bodies.length, ['Advice only.\n``','`coach_diag\n',
+      JSON.stringify({items:[{post_id:post,rates:{bounce_2s:0.1}}]}),'\n```']);
+  };
+  for (const [key,value] of Object.entries({ NODE_ENV:'development', SIM_KEEP_COMPILED:'1', WORKSPACE_GOAL_COACH:'1',
+    SIM_ORIGIN:'http://127.0.0.1:5011', NEXT_PUBLIC_APP_URL:'http://127.0.0.1:5012', NEXT_PUBLIC_SUPABASE_URL:process.env.V3_LOCAL_REST! }))
+    vi.stubEnv(key,value);
+  try {
+    const ask = async (target:boolean) => {
+      const { events } = await turn({ actor, session:target?coach:session, transport, tools, text:'Review this', ...(target?{goal}:{}) });
+      expect(events.at(-1),JSON.stringify(events)).toMatchObject({type:'result',body:'Advice only.'});
+      expect(JSON.stringify(events)).not.toMatch(/coach_diag|bounce_2s/);
+    };
+    await ask(true);
+    expect(await diagnostics()).toEqual([]);
+    expect(bodies[0]).not.toContain('coach_diag');
+    const view = (await db.query('select turn_session_view($1,$2) v',[actor,coach])).rows[0].v;
+    expect(view.messages.at(-1).content).toBe('Advice only.');
+    await ask(false);
+    expect(bodies[1]).toContain('coach_diag');
+    expect(await diagnostics()).toEqual([{ rates:{bounce_2s:0.1} }]);
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it('RUNTIME: service-role lookup, concurrent create, paged GET, scope and revocation after permission changes', async () => {
+  const { goalSession } = await import('../opc/runtimeStart');
+  const { handleTurnView } = await import('./view');
+  const { actor } = await setup();
+  const { business: businessId } = await workItem(actor);
+  const goal = { businessId, view:'all' } as const;
+  const { admin } = countingAdmin();
+  const user = {auth:{ getUser:async()=>({data:{user:{id:actor,email_confirmed_at:'2026-01-01'}}}) }};
+  const entry = (key?:string)=>goalSession(user as never,admin,goal,key);
+  const access = (userIds:string[])=>db.query("insert into system_settings(key,value) values('workspace_v3',$1) on conflict(key) do update set value=excluded.value",
+    [JSON.stringify({version:1,enabled:true,userIds})]);
+  for (const [k,v] of Object.entries({NODE_ENV:'development', SIM_ORIGIN:'http://127.0.0.1:5011', SIM_KEEP_COMPILED:'1',
+    NEXT_PUBLIC_APP_URL:'http://127.0.0.1:5012', NEXT_PUBLIC_SUPABASE_URL:process.env.V3_LOCAL_REST!, WORKSPACE_GOAL_COACH:'1'})) vi.stubEnv(k,v);
+  try {
+    await db.query("update opc_accounts set platform='youtube' where actor_id=$1",[actor]);
+    await access([]);
+    await expect(entry(randomUUID())).rejects.toThrow('TURN_SESSION_DENIED');
+    await access([actor]);
+    expect(await entry()).toEqual({sessionId:null});
+    const [first,second] = await Promise.all([entry(randomUUID()),entry(randomUUID())]);
+    expect(first).toEqual(second);
+    expect(await entry()).toEqual(first);
+    const session = first.sessionId!;
+    const requestId = randomUUID();
+    const transport = vi.fn(async ()=>sse('gen-t638',['SIMULATED_ANSWER']));
+    const send = ()=>turn({actor,session,goal,requestId,transport,text:'TEST_QUESTION'});
+    expect((await send()).events.at(-1)).toMatchObject({type:'result'});
+    const get = (cursor='',scope:unknown=goal,id:string|null=actor)=>handleTurnView(new Request(
+      'http://localhost/api/turn?sessionId='+session+(scope?'&goal='+encodeURIComponent(JSON.stringify(scope)):'')+cursor),
+      {authenticate:async()=>id,clients:turnClients(admin),databaseHost:{declared:'local',actual:'local'}});
+    expect((await get('',goal,null)).status).toBe(401);
+    for (const scope of [null,{...goal,view:'x'},{...goal,businessId:randomUUID()}])
+      expect((await get('',scope)).status).toBe(403);
+    expect((await get('',goal,randomUUID())).status).toBe(403);
+    const initial = await (await get()).json();
+    expect(initial.messages.map((m:{content:string})=>m.content)).toEqual(['TEST_QUESTION','SIMULATED_ANSWER']);
+    await db.query(`insert into session_messages(session_id,seq,role,turn_id,content,content_hash,visible)
+      select $1,i,'assistant',$2,i::text,encode(sha256(convert_to(i::text,'UTF8')),'hex'),true from generate_series(3,120) i`,
+      [session,initial.messages[1].turnId]);
+    for (const [cursor,start,len] of [['',71,50],['&beforeSeq=71',21,50],['&beforeSeq=21',1,20],['&beforeSeq=1',1,0],['&afterSeq=118',119,2]] as const) {
+      const reply=await get(cursor);
+      expect(reply.status).toBe(200);
+      expect(reply.headers.get('cache-control')).toBe('no-store');
+      expect((await reply.json()).messages.map((m:{seq:number})=>m.seq)).toEqual(Array.from({length:len},(_,i)=>start+i));
+    }
+    const balance=async()=>(await db.query('select credits from profiles where id=$1',[actor])).rows[0].credits;
+    const remaining=await balance();
+    await access([]);
+    await expect(entry()).rejects.toThrow('TURN_SESSION_DENIED');
+    expect((await get()).status).toBe(403);
+    expect((await send()).events.at(-1)).toMatchObject({type:'error',code:'TURN_SESSION_DENIED'});
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(await balance()).toBe(remaining);
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it('RUNTIME: one base read supplies exactly the page facts across all summary variants and views', async () => {
+  const { activeGoal } = await import('../../../../db/tests/goal-coach/active.mjs');
+  const { coachFacts } = await import('../../shared/growth/coachFacts');
+  const { readGrowthSummary } = await import('../growth/store');
+  await setup();
+  const { actor, business, item, id } = await activeGoal(db, true);
+  const other = await workItem(actor);
+  await db.query("update opc_accounts set platform='youtube' where business_id=$1", [other.business]);
+  await db.query("insert into system_settings(key,value) values('workspace_v3',$1) on conflict(key) do update set value=excluded.value",
+    [JSON.stringify({ version: 1, enabled: true, userIds: [actor] })]);
+  const { admin } = countingAdmin();
+  let count = 0;
+  const send = async (businessId: string, view: import('../../shared/coachScope').GoalView['view'], session: string) => {
+    let payload = '';
+    const transport: typeof fetch = async (_, init) => {
+      JSON.parse(String(init?.body), (_key, value) => {
+        if (typeof value === 'string' && value.includes('Account data (JSON)\n')) {
+          payload = value.split('Account data (JSON)\n')[1]!.split('\nEnd of account data.')[0]!;
+        }
+        return value;
+      });
+      return sse('gen-goal-active-' + (++count), ['Synthetic answer']);
+    };
+    const result = await turn({ actor, session, goal: { businessId, view }, text: 'Progress? ' + view, transport });
+    expect(result.events.at(-1), JSON.stringify(result.events)).toMatchObject({ type: 'result' });
+    expect(result.calls.filter(x => x.startsWith('rpc/growth_'))).toEqual(['rpc/growth_summary']);
+    expect(payload).not.toMatch(/legacyWorks|independentWorks|"legacy"|PRIVATE_POST/);
+    return JSON.parse(payload);
+  };
+  try {
+    for (const [key, value] of Object.entries({ NODE_ENV: 'development', SIM_ORIGIN: 'http://127.0.0.1:5011', SIM_KEEP_COMPILED: '1',
+      NEXT_PUBLIC_APP_URL: 'http://127.0.0.1:5012', NEXT_PUBLIC_SUPABASE_URL: process.env.V3_LOCAL_REST!,
+      WORKSPACE_GOAL_COACH: '1', WORKSPACE_PLATFORM_POSITION: '1' })) vi.stubEnv(key, value);
+    const entry = async (b: string, v: string) => (await db.query(
+      'select goal_coach_session($1,gen_random_uuid(),$2,$3,true) id', [actor, b, v])).rows[0].id;
+    for (const works of ['0', '1']) for (const schedule of ['0', '1']) {
+      vi.stubEnv('WORKSPACE_WORK_VERSIONS', works);
+      vi.stubEnv('WORKSPACE_SCHEDULE_DRAFTS', schedule);
+      const page = await readGrowthSummary(admin, actor, { businessId: business, from: null });
+      if (works === '1') expect(page.slots.find(s => s.workItemId === item)).toMatchObject({ legacy: true });
+      for (const view of ['all', 'tiktok'] as const) {
+        const facts = await send(business, view, view === 'all' ? id : await entry(business, view));
+        const { platformDiscussions, ...base } = facts;
+        expect(base).toEqual({ ...coachFacts(page, view), asOf: expect.any(String) });
+        if (view === 'all' && count > 1) {
+          expect(platformDiscussions).toEqual([{ platform:'tiktok', recent:expect.arrayContaining([
+            expect.objectContaining({ question:'Progress? tiktok', answer:'Synthetic answer' }),
+          ]) }]);
+        } else expect(platformDiscussions).toBeUndefined();
+        expect(facts.goal.platforms).toContainEqual(expect.objectContaining({
+          platform: 'tiktok', weeks: [1,2,3,4], target: 10, value: 7, missing: 3, state: 'not_met',
+        }));
+        expect(facts.plan.next7Days).toBe(view === 'all' ? 2 : 1);
+        expect(facts.plan.slots.map((s: { title: string }) => s.title).sort()).toEqual(view === 'all' ? ['OLD_TITLE','ONLY_IG'] : ['OLD_TITLE']);
+      }
+    }
+    for (const platform of ['instagram','youtube','x'] as const) {
+      const single = await send(business, platform, await entry(business, platform));
+      expect(single.platformDiscussions).toBeUndefined();
+    }
+    const combined = await send(business, 'all', id);
+    expect(combined.platformDiscussions.map((d: {platform:string;recent:{question:string}[]}) =>
+      [d.platform, d.recent[0]!.question])).toEqual(['instagram','tiktok','x','youtube'].map(p=>[p,'Progress? '+p]));
+    const separate = await send(other.business, 'all', await entry(other.business, 'all'));
+    expect(separate.platformDiscussions).toBeUndefined();
+    expect(separate.goal).toBeNull();
+    expect(separate.plan.slots).toEqual([]);
+    expect(JSON.stringify(separate)).not.toMatch(/ONLY_|OLD_TITLE/);
+  } finally { vi.unstubAllEnvs(); }
 });

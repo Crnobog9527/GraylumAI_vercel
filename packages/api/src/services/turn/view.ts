@@ -1,5 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 export { coachAccess } from '../coachAccess';
+import { goalView } from '../../shared/coachScope';
+import { goalAccess } from './goalCoach';
 import { coachRevision, coachScope } from '../coachAccess';
 import { z } from 'zod';
 import { openingRequestId } from '../../shared/opcQuestions';
@@ -20,7 +22,11 @@ const lookup = coachScope.extend({ rootRequestId:z.string().uuid(), moduleId:z.s
 const match = z.string().max(1024).transform(text => {
   try { return JSON.parse(text) as unknown; } catch { return null; }
 }).pipe(lookup);
-const viewRequest = z.object({ match: match.optional(), coach: z.literal('1').optional(), sessionId: z.string().uuid(),
+const requestedGoal = z.string().max(256).transform(text => {
+  try { return JSON.parse(text) as unknown; } catch { return null; }
+}).pipe(goalView);
+const viewRequest = z.object({ goal: requestedGoal.optional(), match: match.optional(), coach: z.literal('1').optional(), sessionId: z.string().uuid(),
+  beforeSeq: z.coerce.number().int().positive().max(2147483647).optional(),
   afterSeq: z.coerce.number().int().min(0).max(1_000_000).default(0) }).strict();
 const turnView = z.object({
   matchedClose: z.object({ rootRequestId:z.string().uuid(), turnId:z.int().positive(), delivered:z.boolean(),
@@ -70,6 +76,8 @@ export async function handleTurnView(request: Request, deps: TurnViewDeps): Prom
   const params = Object.fromEntries(new URL(request.url).searchParams);
   const input = viewRequest.safeParse(params);
   if (!input.success || (input.data.match && !input.data.coach)) return json(400, { error: 'TURN_REQUEST_INVALID' });
+  if (input.data.beforeSeq && (!input.data.goal || input.data.coach || params.afterSeq !== undefined))
+    return json(400, { error: 'TURN_REQUEST_INVALID' });
   if (!deps.databaseHost.declared || deps.databaseHost.declared !== deps.databaseHost.actual) return json(503, { error: 'TURN_DATABASE_MISMATCH' });
   let actorId: string | null;
   try { actorId = await deps.authenticate(request); } catch { actorId = null; }
@@ -79,7 +87,9 @@ export async function handleTurnView(request: Request, deps: TurnViewDeps): Prom
   if (allowed.error) return refused(allowed.error);
   // A session that is not the actor's answers NULL, and turn_session_view says why; a false is a scope refused.
   if (allowed.data === false) return json(403, { error: 'TURN_SESSION_DENIED' });
-  const args = { p_actor_id: actorId, p_session_id: input.data.sessionId, p_after_seq: input.data.afterSeq };
+  // Goal history uses a signed cursor inside the existing RPC. Ordinary clients only use afterSeq.
+  const cursor = input.data.beforeSeq ? -input.data.beforeSeq : input.data.afterSeq;
+  const args = { p_actor_id: actorId, p_session_id: input.data.sessionId, p_after_seq: cursor };
   const pending = input.data.match;
   const readCoach = async (binding: z.infer<typeof lookup>) => {
     const { rootRequestId, ...scope } = binding;
@@ -92,6 +102,14 @@ export async function handleTurnView(request: Request, deps: TurnViewDeps): Prom
   };
   const { data, error } = pending ? await readCoach(pending) : await deps.clients.read.rpc('turn_session_view', args);
   if (error) return refused(error);
+  const goal = input.data.goal;
+  if (goal || data?.goal != null) {
+    if (!goal || input.data.coach || data?.goal?.businessId !== goal.businessId || data.goal.view !== goal.view)
+      return json(403, { error: 'TURN_SESSION_DENIED' });
+    try {
+      if (!await goalAccess(deps.clients.read, actorId)) return json(403, { error: 'TURN_SESSION_DENIED' });
+    } catch { return json(503, { error: 'TURN_VIEW_UNAVAILABLE' }); }
+  }
   const view = turnView.safeParse(data);
   if (!view.success || (pending && view.data.matchedClose === undefined)
     || (view.data.matchedClose && view.data.matchedClose.rootRequestId !== pending?.rootRequestId)) return json(503, { error: 'TURN_VIEW_UNAVAILABLE' });

@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION public.turn_session_view(p_actor_id uuid, p_session_i
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE s runtime_sessions; a turns; l turns;
+DECLARE s runtime_sessions; a turns; l turns; backwards boolean;
 BEGIN
   -- A disabled or deleted account reads nothing, as every other read (bill2_actor) and turn_open refuse it.
   IF NOT EXISTS (SELECT 1 FROM profiles WHERE id = p_actor_id AND status = 'active' AND is_deleted::text = 'false') THEN
@@ -17,6 +17,21 @@ BEGIN
   SELECT * INTO s FROM runtime_sessions WHERE id = p_session_id AND actor_id = p_actor_id;
   IF s.id IS NULL THEN RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501'; END IF;
   IF s.content_deleted_at IS NOT NULL OR s.erased_at IS NOT NULL THEN RAISE EXCEPTION 'TURN_SESSION_ERASED' USING ERRCODE='42501'; END IF;
+  IF s.start_payload?'goal' AND (EXISTS (SELECT FROM account_erasure_requests WHERE profile_id=p_actor_id)
+    OR NOT EXISTS (SELECT FROM opc_accounts ac JOIN opc_businesses b ON b.id=ac.business_id
+      WHERE ac.actor_id=p_actor_id AND ac.project_id=s.chat_account_id AND b.actor_id=p_actor_id
+        AND EXISTS (SELECT FROM artifact_projects cp WHERE cp.id=ac.project_id AND cp.actor_id=p_actor_id
+            AND cp.erased_at IS NULL AND cp.content_deleted_at IS NULL)
+          AND b.id=(s.start_payload#>>'{goal,businessId}')::uuid AND (s.start_payload#>>'{goal,view}' IN ('all',ac.platform))
+        AND ac.erased_at IS NULL AND b.erased_at IS NULL AND b.archived_at IS NULL
+        AND EXISTS (SELECT FROM artifact_versions v JOIN artifact_projects ap ON ap.id=v.project_id
+          JOIN artifact_rounds ar ON ar.id=v.round_id AND ar.state='published'
+          WHERE v.id=b.current_source_version_id AND v.erased_at IS NULL AND ap.actor_id=p_actor_id AND ap.erased_at IS NULL AND ap.content_deleted_at IS NULL
+            AND EXISTS (SELECT FROM opc_drafts d JOIN bill2_drafts bd ON bd.id=d.draft_id
+                  JOIN runtime_sessions src ON src.id=d.session_id AND src.actor_id=p_actor_id
+                  WHERE d.project_id=ap.id AND d.actor_id=p_actor_id AND NOT bd.revoked
+                    AND src.content_deleted_at IS NULL AND src.erased_at IS NULL)) ))
+  THEN RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501'; END IF;
   -- The conversation's whole scope is session_view_allowed, called first by Node (view.ts); a draft revoked since then is refused
   -- here, in the same snapshot as the messages.
   IF s.scope->>'kind' = 'positioning_draft' AND NOT (turn_mentor_draft_allowed(p_actor_id, (s.scope->>'draftId')::uuid)
@@ -26,7 +41,20 @@ BEGIN
   IF s.active_turn_id IS NOT NULL THEN SELECT * INTO a FROM turns WHERE actor_id = p_actor_id AND id = s.active_turn_id; END IF;
   SELECT * INTO l FROM turns WHERE session_id = p_session_id AND actor_id = p_actor_id AND state = 'closed'
     ORDER BY opened_at DESC LIMIT 1;
-  RETURN jsonb_build_object(
+  -- Keep the existing three-argument RPC. Only goals use zero for latest and -N for strictly before N.
+  -- Positive cursors still fetch changes since the last read. Both lists use the same visible window.
+  backwards := s.start_payload?'goal' AND coalesce(p_after_seq,0)<=0;
+  RETURN (WITH page AS (
+    (SELECT seq, role, turn_id, content FROM session_messages
+      WHERE NOT backwards AND session_id=p_session_id AND visible AND deleted_at IS NULL
+        AND seq>greatest(coalesce(p_after_seq,0),0) ORDER BY seq LIMIT 50)
+    UNION ALL
+    (SELECT seq, role, turn_id, content FROM session_messages
+      WHERE backwards AND session_id=p_session_id AND visible AND deleted_at IS NULL
+        AND seq<coalesce(-nullif(p_after_seq,0)::bigint,2147483648) ORDER BY seq DESC LIMIT 50)
+  )
+  SELECT (CASE WHEN s.start_payload?'goal' THEN jsonb_build_object('goal',s.start_payload->'goal') ELSE '{}'::jsonb END)
+   || jsonb_build_object(
     'activeTurn', CASE WHEN a.id IS NULL THEN NULL ELSE jsonb_build_object('turnId', a.id, 'kind', a.kind, 'state', a.state,
       'pauseReason', a.pause_reason, 'openedAt', a.opened_at, 'updatedAt', a.updated_at) END,
     'lastTurn', CASE WHEN l.id IS NULL THEN NULL ELSE jsonb_build_object('turnId', l.id, 'kind', l.kind, 'closeKind', l.close_kind,
@@ -46,16 +74,12 @@ BEGIN
           'balanceCut', CASE WHEN m.role = 'assistant' THEN coalesce((SELECT r.failure_code = 'turn_balance_cut' FROM turns r
             WHERE r.actor_id = p_actor_id AND r.id = m.turn_id), false) END)
         ORDER BY m.seq), '[]'::jsonb)
-      FROM (SELECT seq, role, turn_id, content FROM session_messages
-            WHERE session_id = p_session_id AND visible AND deleted_at IS NULL AND seq > greatest(coalesce(p_after_seq, 0), 0)
-            ORDER BY seq LIMIT 50) m),
+      FROM page m),
     -- The paid tool calls behind those replies, for the work rows a reload shows again (Owner 10-02): a reply's own turn and the
     -- paused turns it continued. What was asked is the tool call in the model receipt just before; a receipt that holds none
     -- gives null. Owner's key only; nothing is written.
     'calls', (WITH RECURSIVE shown AS (
-        SELECT DISTINCT m.turn_id AS reply, m.turn_id AS id FROM (SELECT seq, turn_id FROM session_messages
-            WHERE session_id = p_session_id AND visible AND deleted_at IS NULL AND seq > greatest(coalesce(p_after_seq, 0), 0)
-            ORDER BY seq LIMIT 50) m
+        SELECT DISTINCT m.turn_id AS reply, m.turn_id AS id FROM page m
         UNION ALL
         SELECT x.reply, t.resume_of FROM shown x JOIN turns t ON t.actor_id = p_actor_id AND t.id = x.id WHERE t.resume_of IS NOT NULL)
       SELECT coalesce(jsonb_agg(jsonb_build_object('turnId', x.reply, 'seq', c.seq, 'toolName', c.tool_name, 'status', c.status,
@@ -69,5 +93,5 @@ BEGIN
               JOIN turn_call_raw r ON r.turn_id = m.turn_id AND r.seq = m.seq
               ORDER BY u.depth, m.seq DESC LIMIT 1)) ORDER BY t.id, c.seq), '[]'::jsonb)
       FROM shown x JOIN turns t ON t.actor_id = p_actor_id AND t.id = x.id AND t.session_id = p_session_id
-      JOIN turn_calls c ON c.turn_id = t.id AND c.call_kind = 'tool' AND c.upper_usd > 0 AND c.status IN ('ok', 'unusable')));
+      JOIN turn_calls c ON c.turn_id = t.id AND c.call_kind = 'tool' AND c.upper_usd > 0 AND c.status IN ('ok', 'unusable'))));
 END $function$;

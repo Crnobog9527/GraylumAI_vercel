@@ -1,4 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { TRPCError } from '@trpc/server';
+import type { GoalView } from '../../shared/coachScope';
+import { goalAccess } from '../turn/goalCoach';
 import { z } from 'zod';
 import { legacyWorkScope } from './workSessionScope';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -34,4 +37,20 @@ export async function runtimeStart(user: SupabaseClient, admin: SupabaseClient, 
     stagingRpcFailure(result.error);
   }
   return result.data;
+}
+
+/** A lookup never creates a conversation. The database serializes first sends across devices. */
+export async function goalSession(user: SupabaseClient, admin: SupabaseClient, goal: GoalView, requestId?: string) {
+  const auth = await user.auth.getUser();
+  const denied = () => new TRPCError({ code: 'FORBIDDEN', message: 'TURN_SESSION_DENIED' });
+  if (auth.error || !auth.data.user || !isEmailVerified(auth.data.user)) throw denied();
+  const actor = auth.data.user.id;
+  if (!await goalAccess(admin, actor)) throw denied();
+  const { data, error } = await admin.rpc('goal_coach_session', {
+    p_actor_id: actor, p_request_id: requestId ?? null, p_business_id: goal.businessId, p_view: goal.view,
+    p_create: requestId !== undefined,
+  });
+  if (error?.code === '42501') throw denied();
+  if (error) stagingRpcFailure(error);
+  return { sessionId: requestId ? uuid.parse(data) : uuid.nullable().parse(data) };
 }

@@ -12,6 +12,7 @@ DECLARE
   s runtime_sessions; t turns; prof profiles; existing turns;
   v_day date := (now() AT TIME ZONE 'UTC')::date; v_bucket smallint; total numeric; band numeric;
   u_turn numeric; g integer; h integer; available integer; hold uuid; frozen jsonb; history jsonb;
+  goal_context jsonb; goal_sources jsonb;
   slot_no integer; cap integer; earmark integer;
   carried integer := 0; account_archived boolean;
 BEGIN
@@ -69,6 +70,27 @@ BEGIN
   ELSE
     SELECT * INTO s FROM runtime_sessions WHERE id = p_session_id AND actor_id = p_actor_id FOR UPDATE;
     IF s.id IS NULL THEN RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501'; END IF;
+    -- Goal coaches are never general chats. Scope comes from the saved session, also on replay.
+    IF s.start_payload?'goal' OR p_policy?'goalCoach' THEN
+      IF p_kind IS DISTINCT FROM 'chat' OR s.chat_account_id IS NULL OR NOT s.start_payload?'goal'
+        OR NOT EXISTS (SELECT FROM bill2_drafts gd WHERE gd.actor_id=p_actor_id AND gd.id=(s.scope->>'draftId')::uuid AND NOT gd.revoked)
+        OR s.start_payload->'goal' IS DISTINCT FROM p_policy->'goalCoach'
+      THEN RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501'; END IF;
+      PERFORM 1 FROM opc_accounts ac JOIN opc_businesses b ON b.id=ac.business_id
+        WHERE ac.project_id=s.chat_account_id AND ac.actor_id=p_actor_id AND b.actor_id=p_actor_id
+          AND EXISTS (SELECT FROM artifact_projects cp WHERE cp.id=ac.project_id AND cp.actor_id=p_actor_id
+            AND cp.erased_at IS NULL AND cp.content_deleted_at IS NULL)
+          AND b.id=(s.start_payload#>>'{goal,businessId}')::uuid AND (s.start_payload#>>'{goal,view}' IN ('all',ac.platform))
+          AND EXISTS (SELECT FROM artifact_versions v JOIN artifact_projects ap ON ap.id=v.project_id
+             JOIN artifact_rounds ar ON ar.id=v.round_id AND ar.state='published'
+             WHERE v.id=b.current_source_version_id AND v.erased_at IS NULL AND ap.actor_id=p_actor_id AND ap.erased_at IS NULL AND ap.content_deleted_at IS NULL
+               AND EXISTS (SELECT FROM opc_drafts d JOIN bill2_drafts bd ON bd.id=d.draft_id
+                  JOIN runtime_sessions src ON src.id=d.session_id AND src.actor_id=p_actor_id
+                  WHERE d.project_id=ap.id AND d.actor_id=p_actor_id AND NOT bd.revoked
+                    AND src.content_deleted_at IS NULL AND src.erased_at IS NULL))
+          AND ac.erased_at IS NULL AND b.erased_at IS NULL AND b.archived_at IS NULL;
+      IF NOT FOUND THEN RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501'; END IF;
+    END IF;
     -- Before both replay and fresh admission. Neither the browser workItem hint nor a previously valid stamp
     -- authorizes a revoked source. This adds no business lock and reads at most three source sessions.
     IF s.work_mapping_closed THEN RAISE EXCEPTION 'TURN_SESSION_DENIED' USING ERRCODE='42501'; END IF;
@@ -111,7 +133,7 @@ BEGIN
     END IF;
     -- Account chats retain their ordinary billing scope. The profile lock serializes admission
     -- with opc_business_archive. Guard every new turn (including resume) before any reserve.
-    IF s.chat_account_id IS NOT NULL THEN
+    IF s.chat_account_id IS NOT NULL AND NOT s.start_payload?'goal' THEN
       SELECT b.archived_at IS NOT NULL INTO account_archived
         FROM opc_accounts ac JOIN opc_businesses b ON b.id=ac.business_id
         WHERE ac.project_id=s.chat_account_id AND ac.actor_id=p_actor_id AND b.actor_id=p_actor_id
@@ -223,6 +245,44 @@ BEGIN
 
     frozen := (p_policy - 'reportEarmark') || CASE WHEN earmark IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('reportEarmark',earmark) END || jsonb_build_object('day', v_day, 'bucket', v_bucket, 'holdId', hold, 'heldCredits', h)
       || CASE WHEN carried > 0 THEN jsonb_build_object('carriedCredits', carried) ELSE '{}'::jsonb END;
+    -- Keep platform history out of the global transcript. Only this new turn gets the text.
+    -- Check both halves before taking the newest pairs from each live platform session.
+    IF p_kind='chat' AND s.start_payload#>>'{goal,view}'='all' AND (p_policy->>'historyItems')::int>0 THEN
+      SELECT jsonb_agg(jsonb_build_object('platform',ac.platform,'recent',pairs.items) ORDER BY ac.platform),
+             jsonb_agg(gs.id ORDER BY gs.id)
+      INTO goal_context, goal_sources
+      FROM runtime_sessions gs
+      JOIN opc_accounts ac ON ac.actor_id=p_actor_id AND ac.project_id=gs.chat_account_id AND ac.erased_at IS NULL
+      JOIN artifact_projects cp ON cp.actor_id=p_actor_id AND cp.id=ac.project_id AND cp.erased_at IS NULL AND cp.content_deleted_at IS NULL
+      CROSS JOIN LATERAL (
+        SELECT jsonb_agg(x.item ORDER BY x.seq DESC) AS items FROM (
+          SELECT q.seq,jsonb_build_object('at',r.created_at,
+            'question',CASE WHEN length(q.content)>1024 THEN left(q.content,512)||'…'||right(q.content,511) ELSE q.content END,
+            'answer',CASE WHEN length(r.content)>1024 THEN left(r.content,512)||'…'||right(r.content,511) ELSE r.content END,
+            'excerpt',length(q.content)>1024 OR length(r.content)>1024 OR coalesce(h.failure_code IN ('turn_balance_cut','turn_reply_cut'),false)) AS item
+          FROM session_messages q JOIN session_messages r ON r.session_id=gs.id AND r.turn_id=q.turn_id AND r.seq=q.seq+1
+          JOIN turns h ON h.actor_id=p_actor_id AND h.id=q.turn_id AND h.session_id=gs.id
+          WHERE q.session_id=gs.id AND q.role='user' AND r.role='assistant'
+            AND q.visible AND r.visible AND q.deleted_at IS NULL AND r.deleted_at IS NULL
+            AND btrim(q.content)<>'' AND btrim(r.content)<>''
+            AND h.kind='chat' AND h.state='closed' AND h.delivered AND h.close_kind='completed'
+            AND h.policy->'goalCoach'=gs.start_payload->'goal'
+          ORDER BY q.seq DESC LIMIT least(12,(p_policy->>'historyItems')::int/2)
+        ) x
+      ) pairs
+      WHERE gs.actor_id=p_actor_id AND gs.content_deleted_at IS NULL AND gs.erased_at IS NULL
+        AND ac.business_id=(s.start_payload#>>'{goal,businessId}')::uuid
+        AND ac.platform IN ('instagram','tiktok','youtube','x')
+        AND gs.start_payload->'goal'=jsonb_build_object('businessId',ac.business_id,'view',ac.platform)
+        -- Goal drafts are standalone. Strategy and positioning drafts always have an opc_drafts row.
+        AND gs.scope->>'kind'='positioning_draft'
+        AND EXISTS (SELECT FROM bill2_drafts gd WHERE gd.actor_id=p_actor_id AND gd.id=(gs.scope->>'draftId')::uuid AND NOT gd.revoked)
+        AND NOT EXISTS (SELECT FROM opc_drafts od WHERE od.actor_id=p_actor_id AND od.draft_id=(gs.scope->>'draftId')::uuid)
+        AND pairs.items IS NOT NULL;
+      IF goal_sources IS NOT NULL THEN
+        frozen:=frozen||jsonb_build_object('goalSources',goal_sources);
+      END IF;
+    END IF;
     INSERT INTO turns (actor_id, session_id, request_id, kind, state, resume_of, policy, reserved_credits, reserved_usd, input_bytes)
       -- reserved_credits is the freeze this turn's calls may use (turn_call_begin pauses on it); the carried part is added back
       -- at the close (turn_close), and the hold itself is the whole H (policy.heldCredits).
@@ -249,7 +309,7 @@ BEGIN
         AND r.closed_at > now() - interval '24 hours')) END,
     -- Per-kind context for the prompt (2.7). Each kind reads its input from p_policy->'<kind>' and adds its own branch here
     -- (CASE p_kind WHEN '<kind>' THEN public.turn_<kind>_context(...) END); no kind has one yet.
-    'kindContext', CASE p_kind WHEN 'mentor' THEN public.turn_mentor_context(p_actor_id, p_session_id, p_policy->'mentor')
+    'kindContext', CASE p_kind WHEN 'chat' THEN goal_context WHEN 'mentor' THEN public.turn_mentor_context(p_actor_id, p_session_id, p_policy->'mentor')
       WHEN 'plan' THEN public.turn_plan_context(p_actor_id, p_session_id, p_policy)
       WHEN 'voice' THEN public.turn_voice_context(p_actor_id, p_policy) END);
 END $function$;

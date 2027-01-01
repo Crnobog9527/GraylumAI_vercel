@@ -7,7 +7,7 @@ const account = { actorId: id(1), businessId: id(2), accountProjectId: id(3), pl
 const all: GoalRead = {
   resolved: {
     actorId: id(1), accountProjectId: id(3), sessionId: id(4), purpose: 'goal',
-    scope: { entry: 'goal', node: 'goal', businessId: id(2), stageId: id(5), segmentId: id(6),
+    scope: { entry: 'goal', node: 'goal', businessId: id(2), stageId: id(5),
       view: 'all', seenGoalRevision: 1 },
   },
   account, businessActive: true, sessionActive: true, basisStamp: 'binding-A/strategy-1',
@@ -28,10 +28,10 @@ function pair(seq: number, read = all): GoalPair {
 }
 
 it.each([
-  { actorId: id(9) }, { accountProjectId: id(9) }, { sessionId: id(9) }, { purpose: 'work' },
+  { actorId: id(9) }, { sessionId: id(9) }, { purpose: 'work' },
   { scope: { ...scope, entry: 'report' } }, { scope: { ...scope, businessId: id(9) } },
-  { scope: { ...scope, node: 'title' } }, { scope: { ...scope, stageId: null } },
-  { scope: { ...scope, stageId: id(9) } }, { scope: { ...scope, segmentId: id(9) } },
+  { scope: { ...scope, node: 'title' } },
+  { scope: { ...scope, segmentId: id(9) } },
   { scope: { ...scope, view: 'youtube' } }, { scope: { ...scope, seenGoalRevision: undefined } },
   { scope: { ...scope, bindingId: id(9) } }, { scope: undefined },
 ])('isolates one changed or invalid field before reading %#', change => {
@@ -81,23 +81,28 @@ it.each([
   { ...all, basisStamp: 'binding-B/strategy-1' },
   { ...all, basisStamp: 'binding-A/strategy-2' },
   { ...all, resolved: { ...resolved, scope: { ...scope, seenGoalRevision: 2 } } },
-])('keeps a late stale suggestion readable but out of current memory %#', read => {
+])('keeps a late stale suggestion readable but marked as history in memory %#', read => {
   const rows = [pair(3), pair(2, read)];
   expect(selectGoalPairs(read, rows, 'history', 1)).toEqual([
     { seq: 3, question: 'q3', answer: 'all3', status: 'history' },
   ]);
-  expect(selectGoalPairs(read, rows, 'memory', 1).map(p => p.seq)).toEqual([2]);
+  expect(selectGoalPairs(read, rows, 'memory', 1).map(p => [p.seq,p.status])).toEqual([[3,'history']]);
   expect(goalPairStatus(read, { ...pair(3), sourcesReadable: false })).toBe('hidden');
 });
 
 it('does not treat two absent versions or empty stamps as current', () => {
   const empty = { ...all, resolved: { ...resolved, scope: { ...scope, stageId: null, seenGoalRevision: null } } };
   expect(goalPairStatus(empty, pair(1, empty))).toBe('history');
-  expect(goalPairStatus(empty, pair(1))).toBe('hidden');
+  expect(goalPairStatus(empty, pair(1))).toBe('history');
   const blank = { ...all, basisStamp: ' ' };
   expect(goalPairStatus(blank, pair(1, blank))).toBe('history');
 });
 
 it.each([0, -1, 1.5, Infinity, NaN])('does not unbound a malformed limit %s', limit => {
   expect(selectGoalPairs(all, [pair(1)], 'history', limit)).toEqual([]);
+});
+
+it('retains the same discussion through stage and carrier changes', () => {
+  const before = { ...resolved, accountProjectId: id(9), scope: { ...scope, stageId: id(10) } };
+  expect(goalPairStatus(all, { ...pair(1), resolved: before })).toBe('history');
 });

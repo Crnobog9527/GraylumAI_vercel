@@ -249,3 +249,31 @@ describe('POST /api/turn entry (CORE-PATH-V2 2.2, 2.8)', () => {
     expect(gates).toEqual(Array(4).fill({ ok: false, reason: 'content_blocked' }));
   });
 });
+
+it('never admits a disabled goal, client overrides, or goal scope on an unrelated turn', async () => {
+  const goal = { businessId: DRAFT, view: 'all' };
+  expect((await handleTurnRequest(post({ ...valid, goal }), deps())).status).toBe(403);
+  for (const body of [{...valid, goal:{...goal, accountProjectId:SESSION}}, {...valid, goal:{...goal, view:'other'}},
+    {kind:'minutes', sessionId:SESSION,requestId:REQUEST,goal}, {kind:'resume',resumeOf:1,sessionId:SESSION,requestId:REQUEST,goal}]) {
+    expect((await handleTurnRequest(post(body), deps())).status).toBe(400);
+  }
+});
+
+it('allows the positioning pilot to ask only the goal coach after positioning', async () => {
+  for (const [key, value] of Object.entries({ NODE_ENV:'development', SIM_KEEP_COMPILED:'1', WORKSPACE_GOAL_COACH:'1',
+    SIM_ORIGIN:'http://127.0.0.1:5011', NEXT_PUBLIC_APP_URL:'http://127.0.0.1:5012', NEXT_PUBLIC_SUPABASE_URL:'http://127.0.0.1:5013' }))
+    vi.stubEnv(key, value);
+  try {
+    const pilot = { actor:SESSION, moduleId:VERSION, enabled:true };
+    const admin = { from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{value:pilot},error:null})})})}) };
+    const access = deps({ authenticate:async()=>SESSION, chat:{admin} as never });
+    const goal = { businessId:DRAFT, view:'all' };
+    run.mockReset().mockResolvedValue(undefined);
+    expect((await handleTurnRequest(post(valid),access)).status).toBe(403);
+    const res = await handleTurnRequest(post({...valid,goal}),access);
+    expect(res.status).toBe(200);
+    await res.text();
+    expect(run).toHaveBeenCalledOnce();
+    expect(run.mock.calls[0]![1]).toMatchObject({ actorId:SESSION, sessionId:SESSION, goal });
+  } finally { vi.unstubAllEnvs(); }
+});

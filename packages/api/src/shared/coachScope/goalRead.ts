@@ -56,13 +56,10 @@ function authorized(read: GoalRead) {
 
 function sameDiscussion(current: Goal, frozen: Goal) {
   return validGoal(frozen) && current.actorId === frozen.actorId
-    && current.accountProjectId === frozen.accountProjectId
     && current.sessionId === frozen.sessionId
     && current.scope.businessId === frozen.scope.businessId
     && current.scope.view === frozen.scope.view
-    && current.scope.stageId === frozen.scope.stageId
-    && current.scope.node === frozen.scope.node
-    && current.scope.segmentId === frozen.scope.segmentId;
+    && current.scope.node === frozen.scope.node;
 }
 
 // "current" only passes the read-side comparison. Adoption still requires a live transactional check.
@@ -71,23 +68,23 @@ export function goalPairStatus(read: GoalRead, pair: GoalPair): 'hidden' | 'hist
     || pair.visible !== true || pair.sourcesReadable !== true) return 'hidden';
 
   const revision = read.resolved.scope.seenGoalRevision;
-  return revision !== null && revision === pair.resolved.scope.seenGoalRevision
+  return read.resolved.scope.stageId === pair.resolved.scope.stageId && revision !== null && revision === pair.resolved.scope.seenGoalRevision
     && present(read.basisStamp) && read.basisStamp === pair.basisStamp ? 'current' : 'history';
 }
 
-// Model memory and readable history have separate eligibility BEFORE the limit.
+// Old pairs remain background in both views. Their status prevents reuse as a current decision.
 // SQL must apply the same predicates before LIMIT. Input order may reflect late delivery.
 export function selectGoalPairs(
   read: GoalRead,
   pairs: readonly GoalPair[],
-  mode: 'memory' | 'history',
+  _mode: 'memory' | 'history',
   limit: number,
 ) {
   if (!Number.isSafeInteger(limit) || limit <= 0 || !authorized(read)) return [];
   return pairs.flatMap(pair => {
     if (!Number.isSafeInteger(pair.seq) || pair.seq < 0 || !present(pair.question) || !present(pair.answer)) return [];
     const status = goalPairStatus(read, pair);
-    if (status === 'hidden' || (mode !== 'history' && status !== 'current')) return [];
+    if (status === 'hidden') return [];
     return [{ seq: pair.seq, question: pair.question, answer: pair.answer, status }];
   }).sort((a, b) => a.seq - b.seq).slice(-limit);
 }
