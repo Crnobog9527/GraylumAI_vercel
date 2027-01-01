@@ -2,14 +2,12 @@
 import { z } from 'zod';
 import { GROWTH_PLATFORMS } from '../../shared/growth/platforms';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { firstLoopHost } from '../firstLoopAccess';
+import { goalCoachEnabled } from '../firstLoopAccess';
 import { rowFor, type ConfigurationRows } from './settings/settingsRows';
 import { readWorkspaceV3Access, WORKSPACE_V3_KEY, workspaceV3Allows } from '../workspaceV3/access';
 import { GrowthRefused, readGrowthSummary } from '../growth/store';
 import { coachFacts, type CoachFacts } from '../../shared/growth/coachFacts';
 import type { GoalView } from '../../shared/coachScope';
-
-export const goalCoachEnabled = () => process.env.WORKSPACE_GOAL_COACH === '1' && firstLoopHost() === 'local';
 
 export async function goalAccess(admin: Pick<SupabaseClient, 'from'>, actorId: string) {
   return goalCoachEnabled() && (await readWorkspaceV3Access(admin, actorId)).enabled;

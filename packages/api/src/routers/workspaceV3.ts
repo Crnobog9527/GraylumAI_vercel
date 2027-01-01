@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { TRPCError } from '@trpc/server';
 import { protectedProcedure, router } from '../trpc';
-import { goalCoachEnabled } from '../services/turn/goalCoach';
+import { goalCoachEnabled } from '../services/firstLoopAccess';
 import { readWorkspaceV3Access } from '../services/workspaceV3/access';
 import { readWorkspaceV3Summary } from '../services/workspaceV3/summary';
 

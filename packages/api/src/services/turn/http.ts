@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { goalView } from '../../shared/coachScope';
-import { goalCoachEnabled } from './goalCoach';
+import { goalCoachEnabled } from '../firstLoopAccess';
 import { admitCoachReport, type AdmittedCoach, admitCoach, coachScope, reservedCoach } from '../coachAccess';
 import { chatImagesField } from './provider/imageInput';
 import { z } from 'zod';

@@ -37,6 +37,10 @@ export async function simulationAllowed(admin: SupabaseClient, actor: string) {
   return level === 'pro' || level === 'gold';
 }
 
+export function goalCoachEnabled(env: Record<string, string | undefined> = process.env) {
+  return env.WORKSPACE_GOAL_COACH === '1' && firstLoopHost(env) === 'local';
+}
+
 export function positionsOn(env: Record<string, string | undefined> = process.env) {
   return env.WORKSPACE_PLATFORM_POSITION === '1' && firstLoopHost(env) === 'local';
 }
