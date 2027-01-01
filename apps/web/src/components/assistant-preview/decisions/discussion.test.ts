@@ -339,3 +339,51 @@ it('keeps supported positive commands and topic questions usable',async()=>{
   expect((await plan.respond('把客人故事也发 X',[],[])).add?.[0].label).toBe('客人故事 → Instagram、X');
   expect((await context.respond('我想自己定一个数',[],[])).reply).not.toContain('重填');
 });
+
+const pauses=['让我想想','我想想','等看完数据再定','过几天再定','先放着','先空着','还没定','拿不准','暂停','先看看数据','今天先不定'];
+it.each(pauses)('defers without selecting in any suggestion scene: %s',async q=>{
+  for(const scene of [revision('示例'),pillar(3),chapter,angles,next]){
+    const result=await scene.respond(q,scene.initial,[scene.initial[0]]);
+    expect(result.add).toBeUndefined();
+    expect(result.rejected).toBe(true);
+  }
+});
+const usage=adapt('TikTok',fields[0],'经验待验证','示例',true);
+it.each([...pauses,'你定吧','随便','拉新是什么意思','两个有什么区别','选接单行不行','就用拉新吗','就用','选拉新还是接单','等反馈回来以后处理',
+  '选择困难','选不出来','选项有几个','选拉新有什么好处','选拉新会怎样','选接单太早了','我的用途是什么','就用拉新合适不','选接单怎么样','选拉新不合适'])(
+  'does not decide an adaptation by default: %s',async q=>{
+    expect((await usage.respond(q,[],[])).add).toBeUndefined();
+  },
+);
+it.each([
+  ['不选拉新，选接单','接单'],['先拉新，别的以后再说','拉新'],['我想选接单','接单'],['不换，就用接单','接单'],
+  ['就用提高复购率','提高复购率'],['定为吸引本地新客','吸引本地新客'],['改成推广生日定制','推广生日定制'],
+])('extracts the actual adaptation answer: %s',async(q,label)=>{
+  expect((await usage.respond(q,[],[])).add?.[0].label).toBe(label);
+});
+it('accepts all selectable field values including punctuation',async()=>{
+  for(const row of fields) for(const q of row.slice(1)) {
+    expect((await adapt('TikTok',row,'来源','理由',true).respond(q,[],[])).add?.[0].label).toBe(q);
+  }
+});
+it.each(['写短一点','改短一点','太长了，短一点'])('shortens on a direct request: %s',async q=>{
+  expect((await chapter.respond(q,[],[])).add?.[0].id).toBe('short');
+});
+it.each(['语气轻松一点','写得轻松一点'])('uses a requested tone: %s',async q=>{
+  expect((await angles.respond(q,angles.initial,[])).add?.[0].id).toMatch(/^light:/);
+});
+it('distinguishes topic wording, asking for advice and retaining the original',async()=>{
+  const report=revision('样本');
+  for(const q of ['不改了',report.initial[2].label]) {
+    expect((await report.respond(q,report.initial,[report.initial[0]])).highlight).toBe('wait');
+  }
+  for(const scene of [pillar(3),report,chapter,angles,next]){
+    const answer=await scene.respond('我该选哪个？',scene.initial,[scene.initial[0]]);
+    expect(answer.rejected).toBeFalsy();
+    expect(answer.add).toBeUndefined();
+    expect(answer.highlight).toBeTruthy();
+  }
+  expect((await angles.respond('先看切面，再说价格',angles.initial,[])).add?.[0].label).toBe('先看切面，再说价格');
+  expect((await next.respond('开头先给成品，再说价格',[],[])).add?.[0].label).toBe('开头先给成品，再说价格');
+  expect((await pillar(3).respond('不定期的客人探店',[],[])).add?.[0].label).toBe('不定期的客人探店');
+});

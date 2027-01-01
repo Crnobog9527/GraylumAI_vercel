@@ -239,3 +239,44 @@ it.each(['不知道','我还不知道怎么选','这项先跳过，等看完数�
     expect(errors).toEqual([]);
   } finally {await close();}
 },20000);
+
+it('keeps repeated deferrals open and reopens only the requested field',async()=>{
+  const {page,errors,close}=await openTab(browser,html,{width:1280});
+  const button=(name:string|RegExp)=>page.getByRole('button',{name,exact:true});
+  const use=button(/^用途 ·/);
+  const decided=page.getByText('你定的',{exact:true});
+  const send=async(q:string)=>{
+    const box=page.getByLabel('给教练发消息');
+    await box.fill(q);
+    await box.press('Enter');
+    await ui(page.getByRole('log')).toContainText(q);
+    await ui(page.getByText('正在回复…')).toHaveCount(0);
+  };
+  try {
+    await page.goto(ORIGIN);
+    await button('平台适配').click();
+    for(const q of ['让我想想','等看完数据再定','先放着','还没定']) {
+      await send(q);
+      await ui(decided).toHaveCount(0);
+      await ui(use).toHaveAttribute('aria-pressed','true');
+    }
+    await send('不选拉新，选接单');
+    await ui(use).toContainText('用途 · 接单');
+    await button('30 秒内的过程短视频').click();
+    await use.click();
+    await send('拉新是什么意思');
+    await ui(decided).toHaveCount(2);
+    await ui(use).toContainText('用途 · 接单');
+    await send('先不定');
+    await ui(decided).toHaveCount(1);
+    await button('模拟换版').click();
+    await button('先不定').click();
+    await button('平台适配').click();
+    await ui(use).toContainText('要你定');
+    await ui(button(/^形式 ·/)).toContainText('你定的');
+    await send('先拉新，别的以后再说');
+    await ui(use).toContainText('用途 · 拉新');
+    await ui(button(/^频率 ·/)).toHaveAttribute('aria-pressed','true');
+    expect(errors).toEqual([]);
+  } finally {await close();}
+},25000);

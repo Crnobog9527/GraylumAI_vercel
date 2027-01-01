@@ -1,6 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { option, add, describe, reject, askingWhy, undecided, own, type Scene } from '../discussion';
-const pending=()=>reject('先不选。想好后可以再说，或直接点选方案。');
+import { option, add, describe, reject, askingWhy, advice, pending, postponed, undecided, own, type Scene } from '../discussion';
 const custom=(text:string,reason:string)=>add(option('user:'+text,text,reason));
 export type Matrix=Record<string,string[]>;
 const grid=(m:Matrix)=>Object.entries(m).map(([k,v])=>k+' → '+v.join('、')).join('\n');
@@ -18,6 +17,7 @@ export function division(matrix:Matrix, platforms:string[]):Scene {
       if(askingWhy(q)) return describe('focus','过程揭秘适合短视频，故事在 TikTok 的样本偏少。先集中在 Instagram，再看表现。');
       if(/^少改一点行不行[？?]?$/.test(q)) return describe('soft','只改客人故事，原来的其他格子都保留。');
       const text=q.replace(/\s/g,'').replace(/^把/,'').replace(/[。！!]+$/,'');
+      if(postponed(q)) return pending();
       const direction=Object.keys(matrix).find(k=>text.startsWith(k));
       const command=direction && text.slice(direction.length).match(/^([^a-z]+)([a-z]+)$/i);
       const platform=command && platforms.find(p=>p.toLowerCase()===command[2].toLowerCase());
@@ -41,16 +41,18 @@ export function division(matrix:Matrix, platforms:string[]):Scene {
 }
 
 export function revision(stats:string):Scene {
+  const wait=option('wait','暂不改，再看两条客人故事','沿用原版，不产生新版本');
   return {title:'修订定位报告',context:'第 2 版 · TikTok\n过程揭秘和客人故事交替发布。',
     intro:'想改的是这一句。会影响后续选题和默认平台，不改旧稿。你也可以自己写一版。',
     quick:['为什么要改？','能不能温和一点？','不改会怎么样？'],
     initial:[option('focus','TikTok 先只发过程揭秘','方向更集中，但暂时看不到客人反馈'),
       option('soft','过程为主，每月留一条客人故事','保留尝试，判断会慢一些'),
-      option('wait','暂不改，再看两条客人故事','沿用原版，不产生新版本')],
+      wait],
     async respond(q){
+      if(q===wait.label || /^不改了[。！!]*$/.test(q)) return {...add(wait,'保留原版，再看两条客人故事。'),highlight:wait.id};
       if(/^不改会怎么样[？?]?$/.test(q)) return describe('wait','仍会推荐两个方向。再看两条后判断，暂不动定位。');
+      if(advice(q) || q.includes('为什么')) return describe('focus',stats+'。样本有限，先集中试一个方向。');
       if(undecided(q)) return pending();
-      if(q.includes('为什么')) return describe('focus',stats+'。样本有限，先集中试一个方向。');
       if(q.includes('温和')) return describe('soft','可以每月留一条客人故事，观察时间会更长。');
       return custom(own(q),'只替换 TikTok 这一句，后续推荐会跟着变');
     }};
@@ -63,8 +65,8 @@ export function pillar(weekly:number):Scene {
     initial:[option('faq','新手答疑','从反复出现的问题起步'),option('holiday','节日限定','接近下单场景，但过季会断更'),
       option('tools','工具和原料','便于搜索，也容易吸引同行')],
     async respond(q){
+      if(advice(q) || q.includes('为什么')) return describe('faq','新手问题全年都有，节日限定得等节点，工具更容易吸引同行。');
       if(undecided(q)) return pending();
-      if(q.includes('为什么')) return describe('faq','新手问题全年都有，节日限定得等节点，工具更容易吸引同行。');
       if(q.includes('换几个')) return {add:[option('repair','翻车补救','多留一段失败过程'),option('gift','送礼指南','需要多拍几种包装')],
         reply:'另列两种，前面的方向还在。'};
       if(q.includes('散')) return {reply:'每周 '+weekly+' 条，分给四个方向，每个方向平均一周都不到一条，比较会变慢。'};
@@ -78,12 +80,12 @@ export function jury([title,original,revised,short]:string[]):Scene {
     quick:['两版差在哪？','折中一下','用更短的话说'],
     initial:[option('rev',revised,'评审修订 · 更明确，也更窄'),option('keep',original,'保留原文 · 余地更大')],
     async respond(q){
+      if(advice(q) || q.includes('差在哪')) return describe('rev','原文「'+original+'」改成「'+revised+'」，把范围和做法说得更清楚。');
       if(undecided(q)) return pending();
-      if(q.includes('差在哪')) return describe('rev','原文「'+original+'」改成「'+revised+'」，把范围和做法说得更清楚。');
       const request=own(q).replace(/[。！!]+$/,'');
       if(/^折中(?:一下)?$/.test(request)) return add(option('both','先用「'+original+'」，再试「'+revised+'」','要分两次验证'));
-      if(/^(?:用更短的话说|(?:再|更)?短(?:一点|一些|点)?)$/.test(request)) return add(option('short',short,'一句话，省去细节'));
-      if(/短|折中/.test(request)) return pending();
+      if(/^(?:用更短的话说|(?:太长了[，,])?(?:再|更|写|改|写得)?短(?:一点|一些|点)?)$/.test(request)) return add(option('short',short,'一句话，省去细节'));
+      if(/短(?!视频)|折中/.test(request)) return pending();
       return custom(own(q),'只用于「'+title+'」的预览');
     }};
 }
@@ -98,12 +100,13 @@ export function fork(work:string,done:string[]):Scene {
     intro:'可以多选。只换一处才知道是什么起了作用。已做过的角度不能再选。',multi:true,
     quick:['换一批角度','说得轻松一点','哪个更值得先做？'],initial:batch(angles),
     async respond(q,options,picked){
-      if(undecided(q)) return pending();
       const first=options.find(o=>!o.disabled);
+      if(first && advice(q)) return describe(first.id,'先做「'+first.label+'」，便于和原作比较。');
+      if(undecided(q)) return pending();
       if(q.includes('换一批')) return first?.id===more[0]?{reply:'已列出第二批，可以自己再提一个。'}:
         {reply:'换了四个角度，勾选的留着。',replace:[...batch(more),...picked.filter(p=>!more.includes(p.id))]};
       if(!first) return {reply:'这一批都做过了，请换一批。'};
-      if(/^(?:说得|再|更)?轻松(?:一点|一些|点)?[。！!]*$/.test(own(q))) {
+      if(/^(?:说得|写得|语气|再|更)?轻松(?:一点|一些|点)?[。！!]*$/.test(own(q))) {
         const angle=picked.at(-1)??first;
         return add(option('light:'+angle.id,'说真的，'+angle.label,'只改语气',work));
       }
@@ -122,14 +125,14 @@ export function experiment(work:string,evidence:string|null):Scene {
       {...option('frame','前十秒加快切换画面','需要补拍镜头'),disabled},
       {...option('end','结尾只问一个问题，留言更多','看的是留言数，不影响留存'),disabled}],
     async respond(q){
-      if(q.includes('为什么')) return evidence?describe('open',evidence+'。先换第一句，改动最少。'):{reply:disabled};
+      if(advice(q) || q.includes('为什么')) return evidence?describe('open',evidence+'。先换第一句，改动最少。'):{reply:disabled};
       if(!evidence) return {reply:disabled};
       const parts=new Map<string,string>();
       const sections=q.split(/(?:[、，,。；;]|同时|并且|以及|还要|又要|然后|也要|再把|和(?=开头|第一句|开场|结尾|最后一句|收尾|中段|标题|封面|节奏))+/);
       let constrained=false;
       for(const section of sections) {
         const part=section.match(/开头|第一句|开场|结尾|最后一句|收尾|中段|标题|封面|节奏/);
-        if(part && /不变|不动|不改|保持原样|不用改|别改|不要改/.test(section)) {
+        if(part && /不变|不动|别动|不改|保持原样|不用改|别改|不要改/.test(section)) {
           constrained=true;
           continue;
         }
