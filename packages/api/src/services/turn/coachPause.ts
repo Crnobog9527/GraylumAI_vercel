@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { coachRevision, sameRevision, coachAccess, coachEnabled, coachScope, reservedCoach } from '../coachAccess';
 import { listBusinesses } from '../opc/businessArchive';
 import { agentTurnResult } from './agent/agentTurnResult';
-import { turnClients, turnDatabase, type TurnDatabase } from './db';
+import { turnClients, turnDatabase, TurnDatabaseError, type TurnDatabase } from './db';
 import { mentorAnswer, mentorReplyBody } from './mentorInput';
 import { deliveringResearch, operationsOnly, preparedResearch, type turnResearchStore } from './tools/benchmarkStore';
 import { shownSoFar, REPLY_CUT_FAILURE } from './shownReply';
@@ -86,9 +86,21 @@ export async function afterCoachEdit(admin: SupabaseClient, user: SupabaseClient
   const drafts = (await listBusinesses(admin, actorId)).filter(b => !b.isArchived).flatMap(b => b.drafts);
   const sessionId = drafts.find(d => d.draftId === draftId)?.sessionId;
   if (!sessionId) return;
-  const view = await admin.rpc('turn_session_view', { p_actor_id: actorId, p_session_id: sessionId, p_after_seq: 0 });
-  if (view.error) throw view.error;
-  const active = view.data?.activeTurn;
-  if (active?.kind === 'mentor' && active.state === 'paused' && active.pauseReason === 'waiting_credits')
+  const readActive = async () => {
+    const view = await admin.rpc('turn_session_view', { p_actor_id: actorId, p_session_id: sessionId, p_after_seq: 0 });
+    if (view.error) throw view.error;
+    return view.data?.activeTurn;
+  };
+  const active = await readActive();
+  if (active?.kind !== 'mentor' || active.state !== 'paused' || active.pauseReason !== 'waiting_credits') return;
+  try {
     await finishChangedCoach(admin, user, actorId, { draftId, sessionId, turnId: active.turnId });
+  } catch (error) {
+    if (!(error instanceof TurnDatabaseError) || error.code !== 'TURN_RESUME_DENIED') throw error;
+    // Another edit, resume or expiry may have won after the first view. Never retry the close.
+    const latest = await readActive();
+    if (latest === null || (Number.isSafeInteger(latest?.turnId) && latest.turnId !== active.turnId)
+      || (latest?.turnId === active.turnId && ['running', 'closed', 'stopping'].includes(latest.state))) return;
+    throw error;
+  }
 }
