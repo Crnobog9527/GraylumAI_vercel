@@ -8,7 +8,7 @@ vi.mock('@/trpc/client', () => ({ trpc: { useUtils: () => ({ publishMonitor: { s
   publishMonitor: { features: { useQuery: () => state.features }, review: { list: { useQuery: () => state.reviews }, pillars: { useQuery: () => ({ isPending: true }) },
     savePillars: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) } },
     settings: { useQuery: () => ({ data: undefined }) }, setAutoReview: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) } } } }));
-import { ReviewPanel, latestReadable, type Review } from './ReviewPanel';
+import { ReviewPanel, latestReadable, reviewTable, type Review } from './ReviewPanel';
 
 describe('weekly review panel while reading', () => {
   it('shows a wordless skeleton, never loading text or a spinner', () => {
@@ -56,5 +56,40 @@ describe('weekly reviews: one open at a time, settings folded away from the read
     state.reviews = { isPending: false, isSuccess: true, error: null, data: [] };
     expect(text(renderToStaticMarkup(<ReviewPanel gold />))).toContain('还没有复盘。自动复盘在打开满 7 天后生成第一份。');
     expect(text(renderToStaticMarkup(<ReviewPanel gold={false} />))).toContain('去对话里复盘');
+  });
+});
+
+describe('weekly totals in the saved review', () => {
+  const current = { start: '2026-12-25', end: '2027-01-01', published: 2, matched_posts: 0, status: 'data_accumulating' };
+  const previous = { ...current, start: '2026-12-18', end: '2026-12-25', published: 0 };
+  it('shows one combined row per interval in first-seen order without changing the stored brand rows', () => {
+    const weekly = [{ ...current, businessId: 'a' }, { ...previous, businessId: 'a' },
+      { ...current, businessId: 'b', published: 1 }, { ...previous, businessId: 'b' }];
+    const original = structuredClone(weekly);
+    state.features = { isPending: false, data: { weeklyReview: true } };
+    state.reviews = { isPending: false, isSuccess: true, error: null, data: [{ id: 'r', periodStart: current.start,
+      body: '正文', status: 'completed', tables: { weekly } }] };
+    const text = renderToStaticMarkup(<ReviewPanel gold={false} />).replace(/<[^>]*>/g, '');
+    expect(text.match(/\d{4}-\d\d-\d\d 至 \d{4}-\d\d-\d\d：发布 \d+ 条/g)).toEqual([
+      '2026-12-25 至 2027-01-01：发布 3 条', '2026-12-18 至 2026-12-25：发布 0 条']);
+    expect(weekly).toEqual(original);
+  });
+
+  it('sums matched posts, keeps samples in either order and distinguishes the end date', () => {
+    const sampled = { ...current, matched_posts: 1, status: 'partial_samples' };
+    const shorter = { ...current, end: '2026-12-31' };
+    for (const pair of [[sampled, current], [current, sampled]]) {
+      const weekly = [pair[0], shorter, pair[1], sampled];
+      expect(reviewTable({ weekly }).weeks).toMatchObject([{ ...sampled, published: 6, matched_posts: 2 }, shorter]);
+    }
+  });
+
+  it('keeps legacy, single-brand, empty and incomplete saved tables readable', () => {
+    const single = { ...current, businessId: 'a' };
+    const incomplete = { start: current.start, published: 1 };
+    for (const weekly of [[current], [single], [], [incomplete]]) {
+      expect(reviewTable({ weekly: [null, {}, ...weekly] }).weeks).toEqual(weekly);
+    }
+    expect(reviewTable(null).weeks).toEqual([]);
   });
 });
