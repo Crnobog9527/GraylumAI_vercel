@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, Feather } from 'lucide-react';
 import { useBalanceCut } from '@/hooks/use-balance-cut';
 import { ChatNoticeList } from '@/components/chat/ChatInlineNotice';
@@ -11,38 +11,24 @@ import { TURN_CONTINUE, TURN_PAUSED_NOTICE } from '@/lib/turn-notices';
 import { TOP_UP_HREF } from '@/lib/balance-cut';
 import { PLATFORMS } from '../platforms';
 import type { PlatformScope } from '../workspace-types';
+import { CoachDrafts } from './drafts';
 import { useGoalChat, type Draft } from './use-goal-chat';
 import s from '../../assistant-preview/panel.module.css';
 import styles from './goal-coach.module.css';
 
 type Props = { businessId: string; platform: PlatformScope };
 
-function newDrafts(): Record<PlatformScope, Draft> {
-  return {
-    all: { text: '' }, youtube: { text: '' }, instagram: { text: '' }, x: { text: '' }, tiktok: { text: '' },
-  };
-}
-
 export function GoalCoach(props: Props) {
-  const [drafts, setDrafts] = useState(newDrafts);
+  const drafts = useContext(CoachDrafts);
   const [lost, setLost] = useState<PlatformScope>();
-  useLayoutEffect(() => {
-    for (const draft of Object.values(drafts)) draft.active = true;
-    return () => {
-      for (const draft of Object.values(drafts)) {
-        draft.active = false;
-        draft.attempt?.controller.abort();
-      }
-    };
-  }, [drafts]);
   const revoke = useCallback(() => {
-    // Discard all drafts on denial. A different scope must authorize from scratch.
-    setDrafts(newDrafts());
     setLost(props.platform);
   }, [props.platform]);
+  if (!drafts) return null;
   if (lost === props.platform) return null;
   if (lost) setLost(undefined);
-  return <Thread key={props.platform} {...props} draft={drafts[props.platform]} revoke={revoke} />;
+  const draft = drafts[props.platform];
+  return <Thread key={draft.scope + props.platform} {...props} draft={draft} revoke={revoke} />;
 }
 
 function Thread({ businessId, platform, draft, revoke }: Props & { draft: Draft; revoke: () => void }) {

@@ -415,6 +415,48 @@ async function coachTab() {
   return { ...tab, panel, input, send, pick, posts, state };
 }
 
+it('keeps unsent coach drafts across workspace tabs within the same visit', async () => {
+  const { page, panel, input, pick, posts, close } = await coachTab();
+  const tabs = page.getByRole('navigation', { name: '账号页面' });
+  try {
+    await input.fill('全部草稿');
+    await pick('tiktok');
+    await input.fill('平台草稿');
+    await tabs.getByText('作品').click();
+    await ui(panel).toHaveCount(0);
+    await tabs.getByText('目标').click();
+    await ui(input).toHaveValue('平台草稿');
+    await pick('all');
+    await ui(input).toHaveValue('全部草稿');
+    expect(posts).toHaveLength(0);
+  } finally { await close(); }
+}, 20000);
+
+it('discards every draft when a delayed reply denies access on another tab', async () => {
+  const { page, panel, input, pick, send, close } = await coachTab();
+  const reply = Promise.withResolvers<void>();
+  const tabs = page.getByRole('navigation', { name: '账号页面' });
+  try {
+    await page.route('**/api/turn', async route => {
+      await reply.promise;
+      return route.fulfill({ status: 403, json: { error: 'TURN_SESSION_DENIED' } });
+    });
+    await input.fill('全部草稿');
+    await pick('youtube');
+    await input.fill('平台问题');
+    const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/api/turn'));
+    await send.click(); await sent;
+    await tabs.getByText('作品').click();
+    await ui(panel).toHaveCount(0);
+    const denied = page.waitForResponse(r => r.status() === 403);
+    reply.resolve(); await denied;
+    await tabs.getByText('目标').click();
+    await ui(input).toHaveValue('');
+    await pick('all');
+    await ui(input).toHaveValue('');
+  } finally { reply.resolve(); await close(); }
+}, 20000);
+
 it('preserves the draft on a transient plan, profile or brand refresh, but discards it on account change', async () => {
   const { page, panel, input, results, close } = await coachTab();
   const focus = () => page.evaluate(() => {
@@ -442,11 +484,15 @@ it('preserves the draft on a transient plan, profile or brand refresh, but disca
 }, 25000);
 
 it('retains undelivered text across a switch and reuses its id only for the same explicit retry', async () => {
-  const { input, send, pick, posts, close } = await coachTab();
+  const { page, panel, input, send, pick, posts, close } = await coachTab();
   try {
     await input.fill('请分析'); await send.click();
     await ui(send).toBeEnabled();
     await pick('tiktok'); await ui(input).toHaveValue('');
+    const tabs = page.getByRole('navigation', { name: '账号页面' });
+    await tabs.getByText('作品').click();
+    await ui(panel).toHaveCount(0);
+    await tabs.getByText('目标').click();
     await pick('all'); await ui(input).toHaveValue('请分析');
     expect(posts).toHaveLength(1);
     await send.click(); await ui(send).toBeEnabled();

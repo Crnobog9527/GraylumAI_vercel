@@ -19,12 +19,18 @@ type Attempt = {
 // Lives only for this mounted account and brand. The stream writes to its original scope,
 // even when the user is looking at a different platform.
 export type Draft = {
-  text: string; active?: boolean; notice?: string; attempt?: Attempt;
+  text: string; scope: string; discard: () => void; active?: boolean; notice?: string; attempt?: Attempt;
   creating?: Promise<{ sessionId: string | null }>;
   redraw?: () => void; refresh?: () => void; refuse?: (error: unknown) => void;
 };
 const denied = (code: string) => ['TURN_ACCOUNT_DENIED', 'TURN_SESSION_DENIED', 'TURN_UNAUTHENTICATED', 'TURN_TOMBSTONED',
   'TURN_SESSION_ERASED', 'TURN_ACCOUNT_ERASING', 'OPC_BUSINESS_ARCHIVED'].includes(code);
+
+function accessLost(error: unknown) {
+  const code = (error as { data?: { code?: string } })?.data?.code;
+  return error instanceof AccessLost || [401, 403, 404].includes(statusOf(error) ?? 0)
+    || ['FORBIDDEN', 'UNAUTHORIZED', 'NOT_FOUND'].includes(code ?? '');
+}
 
 function finish(draft: Draft, code: string | null, notice?: string | null) {
   const sent = draft.attempt!;
@@ -79,13 +85,13 @@ export function useGoalChat(goal: GoalView, draft: Draft, revoke: () => void) {
     reading.current = false;
   }, []);
   const refuse = useCallback((error: unknown) => {
-    const code = (error as { data?: { code?: string } })?.data?.code;
-    if (error instanceof AccessLost || [401, 403, 404].includes(statusOf(error) ?? 0)
-      || ['FORBIDDEN', 'UNAUTHORIZED', 'NOT_FOUND'].includes(code ?? '')) {
+    if (accessLost(error)) {
+      if (!draft.active) return;
+      draft.discard();
       mounted.current = false;
       revoke();
     } else setFailed(true);
-  }, [revoke]);
+  }, [draft, revoke]);
 
   const read = useCallback(async (mode: 'open' | 'refresh' | 'older' = 'refresh') => {
     if (!mounted.current || (reading.current && mode !== 'older')) return;
@@ -125,6 +131,7 @@ export function useGoalChat(goal: GoalView, draft: Draft, revoke: () => void) {
       setFailed(false);
     } catch (error) {
       if (current()) refuse(error);
+      else if (draft.active && accessLost(error)) draft.discard();
     } finally {
       if (current()) { reading.current = false; setPaging(false); }
     }
@@ -223,7 +230,7 @@ export function useGoalChat(goal: GoalView, draft: Draft, revoke: () => void) {
       if (draft.attempt !== sent) return;
       draft.attempt = undefined;
       if (draft.refuse) draft.refuse(error);
-      else if (error instanceof AccessLost) draft.text = '';
+      else if (draft.active && accessLost(error)) draft.discard();
     } finally {
       clearTimeout(timeout);
     }
