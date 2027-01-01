@@ -2,11 +2,13 @@
 // STORAGE-R2: the release preflight's disposable stand-in for the R2 bucket (ticket attachments only), speaking the S3
 // requests the app's file store sends: create-once PUT, ListObjectsV2 with a delimiter, DELETE, and presigned GET.
 // It checks that each request carries this run's access key id; it does not verify signatures or serve file bytes.
+import { libraryObject, verifyLocalRequest } from './library-storage.mjs';
 export const LOCAL_BUCKET = 'graylum-sim-files';
 const KEY = /^ticket-attachments\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(?:png|jpg|gif|webp)$/i;
 const xml = value => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-export function createLocalStorage(accessKeyId) {
+export function createLocalStorage(accessKeyId, secretAccessKey) {
+  const creds = secretAccessKey && { accessKeyId, secretAccessKey, region:'auto', service:'s3' };
   const objects = new Map();
   const signedBy = (req, url) => {
     const header = req.headers.authorization ?? '';
@@ -17,11 +19,15 @@ export function createLocalStorage(accessKeyId) {
   return async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const reply = (status, body = '') => { res.writeHead(status, { 'content-type': 'application/xml' }); res.end(body); };
+    if (url.pathname.startsWith('/' + LOCAL_BUCKET + '/library-documents/')) {
+      return libraryObject(req, res, url, url.pathname.slice(LOCAL_BUCKET.length + 2), objects, creds);
+    }
     if (!signedBy(req, url)) { req.resume(); return reply(403, '<Error><Code>AccessDenied</Code></Error>'); }
     const [, bucket, ...rest] = url.pathname.split('/');
     if (bucket !== LOCAL_BUCKET) { req.resume(); return reply(404, '<Error><Code>NoSuchBucket</Code></Error>'); }
     const key = rest.map(decodeURIComponent).join('/');
     if (!key && req.method === 'GET' && url.searchParams.get('list-type') === '2') {
+      if (creds && !verifyLocalRequest(req, url, creds)) return reply(403);
       const prefix = url.searchParams.get('prefix') ?? '', delimiter = url.searchParams.get('delimiter');
       const after = url.searchParams.get('continuation-token') ?? url.searchParams.get('start-after') ?? '';
       const max = Math.min(Number(url.searchParams.get('max-keys') ?? 1000), 1000);

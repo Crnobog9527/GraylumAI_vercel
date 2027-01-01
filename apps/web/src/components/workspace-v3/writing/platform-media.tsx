@@ -45,7 +45,11 @@ export function MediaPreview({ io, id, video, name }: {
     }
     let active = true;
     read().then(result => {
-      if (!isSignedStorageUrl(result.url)) throw new Error('LIBRARY_STORAGE_UNAVAILABLE');
+      if (!video && 'jpeg' in result && result.jpeg && result.jpeg.length < 200_000 && /^[A-Za-z0-9+/]+=*$/.test(result.jpeg)) {
+        if (active) setUrl('data:image/jpeg;base64,' + result.jpeg);
+        return;
+      }
+      if (!video || !('url' in result) || !isSignedStorageUrl(result.url)) throw new Error('LIBRARY_STORAGE_UNAVAILABLE');
       if (active) setUrl(result.url);
     }).catch(() => {
       if (active) fail(true);

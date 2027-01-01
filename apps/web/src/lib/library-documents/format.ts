@@ -103,6 +103,7 @@ const MESSAGES: Record<string, string> = {
   LIBRARY_SPACE: '剩余空间不足，暂时不能上传。删除一些文件或升级会员后再试。',
   LIBRARY_FILE_LIMIT: '文件数量已达到系统上限，请删除一些文件后再上传。',
   LIBRARY_INFLIGHT_LIMIT: '同时上传的文件太多，请等前面的文件完成后再试。',
+  LIBRARY_MEMBERSHIP_REQUIRED: '上传制作图需要有效会员资格。',
   LIBRARY_TYPE: '文件内容和扩展名不一致，或不是支持的格式，已拒绝。',
   LIBRARY_SIZE: '文件大小不符合要求（单个文件不超过 10 MB），已拒绝。',
   LIBRARY_ENCODING: '文本文件需要是 UTF-8 编码，请另存为 UTF-8 后再上传。',

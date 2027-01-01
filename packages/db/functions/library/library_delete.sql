@@ -24,6 +24,10 @@ BEGIN
  DELETE FROM library_item_scopes WHERE actor_id=a AND source_kind='document' AND source_id=did;
  DELETE FROM library_document_segments WHERE document_id=did;
  DELETE FROM library_recognition_units WHERE document_id=did AND bill2_request_id IS NULL;
- UPDATE library_upload_reservations SET cleanup=true,segment_hold=0 WHERE document_id=did;
+ UPDATE library_upload_reservations SET cleanup=true,segment_hold=0,
+  image_digest=NULL,image_width=NULL,image_height=NULL,
+  original_guard_until=CASE WHEN image_parts IS NULL THEN original_guard_until
+   ELSE least(original_guard_until,clock_timestamp()+interval '4 minutes') END
+  WHERE document_id=did;
  RETURN jsonb_build_object('status','deleting');
 END $function$;
