@@ -10,7 +10,15 @@ const summary = { source:'live', brands:[brand, { ...brand, name:'阳台', id:id
 const base = ORIGIN + '/app/workspace?business=' + id + '&platform=all&tab=';
 let browser: Browser;
 let html: string;
+const daySlot = '5a000000-0000-4000-8000-0000000000aa';
+const dayWork = '5a000000-0000-4000-8000-0000000000bb';
 const fixture = `
+    import { workspaceReturn } from '@/components/workspace-v3/library-route';
+    if (location.pathname === '/app/library') {
+      const back = document.body.appendChild(document.createElement('a'));
+      back.href = workspaceReturn(new URLSearchParams(location.search).get('returnTo'), window.testSummary.brands).href;
+      back.textContent = '返回作品';
+    }
     if (location.search.includes('profileTest')) trpc.user.getUserProfile.useQuery = () => {
       const [failed, setFailed] = useSummaryState(true);
       window.failProfile = setFailed;
@@ -80,7 +88,7 @@ const fixture = `
         return row;
       }},
       today:{query:async()=>({businessId,day:'2026-12-26',zone:'UTC',recorded:true,global:[0,0],selected:[0,0],simulated:[1,0],
-        tasks:task ? [{slotId:task==='outside'?null:task,workId:'new',taskKey:'draft',platforms:['x'],label:'今日新稿',
+        tasks:task ? [{slotId:task==='outside'?null:'${daySlot}',workId:'${dayWork}',taskKey:'draft',platforms:['x'],label:'今日新稿',
           stageId:task==='previous'?'old':task==='outside'?null:'stage',node:'final',simulated:false,status:'open',auto:'P1',manual:null}]
           : [{slotId:'old',workId:'old',taskKey:'attempt',publicationId:'old-receipt',platforms:['tiktok'],label:'核对成片',node:'publish',
           simulated:true,canvasReceipt:true,status:'unknown',auto:'P1',manual:null}]})},
@@ -916,8 +924,16 @@ it.each(['previous','hidden','outside'])('opens the platform canvas from a daily
     await page.addInitScript(value => { sessionStorage.dayTask = value; }, kind);
     await page.goto(base + 'topics');
     await page.getByLabel('今天的安排').getByText('今日新稿').click();
-    await ui(page).toHaveURL(new RegExp('slot=' + (kind === 'outside' ? 'work-new' : kind)));
+    await ui(page).toHaveURL(new RegExp('slot=' + (kind === 'outside' ? 'work-' + dayWork : daySlot)));
     await ui(page.getByLabel('稿件范围')).toBeVisible();
+    const body = page.getByRole('textbox', { name:'正文', exact:true });
+    await body.fill('日任务未存');
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator('a[href*="/app/library"]').first().click();
+    await page.waitForURL('**/app/library?**');
+    await page.getByRole('link', { name:'返回作品', exact:true }).click();
+    await ui(body).toHaveValue('日任务未存');
+    await ui(page.getByRole('button', { name:'X · v1 · 未存', exact:true })).toBeVisible();
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);

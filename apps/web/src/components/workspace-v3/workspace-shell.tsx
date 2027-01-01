@@ -220,7 +220,7 @@ export function WorkspaceShell({ summary }: { summary: WorkspaceSummary }) {
   const { search, from, sheet } = useWorkspaceHistory();
   const view = viewFromSearch(search, summary.brands);
   const params = new URLSearchParams(search);
-  const libraryHref = libraryHrefForView(view, params.get('slot'));
+  const libraryHref = libraryHrefForView(view, params.get('slot'), params);
   const chatHref = view ? workspaceHref({ businessId: view.brand.id, tab: view.tab, platform: view.platform,
     scheduleDate: params.get('date') }) : WORKSPACE_PATH;
   const Account = summary.source === 'live' ? LiveAccount : AccountArea;
