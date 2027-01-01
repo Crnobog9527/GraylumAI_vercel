@@ -820,8 +820,9 @@ describe('full 25-subcall benchmark discovery', () => {
 
 
 describe('discovery continues beyond an insufficient first author batch', () => {
-  it('widens the scan within the call, saves progress at the allowance and reuses paid operations until eight qualify', async () => {
+  it.each([false,true])('saves progress and reuses operations until eight qualify (manual continuation %s)', async manual => {
     const f = fixture(25);
+    f.ctx.manualContinuation = manual;
     f.setAuthors(25);
     const original = subcall.getMockImplementation()!;
     subcall.mockImplementation(async (context, request) => {
@@ -839,7 +840,7 @@ describe('discovery continues beyond an insufficient first author batch', () => 
     });
     // The first 15 authors hold no qualified account: the same call goes on to the next batch until its 25 subcalls run out.
     expect(await f.execute('benchmark_discover', discoveryArgs)).toMatchObject({ status: 'partial',
-      reason: 'ROUND_LIMIT', continue: true, nextStep: ROUND_UNFINISHED_NEXT_STEP });
+      reason: 'ROUND_LIMIT', continue: true, nextStep: manual ? expect.stringContaining('点击「继续搜索对标账号」会消耗积分') : ROUND_UNFINISHED_NEXT_STEP });
     expect(subcall).toHaveBeenCalledTimes(25);
     expect(f.store.createCard).not.toHaveBeenCalled();
     expect(f.store.offerShortfall).not.toHaveBeenCalled();

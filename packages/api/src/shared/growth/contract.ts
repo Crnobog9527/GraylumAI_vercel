@@ -183,11 +183,13 @@ export const workSource = z.strictObject({
 
 export const growthSummary = z.object({
   calendarReady: z.boolean().optional(),
+  legacyWorks: z.array(id).optional(),
   independentWorks: z.array(z.strictObject({
     workItemId: id, title: z.string(), platforms: z.array(platform), createdOn: day, source: workSource.nullable(),
   })).optional(),
   contractVersion: z.literal(SUMMARY_VERSION), businessId: id, asOf: at,
-  positionAvailable: z.boolean().optional(), primaryPlatform: z.string().nullish(), bindings: z.record(z.string(), id).optional(),
+  intakeClosed: z.boolean().optional(), positionAvailable: z.boolean().optional(),
+  primaryPlatform: z.string().nullish(), bindings: z.record(z.string(), id).optional(),
   /** Today in the stage time zone (UTC without a stage). */
   today: day,
   stage: z.object({ id, number: z.number().int(), startsOn: day, timeZone: z.string(), revision, planRevision: revision }).strict().nullable(),
@@ -197,7 +199,7 @@ export const growthSummary = z.object({
   }).strict()).optional(),
   goals: z.array(z.object({ id, platform, version: z.number().int().min(1), weeks: z.array(z.number().int()).length(4),
     source: z.enum(GOAL_SOURCES), positioningVersionId: id.nullable(), bindingId: id.optional(), confirmedAt: at }).strict()),
-  slots: z.array(z.object({ id, revision, platforms: z.array(platform), plannedOn: day, direction: z.string().nullable(),
+  slots: z.array(z.object({ id, revision, legacy: z.literal(true).optional(), platforms: z.array(platform), plannedOn: day, direction: z.string().nullable(),
     title: z.string().nullable(), state: z.enum(['open', 'taken', 'skipped', 'removed']), workItemId: id.nullable() }).strict()),
   /** Own posts by the day they went out (stage time zone), each with its latest cumulative number. `unread` posts have no number.
    *  Posts of deleted works are left out for good. */

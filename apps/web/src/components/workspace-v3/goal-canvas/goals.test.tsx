@@ -2,6 +2,7 @@
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import type { LoopPageProps } from '../loop-page';
+import { GoalTargetProvider } from '../position-start/goal-target';
 import { PositionEdits } from '../position-start/edits';
 import { GoalCanvas as Canvas } from './index';
 import { AccountReads, useAccountReads } from '../account-reads';
@@ -11,6 +12,11 @@ import { planProgress, updateStreak } from './tasks';
 const { entitlement, read } = vi.hoisted(() => ({ entitlement: vi.fn(), read: vi.fn() }));
 vi.mock('@/trpc/client', () => ({ trpc: {
   user: { getUserProfile: { useQuery: () => ({ isFetchedAfterMount: true, data: { id: 'owner' } }) }, getEntitlements: { useQuery: entitlement } },
+  useUtils: () => ({}),
+  growth: {
+    summary: { useQuery: () => ({ isFetchedAfterMount: true, data: { businessId: 'mine', asOf: '2026-12-27T08:00:00Z', goals: [] } }) },
+    acceptGoals: { useMutation: () => ({}) }, saveSlots: { useMutation: () => ({}) },
+  },
   credits: { getBalance: { useQuery: () => ({ isLoading: true }) } },
   firstLoop: { access: { useQuery: () => ({ data: null }) } },
   workspaceV3: { access: { useQuery: () => ({ isFetchedAfterMount: true, data: { enabled: true } }) } },
@@ -75,16 +81,16 @@ it('rejects foreign accounts and cached grants but allows reading an existing pl
   entitlement.mockReturnValue({ isFetchedAfterMount: true, data: { level: 'free' } });
   const expired = render(<GoalCanvas {...props} />);
   expect(expired).toContain('open-title');
-  expect(expired).not.toContain('查看首月目标和计划');
+  expect(expired).not.toContain('确认目标，预览计划');
   expect(render(<GoalCanvas {...props} facts={{ ...props.facts, stage: null }} />)).not.toContain('定位画布');
   entitlement.mockReturnValue({ isFetchedAfterMount: true, data: { level: 'pro' } });
   expect(render(<GoalCanvas {...props} facts={{ ...props.facts, businessId: 'other' }} />)).toBe('');
 });
 
 it('opens only the current draft in the canvas and never links out to the old conversation', () => {
-  const page = () => render(<PositionEdits>
+  const page = () => render(<GoalTargetProvider><PositionEdits>
     <GoalCanvas {...props} facts={{ ...props.facts, stage: null, goals: [], slots: [] }} />
-  </PositionEdits>);
+  </PositionEdits></GoalTargetProvider>);
   entitlement.mockReturnValue({ isFetchedAfterMount: true, data: { level: 'pro' } });
   const draft = (id: string) => ({ isFetchedAfterMount: true, data: {
     draftId: 'own', snapshot: { state: 'published' }, report: { available: true, id,
@@ -96,7 +102,7 @@ it('opens only the current draft in the canvas and never links out to the old co
   expect(page()).toContain('正在查找定位记录');
   read.mockReturnValue(draft('current'));
   expect(page()).toContain('手作日记');
-  expect(page()).toContain('查看首月目标和计划');
+  expect(page()).toContain('确认目标，预览计划');
   expect(page()).not.toContain('/app/positioning');
 });
 

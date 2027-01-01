@@ -18,17 +18,36 @@ beforeAll(async () => {
       return { ...answer(fn(input)), refetch: async () => refresh(n => n + 1) };
     } });
     const mutation = mutateAsync => ({ useMutation: () => ({ mutateAsync }) });
-    trpc.growth.summary = query(({businessId}) => ({
-      businessId, today: '2026-12-26', stage: { number: 1, startsOn: '2026-12-26' },
+    const daily = sessionStorage.daily;
+    if (daily) trpc.growth.canvas = { useQuery: () => { throw Error('legacy work requested the platform canvas'); } };
+    let refreshPlan;
+    const plan = query(({businessId}) => ({
+      businessId, ...(daily ? {dayActorId:'u1', legacyWorks:['writing']} : {}),
+      ...(sessionStorage.managed ? {independentWorks: [], bindings: {instagram:'binding'}} : {}),
+      today: '2026-12-26', stage: { number: 1, startsOn: '2026-12-26' },
       goals: [{platform, positioningVersionId: 'version', weeks: [100, 200, 300, 400]}],
       lessons: [], connections: [], days: [], undated: [], waiting: [], daysFrom: '2026-12-26',
       publications: [{id: 'pub', platform, state: 'published', simulated: true, workItemId: 'previous'}],
       tries: [{...change, sourceDeleted: !!sessionStorage.deleted}],
-      slots: [{id:'before', title:'如何选好花盆', platforms:[platform], plannedOn:'2026-12-25', state:'taken', workItemId:'previous'},
-        { id: 'first', title:sessionStorage.topic || '如何种好薄荷', platforms:[platform], plannedOn:'2026-12-26',
+      slots: daily ? [] : [{id:'before', title:'如何选好花盆', platforms:[platform], plannedOn:'2026-12-25', state:'taken', workItemId:'previous'},
+        { id: 'first', legacy:!!sessionStorage.managed, title:sessionStorage.topic || '如何种好薄荷', platforms:[platform], plannedOn:'2026-12-26',
         state: sessionStorage.work ? 'taken' : 'open', workItemId: sessionStorage.work || null, revision: 1 }],
     }));
-    trpc.useUtils = () => ({growth: {summary: {invalidate: async () => {}}}});
+    trpc.growth.summary = { useQuery(input) {
+      const result = plan.useQuery(input);
+      refreshPlan = result.refetch;
+      return result;
+    } };
+    trpc.useUtils = () => ({
+      client:{growth:{
+        today:{query:async()=>({businessId:'${account}',day:'2026-12-26',zone:'UTC',recorded:true,global:[1,0],selected:[1,0],simulated:[0,0],
+          tasks:[{slotId:daily==='outside'?null:daily,workId:'writing',taskKey:'draft',platforms:[platform],label:'今日旧稿',
+            stageId:daily==='previous'?'old':daily==='outside'?null:'current',node:'final',simulated:false,status:'open',auto:'P1',manual:null}]})},
+        dayApply:{mutate:async p=>({day:p.day,op:p.op})}
+      }},
+      opc: { library: { cancel: async () => {} } },
+      growth: { summary: { invalidate: () => refreshPlan() } },
+    });
     trpc.growth.simulationReceipt = query(() => ({ contentVersion: 4, copyVersion: 3 }));
     trpc.growth.decideReview = mutation(async () => { throw Error(); });
     trpc.growth.settleTry = mutation(async () => { throw Error(); });
@@ -83,6 +102,26 @@ beforeAll(async () => {
 }, 60000);
 afterAll(async () => { await browser?.close(); });
 
+it.each([1440,1280])('saves a pre-existing work in its original canvas after the brand enables platforms (%i)', async width => {
+  const { page, close, errors } = await openTab(browser, html, { summary, width });
+  try {
+    await page.addInitScript(() => { sessionStorage.managed='1'; sessionStorage.topic='如何种好薄荷'; sessionStorage.work='writing'; });
+    await page.goto(ORIGIN + '/app/workspace?business=' + account + '&tab=works&platform=instagram&slot=first');
+    const main=page.getByRole('main');
+    await check(main).not.toContainText(/接手|练习/);
+    const title=page.getByRole('textbox',{name:'标题', exact:true});
+    await title.fill('旧作修改后');
+    await page.getByRole('textbox',{name:'简介',exact:true}).fill('原画布继续写作');
+    await page.getByRole('button',{name:'保存标题和简介'}).click();
+    await check(main).toContainText('标题和简介已存为第 1 版');
+    await page.reload();
+    await page.getByRole('button', { name: '全部展开' }).click();
+    await check(title).toHaveValue('旧作修改后');
+    await check(main).not.toContainText(/接手|练习/);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
 it.each([360, 1440])('keeps a local edit through reload and conflict, and saves only after review (%i)', async width => {
   const { page, close, errors } = await openTab(browser, html, { summary, width });
   page.setDefaultTimeout(5000);
@@ -94,7 +133,7 @@ it.each([360, 1440])('keeps a local edit through reload and conflict, and saves 
       await check(page.getByText('开头先展示成品')).toBeVisible();
       await check(page.getByText('观察指标 · 播放量')).toBeVisible();
       await check(page.getByText('Instagram · 《如何选好花盆》')).toBeVisible();
-      await check(page.getByText(/模拟发布 · 练习建议/)).toBeVisible();
+      await check(page.getByText(/^模拟$/)).toBeVisible();
       await check(button('查看来源复盘')).toBeVisible();
     };
     await advice();
@@ -213,7 +252,7 @@ it('opens the originating platform and work from an all-platform topic', async (
   try {
     await page.goto(`${ORIGIN}/app/workspace?business=${account}&tab=topics&platform=all&slot=first`);
     await page.getByRole('button', { name: '查看来源复盘' }).click();
-    await check(page.getByText('模拟来源 · Instagram · 如何选好花盆')).toBeVisible();
+    await check(page.getByText('模拟 · Instagram · 如何选好花盆')).toBeVisible();
     const params = new URL(page.url()).searchParams;
     expect(params.get('platform')).toBe('instagram');
     expect(params.get('slot')).toBe('before');
@@ -238,7 +277,7 @@ it.each([false, true])('re-reads the first script and preserves the actual sourc
     await page.goto(`${ORIGIN}/app/workspace?business=${account}&tab=topics&platform=youtube&slot=first`);
     await button('就做这条').click();
     await button('全部展开').click();
-    await check(page.getByText(/用模板模拟一版口播稿.*不扣积分/)).toBeVisible();
+    await check(page.getByText(/用模板生成一版口播稿.*不扣积分/)).toBeVisible();
     await page.getByLabel('标题', { exact: true }).fill('薄荷养护');
     await page.getByLabel('简介', { exact: true }).fill('第一课');
     await check(button('下一步：模拟发布')).toHaveCount(0);
@@ -256,7 +295,8 @@ it.each([false, true])('re-reads the first script and preserves the actual sourc
     await page.reload();
     await button('全部展开').click();
     await check(body).toHaveValue('养薄荷，先从选盆讲起。');
-    await check(page.getByText(/首稿来源 · 模拟脚本/)).toHaveCount(concurrent ? 0 : 1);
+    const script = page.locator('section[data-active]').filter({ has: button('稿子') });
+    await check(script.getByText('模拟', { exact: true })).toHaveCount(concurrent ? 0 : 1);
     await check(button('生成模拟口播首稿')).toHaveCount(0);
     expect(await page.evaluate(() => sessionStorage.simulations)).toBe('1');
     expect(await page.evaluate(() => JSON.parse(sessionStorage.bodies)[1])).toMatchObject({
@@ -267,3 +307,30 @@ it.each([false, true])('re-reads the first script and preserves the actual sourc
     await close();
   }
 }, 20000);
+
+it.each(['previous','hidden','outside'])('saves version two in the original canvas from a daily task (%s)', async kind => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  try {
+    await page.addInitScript(value => {
+      sessionStorage.daily = value;
+      sessionStorage.managed = '1';
+      sessionStorage.topic = '今日旧稿';
+      sessionStorage.work = 'writing';
+      sessionStorage.copies = JSON.stringify([{id:'v1',version:1,title:'初稿',description:'第一版'}]);
+    }, kind);
+    await page.goto(ORIGIN + '/app/workspace?business=' + account + '&tab=topics&platform=all');
+    await page.getByLabel('今天的安排').getByText('今日旧稿').click();
+    await check(page).toHaveURL(new RegExp('slot=' + (kind === 'outside' ? 'work-writing' : kind)));
+    await check(page.getByRole('button',{name:'全部展开'})).toBeVisible();
+    await page.getByRole('button',{name:'全部展开'}).click();
+    const title = page.getByRole('textbox',{name:'标题',exact:true});
+    await check(title).toHaveValue('初稿');
+    await title.fill('今日改稿');
+    await page.getByRole('button',{name:'保存标题和简介'}).click();
+    await check(page.getByRole('main')).toContainText('标题和简介已存为第 2 版');
+    expect(await page.evaluate(() => JSON.parse(sessionStorage.copies)[1])).toMatchObject({
+      workItemId:'writing',version:2,title:'今日改稿',
+    });
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);

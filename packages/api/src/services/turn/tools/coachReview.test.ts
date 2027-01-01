@@ -11,7 +11,7 @@ const data = generateDataset({ asOf: new Date().toISOString().slice(0, 10) });
 const brand = '00000000-0000-4000-8000-0000000000b1';
 const rows = JSON.parse(JSON.stringify(packRowsFor(data, data.accounts.find(a => a.key === 'A')!)));
 const coach = (windowDays: number): PostsAccess => ({ windowDays, benchmarks: false, review: false, coach: true });
-function reader(posts: PostsAccess | null, answer: unknown = { kind: 'coach_rows', businessId: brand, rows }) {
+function reader(posts: PostsAccess | null, answer: unknown = { kind: 'coach_rows', businessId: brand, businessName: '花园', rows }) {
   const rpc = vi.fn(async (name: string) => ({ error: null, data: name === 'coach_pack_turn_read' ? answer : { kind: 'workspace_index', entries: [] } }));
   return { rpc, read: workspaceTurnReader({ rpc } as never, 'actor', 'session', { ...NO_ACCESS, posts }) };
 }
@@ -29,7 +29,7 @@ describe('a review asked for in chat (PUBLISH-MONITOR block E)', () => {
     const { rpc, read } = reader(coach(30));
     const result = await parsed(read('coach_review'));
     expect(rpc).toHaveBeenCalledWith('coach_pack_turn_read', { p_actor_id: 'actor', p_session_id: 'session', p_business_id: null });
-    expect(result).toMatchObject({ kind: 'coach_review', status: 'available', review: { kind: 'review_pack', cadence: 'chat', business_id: brand } });
+    expect(result).toMatchObject({ kind: 'coach_review', status: 'available', business_name: '花园', review: { kind: 'review_pack', cadence: 'chat', business_id: brand } });
     // Chat never proposes a pillar mix or a strategy change (those are the monthly and quarterly reviews').
     expect(result.review.limits.experiment_kinds).not.toContain('pillar_mix');
     expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(REVIEW_PACK_RESERVE + 200);

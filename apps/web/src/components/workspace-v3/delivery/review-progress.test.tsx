@@ -62,7 +62,8 @@ it('does not rank an incomplete calendar, an unresolved publish or a simulated p
   page.facts.publications.forEach(pub => { pub.simulated = true; });
   const preview = html(page);
   expect(preview).toContain('已模拟 2 条');
-  expect(preview).toContain('还没有真实数据');
+  expect(preview).toContain('<h2>模拟</h2>');
+  expect(preview).not.toContain('先练');
   expect(preview.match(/data-state="done"/g)).toHaveLength(1);
 });
 

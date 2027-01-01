@@ -9,6 +9,13 @@ CREATE OR REPLACE FUNCTION public.research_turn_apply(p_actor_id uuid, t turns, 
 AS $function$
 DECLARE a uuid := p_actor_id; s uuid := t.session_id; item jsonb; f research_account_fetches; n bigint := t.id; key text;
 BEGIN
+  IF t.kind IS DISTINCT FROM 'mentor' OR a IS DISTINCT FROM t.actor_id THEN
+    RAISE EXCEPTION 'RESEARCH_SCOPE_DENIED' USING ERRCODE='42501';
+  END IF;
+  IF p ? 'privateOnly' THEN
+    PERFORM public.research_keep_attempts(t,p->'privateOnly');
+    RETURN;
+  END IF;
   -- Replayed by a repeated close: every write below is keyed by the ids Node chose during the turn.
   -- The discovery first: a candidate card names it, and a short card needs its completed state.
   FOR item IN SELECT * FROM jsonb_array_elements(coalesce(p->'discoveries', '[]')) LOOP
@@ -65,4 +72,15 @@ BEGIN
   END LOOP;
   UPDATE opc_drafts SET research_rounds = research_benchmark_rounds(a, s), research_qualified = research_benchmark_qualified(a, s)
    WHERE actor_id = a AND session_id = s;
+  -- Associate only paid private results reused by this delivered answer, never the whole checkpoint.
+  IF jsonb_array_length(p->'reusedOperations') > 0 THEN
+    UPDATE session_messages m SET research_operation_ids = (
+      SELECT array_agg(DISTINCT o.id)
+      FROM jsonb_array_elements(p->'reusedOperations') ref
+      JOIN research_operations o ON o.id=(ref->>'id')::uuid AND o.identity_hash=ref->>'identityHash'
+      JOIN research_plans plan ON plan.id=o.plan_id AND plan.actor_id=a AND plan.session_id=s
+      WHERE o.state='succeeded' AND plan.turn_id IS NOT NULL AND o.erased_at IS NULL AND plan.erased_at IS NULL
+        AND o.result ?| ARRAY['privateAttempt','recoveryCall']
+    ) WHERE m.session_id=s AND m.turn_id=n AND m.role='assistant' AND m.visible AND m.deleted_at IS NULL;
+  END IF;
 END $function$;

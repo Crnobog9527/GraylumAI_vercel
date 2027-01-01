@@ -25,7 +25,6 @@ const fixture = `
       ...(s.canvas ? { independentWorks: [] } : {}) }),
     'growth.reviewResults': ({ publicationIds }) => publicationIds.map(id => ({ id, revision: 1, platform: id === 'p1' ? 'instagram' : 'tiktok', metrics: {}, manual: false,
       day7: null, samples: 0, place: null, attempt: null, reach: 777, interactions: 1, rate: null, includesSaves: false, shares: 0, comments: 0, suggestion: 'opening' })),
-    'growth.previewLegacyWork': () => ({ mapped: true }),
     'growth.canvas': () => new Promise(() => {}),
     'user.getUserProfile': () => ({ id: 'u', nickname: '用户' }),
     'user.getEntitlements': () => ({ level: s.level }),
@@ -100,7 +99,7 @@ const fixture = `
   }
   window.invalidate = name => client.invalidateQueries({ queryKey: [name] });
   const mutation = { useMutation: () => ({ mutateAsync: async () => ({}) }) };
-  for (const key of ['startWork','changeCanvas','changeWorkBasis','resolveAttempt','requestCancellation','createCanvas','confirmLegacyWork','decideReview','settleTry','acceptGoals','saveSlots','startPlan']) trpc.growth[key] = mutation;
+  for (const key of ['startWork','changeCanvas','changeWorkBasis','resolveAttempt','requestCancellation','createCanvas','decideReview','settleTry','acceptGoals','saveSlots','startPlan']) trpc.growth[key] = mutation;
   const any = new Proxy(() => any, { get: (_, k) => k === 'then' ? undefined : any, apply: () => any });
   trpc.useUtils = () => any;
 `;
@@ -289,7 +288,7 @@ it('failed background reads of the directory and its report keep the current top
 
 for (const version of [null, 'v1']) it('switching back to a simulated positioning before setting goals, version=' + version, async () => {
   const t = await start({ stage: false, version, sim: true });
-  const seen = version ? t.main.getByText('新建 YouTube 账号') : t.page.getByLabel('人群', { exact: true });
+  const seen = version ? t.main.getByText('确认目标，预览计划') : t.page.getByLabel('人群', { exact: true });
   await ui(seen).toBeVisible();
   await t.click('选题'); await t.settle();
   const before = await t.page.evaluate('window.log.length');
@@ -302,8 +301,8 @@ for (const version of [null, 'v1']) it('switching back to a simulated positionin
 for (const report of [true, false]) it('keeps the open ' + (report ? 'report editor' : 'first month form') + ' on a failed minute check', async () => {
   const t = await start(report ? { stage: false, version: null, report } : { stage: false, version: 'v1', sim: true, account: true });
   if (report) await t.main.getByText('目录与完整报告').click();
-  await t.main.getByRole('button', { name: report ? '修改报告' : '查看首月目标和计划' }).click();
-  const box = report ? t.page.getByRole('textbox', { name: '报告正文' }) : t.main.locator('input,textarea').first();
+  if (report) await t.main.getByRole('button', { name: '修改报告' }).click();
+  const box = report ? t.page.getByRole('textbox', { name: '报告正文' }) : t.main.getByRole('textbox', { name: /四周播放目标/ });
   const value = report ? '我改了半小时的报告正文' : '4320';
   await box.fill(value, { timeout: 3000 });
   for (const status of [503, 0]) {
@@ -323,6 +322,7 @@ for (const report of [true, false]) it('keeps the open ' + (report ? 'report edi
   await t.page.evaluate("window.state.level = 'free'; window.invalidate('user.getEntitlements')");
   await t.settle();
   await ui(box).toHaveCount(0);
+  if (!report) await ui(t.main).toContainText('订阅后可继续制定计划。');
 }, T);
 
 it('rate limiting membership and plan reads does not discard the current topic', async () => {
@@ -339,13 +339,13 @@ it('rate limiting membership and plan reads does not discard the current topic',
   }
 }, T);
 
-it('refreshes the library on a new simulated positioning version', async () => {
+it('opens goals on a new positioning version without an account lookup', async () => {
   const t = await start({ stage: false, version: 'v1', sim: true });
-  const create = t.main.getByText('新建 YouTube 账号');
+  const create = t.main.getByText('确认目标，预览计划');
   await ui(create).toBeVisible();
   const before = await t.count('opc.library');
   await t.page.evaluate("window.state.version = 'v2'; window.invalidate('opc.businesses')");
   await t.settle();
-  expect(await t.count('opc.library')).toBe(before + 1);
+  expect(await t.count('opc.library')).toBe(before);
   await ui(create).toBeVisible({ timeout: 2000 });
 }, T);

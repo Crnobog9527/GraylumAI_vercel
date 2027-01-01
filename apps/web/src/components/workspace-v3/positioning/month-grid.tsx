@@ -1,9 +1,10 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+import { suggestedQuestion, type PlanTopic } from '@repo/api/src/shared/firstPlanDates';
 import type { ReactNode } from 'react';
 import { addDays, type GrowthPlatform } from '@repo/api/src/shared/growth';
 import { displayDate } from '../display-date';
 import { PLATFORMS } from '../platforms';
-import { experiments } from './cadence';
+import { experiments, trialPurpose } from './cadence';
 import s from './month-grid.module.css';
 
 export type PlanRow = { plannedOn: string; title: string | null; direction: string | null; platforms: GrowthPlatform[] };
@@ -28,7 +29,8 @@ export function planIntro(slots: PlanRow[]) {
   return (planDirections(slots).length === 1 ? '前两周试选题' : '前两周试方向') + '，第 3 周试开头，第 4 周试节奏。';
 }
 
-export function MonthGrid<T extends PlanRow>({ startsOn, slots, compact, directionCount, action }: {
+export function MonthGrid<T extends PlanRow>({ startsOn, slots, compact, directionCount, topics, action }: {
+  topics?: readonly PlanTopic[];
   startsOn: string; slots: T[]; compact?: boolean; directionCount?: number; action?: (slot: T) => ReactNode;
 }) {
   const ordered = [...slots].sort((a, b) => a.plannedOn.localeCompare(b.plannedOn));
@@ -53,6 +55,9 @@ export function MonthGrid<T extends PlanRow>({ startsOn, slots, compact, directi
         <h4>{info.heading(i, focus)}</h4>
         <ol>{rows.map((slot, n) => {
           const color = directionColor(slot.direction, directions);
+          const source = topics?.find(t => t.title === slot.title);
+          const suggestion = !action && slot.title && slot.direction && !source && suggestedQuestion(slot.title, slot.direction);
+          const assigned = source && !source.pillar && !single && slot.direction;
           const borderColor = compact ? color.dialogBorder : color.border;
           return <li key={n} style={{ color: color.text, background: color.plan, borderColor }}>
             <small>{displayDate(slot.plannedOn)} · {slot.platforms.map(p => PLATFORMS[p].name).join('、')}</small>
@@ -63,10 +68,11 @@ export function MonthGrid<T extends PlanRow>({ startsOn, slots, compact, directi
             </> : <>
             <strong>{slot.title && slot.title !== slot.direction ? slot.title : (slot.direction ? '方向 · ' + slot.direction : pending)}</strong>
             {slot.title && slot.direction && slot.title !== slot.direction && <span>方向 · {slot.direction}</span>}
-            <span>{slot.direction ? i === 0 || ordered.find(r => r.direction === slot.direction) === slot
-              ? '试一试 · 这个方向能否吸引人' : '试一试 · 换个例子能否再有回应' : '试验点待定'}</span>
+            <span>{slot.direction ? '试一试 · ' + trialPurpose(startsOn, slot, ordered) : '试验点待定'}</span>
             {action?.(slot)}
             </>}
+            {suggestion && <small>按方向补题</small>}
+            {assigned && <small>报告未标方向，按顺序安排</small>}
           </li>;
         })}</ol>
         {!rows.length && <small>这周没有安排</small>}

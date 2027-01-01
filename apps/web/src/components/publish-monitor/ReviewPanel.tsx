@@ -40,8 +40,28 @@ export function reviewTable(tables: unknown): { rows: Row[]; weeks: Week[]; coac
   const t = tables && typeof tables === 'object' ? tables as { rows?: unknown; weekly?: unknown } : {};
   const rows = Array.isArray(t.rows) ? t.rows.filter((r): r is Row => !!r && typeof r === 'object'
     && typeof (r as Row).postId === 'string' && typeof (r as Row).ageDays === 'number') : [];
-  const weeks = Array.isArray(t.weekly) ? t.weekly.filter((w): w is Week => !!w && typeof w === 'object'
+  const entries = Array.isArray(t.weekly) ? t.weekly.filter((w): w is Week => !!w && typeof w === 'object'
     && typeof (w as Week).start === 'string' && typeof (w as Week).published === 'number') : [];
+  // Only the display combines brands. Keep incomplete legacy rows and the saved tables intact.
+  const weeks: Week[] = [];
+  const totals = new Map<string, Week>();
+  for (const week of entries) {
+    if (typeof week.end !== 'string' || typeof week.matched_posts !== 'number' || typeof week.status !== 'string') {
+      weeks.push(week);
+      continue;
+    }
+    const key = JSON.stringify([week.start, week.end]);
+    const total = totals.get(key);
+    if (!total) {
+      const first = { ...week };
+      totals.set(key, first);
+      weeks.push(first);
+    } else {
+      total.published += week.published;
+      total.matched_posts += week.matched_posts;
+      if (week.status !== 'data_accumulating') total.status = week.status;
+    }
+  }
   return { rows, weeks, coach: coachTable(tables) };
 }
 
@@ -174,7 +194,7 @@ function ReviewBody({ review, busy, onDownload }: { review: Review; busy: boolea
       <div className={styles.reviewData}>
         {weeks.length > 0 && (
           <ul className={styles.reviewWeeks}>
-            {weeks.map(w => <li key={w.start}>{w.start} 至 {w.end}：发布 {w.published} 条
+            {weeks.map((w, i) => <li key={JSON.stringify([w.start, w.end, i])}>{w.start} 至 {w.end}：发布 {w.published} 条
               {w.status === 'data_accumulating' ? '，互动变化数据积累中' : `，${w.matched_posts} 条有前后两天的记录`}</li>)}
           </ul>
         )}

@@ -10,7 +10,7 @@ import { handReviewToServer } from '@repo/api/src/services/fusion/background';
 import { chatToolDeps } from '@repo/api/src/services/turn/chatToolDeps';
 import { handleTurnRequest } from '@repo/api/src/services/turn/http';
 import { openaiScreen } from '@repo/api/src/services/moderation/openaiScreen';
-import { handleTurnView } from '@repo/api/src/services/turn/view';
+import { coachAccess, handleTurnView } from '@repo/api/src/services/turn/view';
 import { redisCounterStore } from '@repo/api/src/services/turn/limiter';
 import { turnClients } from '@repo/api/src/services/turn/db';
 import { newWorkGate } from '@repo/api/src/services/turn/admission/newWorkGate';
@@ -63,5 +63,10 @@ export async function GET(request: NextRequest) {
   if (!url || !anon || !service) return new Response(JSON.stringify({ error: 'TURN_CONFIGURATION' }), { status: 503 });
   const admin = createClient(url, service, { auth: { persistSession: false } });
   return handleTurnView(request, { authenticate: authenticator(request, url, anon),
+    authorizeCoach: async (actor, session, scope) => {
+      const access = await coachAccess(admin, userClient(request, url, anon), actor, scope);
+      return !!access?.bound && access.bound.sessionId === session && access.bound.projectId === scope.projectId
+        && access.bound.roundId === scope.roundId && access.moduleId === scope.moduleId && access.stepIds.includes(scope.stepId);
+    },
     databaseHost: { declared: databaseHost, actual: new URL(url).host }, clients: turnClients(admin) });
 }

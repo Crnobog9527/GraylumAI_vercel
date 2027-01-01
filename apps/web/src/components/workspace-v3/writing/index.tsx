@@ -2,10 +2,11 @@
 'use client';
 
 import { displayDate } from '../display-date';
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { ArrowRight, CalendarDays, PenLine } from 'lucide-react';
 import { trpc } from '@/trpc/client';
 import type { LoopPageProps } from '../loop-page';
+import { Plan } from '../plan-reads';
 import { planSlots, type Slot } from '../delivery/plan';
 import { PLATFORMS } from '../platforms';
 import { planTitle, startIssue } from './model';
@@ -26,6 +27,8 @@ function Choose({ facts, view, slot, open, readOnly, brief }: Selection) {
   const [revision] = useState(slot.revision);
   const [issue, setIssue] = useState('');
   const [saving, setSaving] = useState(false);
+  const [receipt, setReceipt] = useState<{ workItemId: string; origin: string }>();
+  const plan = useContext(Plan)?.query;
   const start = trpc.growth.startWork.useMutation();
   const utils = trpc.useUtils();
   const busy = useRef(false);
@@ -35,6 +38,14 @@ function Choose({ facts, view, slot, open, readOnly, brief }: Selection) {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+  const linked = receipt && slot.state === 'taken' && slot.workItemId === receipt.workItemId;
+  // Invalidation can resolve with a failed refetch. Wait for the plan (including a
+  // read-only retry) to confirm this exact work before navigating.
+  useEffect(() => {
+    if (linked && !saving && !readOnly && !plan?.isError && location.href === receipt.origin) {
+      open('works', slot.id);
+    }
+  }, [linked, receipt, saving, readOnly, plan?.isError, slot.id, open]);
   const [pick, choose] = useState('');
   const multi = !!facts.bindings && view.platform === 'all' && slot.platforms.length > 1;
   const platform = view.platform !== 'all' ? view.platform : multi
@@ -42,7 +53,7 @@ function Choose({ facts, view, slot, open, readOnly, brief }: Selection) {
   const video = slot.platforms.includes('youtube');
   async function create() {
     const text = title.trim();
-    if (readOnly || busy.current || !platform || !text || text.length > 160 || slot.state !== 'open') return;
+    if (readOnly || receipt || busy.current || !platform || !text || text.length > 160 || slot.state !== 'open') return;
     busy.current = true;
     setSaving(true);
     setIssue('');
@@ -55,12 +66,16 @@ function Choose({ facts, view, slot, open, readOnly, brief }: Selection) {
       const signature = JSON.stringify([text, platform, bindingId]);
       if (request.current?.text !== signature) request.current = { text: signature, id: crypto.randomUUID() };
       const origin = location.href;
-      await start.mutateAsync({
+      const { workItemId } = await start.mutateAsync({
         businessId: facts.businessId, platform, slotId: slot.id, expectedRevision: revision,
         requestId: request.current.id, title: text, ...(bindingId ? { bindingId } : {}),
       });
+      // The canvas must not join a directory read that started before this work existed.
+      if (mounted.current && location.href === origin) {
+        setReceipt({ workItemId, origin });
+        await utils.opc.library.cancel({ search: '', from: null, to: null });
+      }
       await utils.growth.summary.invalidate({ businessId: facts.businessId });
-      if (mounted.current && location.href === origin) open('works', slot.id);
     } catch (error) {
       setIssue(startIssue(error));
     } finally {
@@ -68,12 +83,14 @@ function Choose({ facts, view, slot, open, readOnly, brief }: Selection) {
       setSaving(false);
     }
   }
+  // On a failed plan read the workspace already exposes a read-only retry.
+  const reading = saving || plan?.isFetching;
   return <aside className={s.dock}>
     <h3><PenLine size={16} />选题策划</h3>
     <div className={s.details}>
       <small><CalendarDays size={14} /> {displayDate(slot.plannedOn)} · {platform && PLATFORMS[platform].name}</small>
       <h4>{slot.title || slot.direction || '准备一个新选题'}</h4>
-      {multi && !slot.workItemId && !readOnly && <label>这篇稿的主平台
+      {multi && !receipt && !slot.workItemId && !readOnly && <label>这篇稿的主平台
         <select value={platform ?? ''} disabled={saving} onChange={e => choose(e.target.value)}>
           <option value="" disabled>请选择主平台</option>
           {slot.platforms.map(p => <option key={p} value={p}>{PLATFORMS[p].name}</option>)}
@@ -81,9 +98,12 @@ function Choose({ facts, view, slot, open, readOnly, brief }: Selection) {
       {slot.direction && <p>内容方向 · {slot.direction}</p>}
       {video && <p>自录视频 · YouTube 只支持视频。
         {!readOnly && !slot.workItemId && '新建后可保存标题和简介，测试账号还可用模板模拟口播首稿。'}</p>}
-      {!readOnly && platform && <TopicBasis brief={brief} facts={facts} platform={platform} title={slot.workItemId ? planTitle(slot) ?? '' : title} />}
+      {!readOnly && platform && <TopicBasis brief={brief} facts={facts} platform={platform} slot={slot}
+        title={slot.workItemId ? planTitle(slot) ?? '' : title} />}
       <Advice facts={facts} slot={slot} view={view} open={open} />
-      {slot.workItemId
+      {receipt && reading && <p role="status">正在读取作品…</p>}
+      {receipt && !reading && !plan?.isError && !linked && <p role="alert">{startIssue(new Error('GROWTH_VERSION_CONFLICT'))}</p>}
+      {!receipt && (slot.workItemId
         ? <button className={s.next} onClick={() => open('works', slot.id)}>打开作品 <ArrowRight size={15} /></button>
         : readOnly ? <p>可以查看原计划。订阅后可创建新作品。</p> : <>
           <label>定下选题
@@ -93,7 +113,7 @@ function Choose({ facts, view, slot, open, readOnly, brief }: Selection) {
           <small>{title.length} / 160 · 建成作品后可以另写发布标题</small>
           <button className={s.next} disabled={!platform || !title.trim() || title.trim().length > 160 || saving}
             onClick={create}>{saving ? '正在创建…' : '就做这条'} <ArrowRight size={15} /></button>
-        </>}
+        </>)}
       {issue && <p role="alert">{issue}</p>}
     </div>
   </aside>;
@@ -106,7 +126,7 @@ export function WritingCanvas(props: LoopPageProps) {
   const slots = planSlots(facts, view.platform).filter(slot => !works || slot.workItemId);
   if (works) slots.push(...independentRows(facts, view.platform));
   const selected = slots.find(slot => slot.id === slotId) ?? props.daySlot;
-  if (facts.independentWorks && selected && (works || (!props.readOnly && !selected.workItemId && selected.state === 'open'))) {
+  if (facts.independentWorks && selected && !selected.legacy && (works || (!props.readOnly && !selected.workItemId && selected.state === 'open'))) {
     return <PlatformWorkspace key={facts.businessId + ':' + selected.id} {...props} slot={selected}/>;
   }
   if (works && slotId && selected?.workItemId) {

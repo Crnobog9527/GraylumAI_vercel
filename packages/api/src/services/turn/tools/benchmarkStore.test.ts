@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { stableResearchId } from '../../research/runtime/toolContext';
-import { preparedResearch, turnResearchStore } from './benchmarkStore';
+import { operationsOnly, preparedResearch, turnResearchStore } from './benchmarkStore';
 
 const actorId = '11111111-1111-4111-8111-111111111111', sessionId = '22222222-2222-4222-8222-222222222222';
 const requestId = '33333333-3333-4333-8333-333333333333', opId = '44444444-4444-4444-8444-444444444444';
@@ -14,6 +14,9 @@ it('reuses a crashed turn\'s paid operation and writes it at the next close', as
   const s = make({ unapplied: [[op]] });
   expect(await s.store.readOperation(opId)).toMatchObject({ state: 'succeeded' });
   expect(s.journal()?.operations.map(o => o.id)).toEqual([opId]);
+  expect(s.journal()?.reusedOperations).toEqual([]);
+  s.store.reuseOperation?.(opId);
+  expect(s.journal()?.reusedOperations).toEqual([{ id:opId, identityHash:op.identityHash }]);
 });
 
 it('never pays again for a fetched account, and a free failure may be claimed again with a new attempt', async () => {
@@ -55,6 +58,32 @@ it('only this turn\'s own message authorizes a pasted link', async () => {
   expect(await s.store.authorization.userMessage(scope, requestId)).toBe('hi');
   expect(await s.store.authorization.userMessage(scope, opId)).toBeNull();
   expect(await s.store.authorization.userMessage({ userId: opId, sessionId }, requestId)).toBeNull();
+});
+
+it('keeps the recovery data out of the evidence projection and restores it by exact operation id', async () => {
+  const result = { outcome: 'ok', call: { query: 'source' }, items: [{ url: 'saved-url', fields: { id: 'post' } }] };
+  const op = { id: opId, identityHash: 'a'.repeat(64), state: 'succeeded', discoveryId: fetchId, result };
+  const saved = operationsOnly({ operations: [op, { ...op, id: attempt, result: { outcome: 'not_sent' } }] })!;
+  expect(saved.operations).toHaveLength(1);
+  expect(saved.operations[0]?.discoveryId).toBeNull();
+  expect(saved.operations[0]?.result).not.toHaveProperty('call');
+  expect(saved.operations[0]?.result?.items).toEqual([{ fields: { id: 'post' }, recoveryUrl: 'saved-url' }]);
+  const s = turnResearchStore({ actorId, sessionId, requestId, text: 'hi', prepared: preparedResearch.parse({}),
+    readPrior: async id => id === opId ? saved.operations[0] : null });
+  expect(await s.store.readOperation(attempt)).toBeNull();
+  expect(await s.store.readOperation(opId)).toEqual({ identityHash: op.identityHash, state: op.state, result });
+  expect(s.journal()).toBeUndefined();
+  s.store.reuseOperation!(opId);
+  s.store.reuseOperation!(opId);
+  expect(s.journal()?.reusedOperations).toEqual([{ id:opId, identityHash:op.identityHash }]);
+  expect(s.operations()).toEqual([]);
+});
+
+it('an unavailable guard lookup never grants a fresh fetch', async () => {
+  const s = turnResearchStore({ actorId, sessionId, requestId, text: 'hi', prepared: preparedResearch.parse({}),
+    readPrior: async () => { throw new Error('RESEARCH_STATE_UNAVAILABLE'); } });
+  await expect(s.store.fetchClaim('tiktok', 'aa_one')).rejects.toThrow('RESEARCH_STATE_UNAVAILABLE');
+  expect(s.journal()).toBeUndefined();
 });
 
 it('a claim the budget stopped before sending is not written at close', async () => {

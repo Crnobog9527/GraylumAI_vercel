@@ -1,9 +1,11 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 "use client";
+import { reportTopics, type PlanTopic } from '@repo/api/src/shared/firstPlanDates';
 import Link from 'next/link';
-import { useDelayedRefresh } from '@/components/workspace-v3/account-reads';
+import { Plan as PlanReads } from '@/components/workspace-v3/plan-reads';
+import { AccountReads, useDelayedRefresh } from '@/components/workspace-v3/account-reads';
 import { workspaceHref } from '@/components/workspace-v3/workspace-url';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { trpc } from '@/trpc/client';
 import { localDate } from '@repo/api/src/shared/growth';
 import { reportPlatform } from './auto-account';
@@ -21,14 +23,16 @@ export function planSource(report: FormalReport) {
   if (!Array.isArray(platforms) || !Array.isArray(topics) || !Array.isArray(content?.pillars)) return null;
   const main = platforms.filter(p => p?.role === 'main');
   const platform = main.length === 1 && typeof main[0]?.platform === 'string' ? reportPlatform({ platforms: main }, PLATFORM_IDS) : null;
-  const directions = content.pillars.filter(d => typeof d === 'string' && d.trim());
-  const title = topics[0]?.title;
-  if (!platform || !isPlatformId(platform) || !directions.length || typeof title !== 'string' || !title.trim()) return null;
-  return { platform, directions, firstTitle: title.trim(), positioningVersionId: report.id };
+  const directions = [...new Set(content.pillars.flatMap(d => typeof d === 'string' && d.trim() ? [d.trim()] : []))];
+  const usable = reportTopics(topics, directions);
+  const first = usable[0];
+  if (!platform || !isPlatformId(platform) || !directions.length || !first) return null;
+  if (first.pillar) directions.unshift(...directions.splice(directions.indexOf(first.pillar), 1));
+  return { platform, directions, firstTitle: first.title, topics: usable, positioningVersionId: report.id };
 }
 
 type Canvas = 'goal' | 'plan';
-type Source = NonNullable<ReturnType<typeof planSource>>;
+type Source = Omit<NonNullable<ReturnType<typeof planSource>>, 'topics'> & { topics?: PlanTopic[] };
 type Brand = { businessId: string; name: string; currentSourceVersionId: string | null; isArchived: boolean; drafts: { draftId: string }[] };
 
 export function currentBrand(brands: Brand[], draftId: string, version: string) {
@@ -54,7 +58,7 @@ export function ConfirmedPlan({ draftId, source, busy, canvas }: {
   const [amount, setAmount] = useState<string>();
   if (!enabled) return null;
   if (!source) return <p>这份定稿暂时无法生成首月计划。需要一个支持的主平台、内容方向和首条选题。</p>;
-  return open || canvas === 'plan'
+  return open || canvas
     ? <BrandPlan draftId={draftId} source={source} busy={busy} draft={{ value: amount, change: setAmount }} canvas={canvas} />
     :
     <button type="button" className="min-h-11 underline" onClick={() => setOpen(true)} disabled={busy}>查看首月目标和计划</button>;
@@ -64,8 +68,11 @@ function BrandPlan({ draftId, source, busy, draft, canvas }: {
   draftId: string; source: Source; busy: boolean; draft: Draft; canvas?: Canvas;
 }) {
   const utils = trpc.useUtils();
-  const businesses = trpc.opc.businesses.useQuery(undefined, fresh);
-  const membership = trpc.user.getEntitlements.useQuery(undefined, fresh);
+  const reads = useContext(AccountReads);
+  const ownBrands = trpc.opc.businesses.useQuery(undefined, { ...fresh, enabled: !reads });
+  const ownMember = trpc.user.getEntitlements.useQuery(undefined, { ...fresh, enabled: !reads });
+  const businesses = reads?.brands ?? ownBrands;
+  const membership = reads?.membership ?? ownMember;
   const memberDelayed = useDelayedRefresh(membership);
   const brandsDelayed = useDelayedRefresh(businesses);
   if ((businesses.isError && !(canvas && brandsDelayed)) || (membership.isError && !(canvas && memberDelayed)))
@@ -96,7 +103,10 @@ function Plan({ brand, source, busy, draft, stillCurrent, canvas }: {
   const [rate, setRate] = useState<Rate>('three');
   const [preview, setPreview] = useState(false);
   const utils = trpc.useUtils();
-  const summary = trpc.growth.summary.useQuery({ businessId }, fresh);
+  const shared = useContext(PlanReads)?.query;
+  const useShared = shared?.data?.businessId === businessId;
+  const standalone = trpc.growth.summary.useQuery({ businessId }, { ...fresh, enabled: !useShared });
+  const summary = useShared ? shared : standalone;
   const planDelayed = useDelayedRefresh(summary);
   const goal = trpc.growth.acceptGoals.useMutation({ retry: false });
   const slots = trpc.growth.saveSlots.useMutation({ retry: false });
@@ -169,7 +179,7 @@ function Plan({ brand, source, busy, draft, stillCurrent, canvas }: {
       return slots.mutateAsync(input);
     })} />;
   if (canvas && facts.stage) return first;
-  return <fieldset className="min-w-0" disabled={disabled}>
+  return <fieldset ref={canvas ? revealGoal : undefined} className="min-w-0" disabled={disabled}>
     <legend>{brand.name} · {zone === 'Asia/Shanghai' ? '上海时间' : zone}</legend>
     <p>确认后会保存到这个品牌。不会扣积分、排期或发布。</p>
     {facts.stage ? first :
@@ -181,6 +191,10 @@ function Plan({ brand, source, busy, draft, stillCurrent, canvas }: {
     {facts.stage && <Link prefetch={false} className="inline-flex min-h-11 items-center underline"
       href={workspaceHref({ businessId, tab: 'goals', platform: 'all' })}>在工作区查看目标和计划</Link>}
   </fieldset>;
+}
+
+function revealGoal(node: HTMLFieldSetElement | null) {
+  node?.scrollIntoView({ block: 'nearest' });
 }
 
 function revealNotice(node: HTMLParagraphElement | null) {

@@ -32,7 +32,9 @@ BEGIN
      FROM social_metric_snapshots s WHERE s.post_id=p.id AND s.captured_on>=(since AT TIME ZONE 'UTC')::date
      ORDER BY s.captured_on DESC LIMIT 1)) ORDER BY COALESCE(p.posted_at,p.created_at) DESC,p.id)
    FROM (SELECT p.* FROM social_posts p JOIN social_connections c ON c.id=p.connection_id
-    WHERE p.actor_id=a AND c.role='own' AND c.status NOT IN ('deleting','pending_selection')
+    WHERE p.actor_id=a AND c.actor_id=a AND NOT p.work_erased
+     AND NOT EXISTS (SELECT FROM growth_publications gp WHERE gp.actor_id=a AND gp.post_id=p.id AND gp.simulated)
+     AND c.role='own' AND c.status NOT IN ('deleting','pending_selection')
      AND (p_connection_id IS NULL OR p.connection_id=p_connection_id)
      AND COALESCE(p.posted_at,p.created_at)>=since
     ORDER BY COALESCE(p.posted_at,p.created_at) DESC,p.id LIMIT 500) p),'[]'::jsonb)) INTO out;

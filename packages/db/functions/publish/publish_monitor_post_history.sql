@@ -15,7 +15,9 @@ BEGIN
  IF NOT publish_monitor_actor_open(a) THEN RAISE EXCEPTION 'PUBLISH_MONITOR_ACCOUNT_CLOSED' USING ERRCODE='42501'; END IF;
  since:=(clock_timestamp() AT TIME ZONE 'UTC')::date-p_window_days;
  SELECT q.* INTO p FROM social_posts q JOIN social_connections c ON c.id=q.connection_id
- WHERE q.id=p_post_id AND q.actor_id=a AND c.role='own' AND c.status NOT IN ('deleting','pending_selection')
+ WHERE q.id=p_post_id AND q.actor_id=a AND c.role='own' AND c.status NOT IN ('deleting','pending_selection') AND c.actor_id=a
+  AND NOT q.work_erased
+  AND NOT EXISTS (SELECT FROM growth_publications gp WHERE gp.actor_id=a AND gp.post_id=q.id AND gp.simulated)
   AND COALESCE(q.posted_at,q.created_at)>=clock_timestamp()-make_interval(days=>p_window_days);
  IF p.id IS NULL THEN RAISE EXCEPTION 'PUBLISH_MONITOR_POST_NOT_FOUND' USING ERRCODE='P0002'; END IF;
  RETURN jsonb_build_object('postId',p.id,'snapshots',COALESCE((SELECT jsonb_agg(jsonb_build_object('capturedOn',s.captured_on,

@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { basisDetail, type BasisDetailKey, cancelledRequest, preparation, platformBasisResult, sharedBasisResult,
-  legacyPreview, type LegacyConfirm, platformHistory, type PlatformHistoryKey,
+  platformHistory, type PlatformHistoryKey,
   type WorkBasisCommand, type cancelAttempt, type resolveAttempt, type workBasisKey } from '../../shared/growth/workBasis';
 import { attemptPage, canvasResults, createdWork, fullReceipt, startPreview, workCanvas,
   type CanvasCommand, type WorkStart, type startCanvas, type receiptKey, type attemptKey } from '../../shared/growth/workCanvas';
@@ -14,7 +14,7 @@ import { positionView, positionResult, type PositionCommand, type positionInput,
 import { copyReceipt, workCopyResult, type saveCopyInput, type workCopyInput } from '../../shared/growth/workCopy';
 import { transitionResult, type TransitionCommand } from '../../shared/growth/transition';
 import { receiptPage, type receiptInput, type ReceiptPage } from '../../shared/growth/history';
-import { scheduleDraftsOn, workVersionsOn } from '../firstLoopAccess';
+import { platformAccess, scheduleDraftsOn, workVersionsOn } from '../firstLoopAccess';
 import { logger } from '../../lib/logger';
 import { swallow } from '../../lib/swallow';
 import { simulationReceiptResult, type simulationReceiptInput, type startWorkInput, type simulatePublicationInput,
@@ -176,7 +176,8 @@ export async function readSimulationReceipt(db: Db, actorId: string, input: z.ou
 }
 
 export async function positionPreview(db: Db, actor: string, input: z.output<typeof positionInput>) {
-  const { data, error } = await db.rpc('growth_position_preview', { a: actor, p: input });
+  const p = platformAccess() && input.change.action !== 'read' ? { ...input, simulationActor: actor } : input;
+  const { data, error } = await db.rpc('growth_position_preview', { a: actor, p });
   const view = positionView.safeParse(data);
   if (error || !view.success || view.data.businessId !== input.businessId) throw refused('growth_position_preview', error);
   return view.data;
@@ -193,7 +194,9 @@ export async function positionWrite(db: Db, actor: string, input: PositionComman
     if (!doc.finalized && doc.bodyHash === bodyHash)
       checkedReport = storedReportData(await reportStrategy(db, actor, executionId, doc), bodyHash);
   }
-  const { data, error } = await db.rpc('growth_position_confirm', { a: actor, p: checkedReport ? { ...input, checkedReport } : input });
+  const approved = platformAccess() ? { ...input, simulationActor: actor } : input;
+  const p = checkedReport ? { ...approved, checkedReport } : approved;
+  const { data, error } = await db.rpc('growth_position_confirm', { a: actor, p });
   const result = positionResult.safeParse(data);
   if (error || !result.success || result.data.requestId !== input.requestId) throw refused('growth_position_confirm', error);
   return result.data;
@@ -253,27 +256,6 @@ export async function readPlatformHistory(db: Db, actor: string, input: Platform
   if (error || !result.success || result.data.workItemId !== input.workItemId ||
     result.data.targetId !== input.targetId || result.data.version !== input.version) throw refused(call, error);
   return result.data;
-}
-
-export async function previewLegacyWork(db: Db, actor: string, input: z.output<typeof workBasisKey>) {
-  const call = 'growth_legacy_preview';
-  const { data, error } = await db.rpc(call, { a: actor, b: input.businessId, w: input.workItemId });
-  if (error?.message === 'GROWTH_VERSION_CONFLICT') {
-    // A conflict alone does not prove that this actor may enter the mapped work.
-    await readPreparation(db, actor, input);
-    return { businessId: input.businessId, workItemId: input.workItemId, mapped: true as const };
-  }
-  const result = legacyPreview.safeParse(data);
-  if (error || !result.success || result.data.workItemId !== input.workItemId ||
-    result.data.businessId !== input.businessId) throw refused(call, error);
-  return result.data;
-}
-
-export async function confirmLegacyWork(db: Db, actor: string, input: LegacyConfirm) {
-  const call = 'growth_map_direct';
-  const { data, error } = await db.rpc(call, { a: actor, p: input });
-  if (error || data?.workItemId !== input.workItemId) throw refused(call, error);
-  return { workItemId: input.workItemId };
 }
 
 export async function readCanvas(db: Db, actor: string, input: z.output<typeof workBasisKey>) {

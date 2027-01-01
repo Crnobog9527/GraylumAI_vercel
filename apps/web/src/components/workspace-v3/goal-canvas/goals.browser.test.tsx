@@ -17,6 +17,20 @@ const client = `
   if (location.search.includes('fourDirections')) data.content.pillars.push('工具', '上釉', '烧制');
   const count = Number(new URLSearchParams(location.search).get('directions'));
   if (count) data.content.pillars = ['手作','工具','上釉','烧制','陶土','拉坯'].slice(0,count);
+  if (location.search.includes('sixTopics') || sessionStorage.sixTopics) {
+    sessionStorage.sixTopics = 'yes';
+    data.content.pillars = ['手作', '工具', '上釉'];
+    data.topics = ['一只杯子怎么做', '拉坯要用哪种刀', '透明釉怎么调', '怎样接稳杯把', '修坯刀怎么磨', '釉面为什么开裂'].map((title,i) =>
+      ({ title, pillar:data.content.pillars[i % 3], forWhom:'陶艺爱好者', tests:'试验 ' + (i + 1), watch:'收藏数' }));
+  }
+  if (location.search.includes('shortNames') || sessionStorage.shortNames) {
+    sessionStorage.shortNames = 'yes';
+    data.content.pillars = data.content.pillars.map(name => name + '（入门）');
+  }
+  if (location.search.includes('firstOnly') || sessionStorage.firstOnly) {
+    sessionStorage.firstOnly = 'yes';
+    data.topics[0].pillar = '①';
+  }
   const brands = [{ name: '手作', businessId, drafts: [{ draftId: 'earlier' }, { draftId: 'draft' }], currentSourceVersionId: version, isArchived: false }];
   const readers = new Set();
   let snapshot = {
@@ -49,6 +63,7 @@ const client = `
   trpc.growth.acceptGoals = { useMutation: () => ({ mutateAsync: async input => {
     snapshot = { ...snapshot, goals: input.goals.map(goal => ({ ...goal, version: 1 })),
       stage: { ...input.stage, id: '20000000-0000-4000-a000-000000000000', revision: 1, planRevision: 0 } };
+    if (location.search.includes('latePlan')) snapshot.stage.startsOn = '2026-12-13';
     sessionStorage.testGoal = JSON.stringify(snapshot);
   } }) };
   trpc.growth.saveSlots = { useMutation: () => ({ mutateAsync: async input => {
@@ -61,6 +76,7 @@ const client = `
     window.savedSlots = input.changes;
     snapshot = { ...snapshot, stage: { ...snapshot.stage, planRevision: 1 },
       slots: input.changes.map(change => ({ ...change.slot, id: change.slotId, workItemId: null, state: 'open', revision: 1 })) };
+    sessionStorage.testGoal = JSON.stringify(snapshot);
     if (window.loseResponse) {
       window.readOffline = true;
       throw Error('offline');
@@ -88,7 +104,49 @@ const client = `
       businessId, sourceVersionId: version, accounts: [{ platform: 'youtube', account: '手作', items: [] }],
     }] }) };
   }
+  import { QueryClient, useQuery } from '@tanstack/react-query';
+  const clientCache = new QueryClient();
+  const key = input => ['library', input];
+  const checkPlan = new URLSearchParams(location.search).has('checkPlan');
+  const planKey = ['summary', businessId];
+  if (checkPlan) {
+    trpc.growth.summary.useQuery = (_, options) => useQuery({
+      ...options, queryKey: planKey, queryFn: async () => {
+        const result = snapshot;
+        window.readLog.push('plan:' + items.size);
+        if (window.holdPlan) await new Promise(resolve => window.releasePlan = resolve);
+        if (window.planFailure) {
+          window.readLog.push('plan:503');
+          throw Object.assign(Error('unavailable'), { meta: { response: { status: 503 } } });
+        }
+        if (window.otherWork) return { ...result, slots: result.slots.map(row =>
+          row.workItemId ? { ...row, workItemId: 'other' } : row) };
+        return result;
+      },
+    }, clientCache);
+  }
+  if (new URLSearchParams(location.search).has('race')) {
+    window.readLog = [];
+    window.created = [];
+    window.workCount = () => items.size;
+    trpc.opc.library.useQuery = (input, options) => useQuery({
+      ...options, queryKey: key(input), queryFn: async () => {
+        const rows = [...items.values()];
+        window.readLog.push('request:' + rows.length);
+        if (rows.length === 1 && location.search.includes('tab=topics') && !window.releaseList) {
+          await new Promise(resolve => window.releaseList = resolve);
+        }
+        if (window.listFailure) throw Error('offline');
+        if (window.denied) throw Error('FORBIDDEN');
+        const owner = window.otherBrand ? 'other' : businessId;
+        if (window.hidden) rows.forEach(row => row[window.hidden] = true);
+        window.readLog.push('return:' + rows.length);
+        return { businesses: [{ businessId: owner, accounts: [{ items: rows }] }] };
+      },
+    }, clientCache);
+  }
   trpc.useUtils = () => ({
+    opc: { library: { cancel: input => clientCache.cancelQueries({ queryKey: key(input), exact: true }) } },
     client: {
       opc: { businesses: { query: async () => brands } },
       growth: { summary: { query: async () => {
@@ -96,18 +154,31 @@ const client = `
         return snapshot;
       } } },
     },
-    growth: { summary: { invalidate: refresh, setData: refresh } },
+    growth: { summary: checkPlan ? {
+      invalidate: () => clientCache.invalidateQueries({ queryKey: planKey }),
+      setData: (_, data) => clientCache.setQueryData(planKey, data),
+    } : { invalidate: refresh, setData: refresh } },
   });
   const mutation = apply => ({ useMutation: () => ({ mutateAsync: async input => apply(input) }) });
+  const starts = new Map();
   trpc.growth.startWork = mutation(input => {
+    window.created?.push(input.requestId);
+    if (starts.has(input.requestId)) return starts.get(input.requestId);
     const workItemId = crypto.randomUUID();
     items.set(workItemId, { title: input.title, workItemId, sourceAvailable: true, contentType: 'image_text', content: [] });
     snapshot = { ...snapshot, slots: snapshot.slots.map(row => row.id === input.slotId ?
       { ...row, title: input.title, revision: 2, state: 'taken', workItemId } : row),
       tries: snapshot.tries.map(t => t.targetSlotId === input.slotId ? { ...t, targetWorkItemId: workItemId } : t) };
+    starts.set(input.requestId, { workItemId });
+    window.readLog?.push('created:' + items.size);
+    if (window.dropReceipt) {
+      window.dropReceipt = false;
+      throw Error('offline');
+    }
+    if (window.holdStart) return new Promise(resolve => window.finishStart = () => resolve({ workItemId }));
     return { workItemId };
   });
-  trpc.growth.workCopy = { useQuery: ({ workItemId }) => answer({ copy: copies.get(workItemId) ?? null }) };
+  trpc.growth.workCopy = { useQuery: ({ workItemId }) => ({ ...answer({ copy: copies.get(workItemId) ?? null }), refetch: async () => {} }) };
   trpc.growth.saveCopy = mutation(input => {
     const copy = { ...copies.get(input.workItemId), ...input, version: input.expectedVersion + 1, id: crypto.randomUUID() };
     copies.set(input.workItemId, copy);
@@ -156,13 +227,12 @@ it('uses the same five rail labels on a formal report and updates the coach only
     const rail = page.getByLabel('定位进度');
     const coach = page.getByLabel('定位教练');
     await ui(coach).toContainText('填写指引');
-    await ui(coach).toContainText('先选平台账号，确认首月目标后，再决定是否采用安排。');
+    await ui(coach).toContainText('确认首月目标后，看看第一个月怎么安排。');
     await ui(rail.locator('li')).toHaveText(['说说你的情况', '看能不能赚到钱、学谁', '定下账号怎么做', '看完整报告', '定稿']);
     await ui(rail).toContainText('4 / 5');
     await ui(rail.locator('[data-done=true]')).toHaveCount(4);
     await ui(rail.locator('[aria-current=step]')).toHaveText('定稿');
     await ui(page.locator('[data-phase=active] b').first()).toHaveText('第一个月');
-    await page.getByRole('button', { name: '查看首月目标和计划' }).click();
     await page.getByRole('button', { name: '确认目标，预览计划' }).click();
     const plan = page.getByRole('dialog', { name: '第一个月测试计划' });
     await ui(plan).toBeVisible();
@@ -176,14 +246,14 @@ it('uses the same five rail labels on a formal report and updates the coach only
   } finally { await close(); }
 }, 20000);
 
-it.each([1440, 360])('keeps positioning through review and the next topic in the same workspace at %i', async width => {
+it.each([1440, 1280, 360])('keeps positioning through review and the next topic in the same workspace at %i', async width => {
   const { page, close, errors } = await openTab(browser, html, { width, summary });
   const url = ORIGIN + '/app/workspace';
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click({ timeout: 5000 });
   const overflow = () => page.locator('main').evaluate(node => node.scrollWidth - node.clientWidth);
   try {
     await page.goto(url);
-    await click('查看首月目标和计划');
+    if (width >= 1280) await ui(page.getByRole('button', { name: '确认目标，预览计划' })).toBeInViewport({ ratio: 1 });
     await click('确认目标，预览计划');
     expect(await overflow()).toBe(0);
     const plan = page.getByRole('dialog', { name: '第一个月测试计划' });
@@ -281,7 +351,7 @@ it('retries the temporary error and opens the current report after an earlier 40
     await ui(page.getByText(/正在读取定位/)).toBeVisible();
     await ui(page.getByText(/定位已不可用|重新做一份定位/)).toHaveCount(0);
     await page.evaluate('window.resolveRetry()');
-    await ui(page.getByRole('button', { name: '查看首月目标和计划' })).toBeVisible();
+    await ui(page.getByRole('button', { name: '确认目标，预览计划' })).toBeVisible();
     await ui(page.getByText(/暂时读不到定位/)).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally {
@@ -294,8 +364,7 @@ it.each(['YouTube', 'YouTube，主要发教程', 'YouTube（' + '陶'.repeat(391
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click({ timeout: 4000 });
   try {
     await page.goto(ORIGIN + '/app/workspace?longTopic&platformText=' + encodeURIComponent(platform));
-    await ui(page.getByText('本次模拟只安排 YouTube，其他平台不会建计划。')).toBeVisible();
-    await click('查看首月目标和计划');
+    await ui(page.locator('main')).not.toContainText(/练习|选择平台账号|新建 YouTube 账号|核对定稿资料/);
     await click('确认目标，预览计划');
     const plan = page.getByRole('dialog', { name: '第一个月测试计划' });
     await ui(plan).toContainText('YouTube');
@@ -340,7 +409,7 @@ it('does not infer YouTube from another primary platform mentioning it', async (
   try {
     await page.goto(ORIGIN + '/app/workspace?longTopic&platformText=TikTok%20and%20YouTube');
     await ui(page.getByText('当前模拟仅支持 YouTube。')).toBeVisible();
-    await ui(page.getByRole('button', { name: '查看首月目标和计划' })).toHaveCount(0);
+    await ui(page.getByRole('button', { name: '确认目标，预览计划' })).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally { await close(); }
 });
@@ -353,7 +422,6 @@ it('keeps the confirmed goal when dismissing, reopens by keyboard and retries ex
   const requests = () => page.evaluate('window.planRequests || []');
   try {
     await page.goto(ORIGIN + '/app/workspace');
-    await button('查看首月目标和计划').click();
     await button('确认目标，预览计划').click();
     const backdrop = () => page.locator('body > div[data-state=open]:not([role])').click({ position: { x: 10, y: 10 } });
     const cancel = async () => {
@@ -409,7 +477,6 @@ it('reads back the saved month without a second write after the adoption respons
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   try {
     await page.goto(ORIGIN + '/app/workspace');
-    await button('查看首月目标和计划').click();
     await button('确认目标，预览计划').click();
     await page.evaluate('window.loseResponse = true');
     await button('就按这个来').click();
@@ -433,7 +500,6 @@ it.each([3,4,5,6])('keeps %i directions consistent through adoption', async coun
     };
     try {
       await page.goto(ORIGIN + '/app/workspace?directions=' + count);
-      await click('查看首月目标和计划');
       await click('确认目标，预览计划');
       await click('我一周做不了 3 条');
       const dialog = page.getByRole('dialog');
@@ -474,7 +540,6 @@ it.each([667,812])('resets scroll when switching plan pages on 375x%i', async he
   try {
     page.setDefaultTimeout(4000);
     await page.goto(ORIGIN + '/app/workspace?directions=5');
-    await click('查看首月目标和计划');
     await click('确认目标，预览计划');
     await bottom();
     await click('我一周做不了 3 条');
@@ -498,7 +563,6 @@ it('keeps an uncertain weekly plan locked across midnight', async () => {
   try {
     page.setDefaultTimeout(3000);
     await page.goto(ORIGIN + '/app/workspace?directions=6');
-    await button('查看首月目标和计划').click();
     await button('确认目标，预览计划').click();
     await button('我一周做不了 3 条').click();
     await page.getByRole('radio',{name:/每周 1 条/}).check();
@@ -519,3 +583,211 @@ it('keeps an uncertain weekly plan locked across midnight', async () => {
     expect(commands).toEqual([commands[0],commands[0]]);
   } finally { await close(); }
 });
+
+it('carries the six report topics into individually actionable slots after reload', async () => {
+  const { page, close, errors } = await openTab(browser, html, { width: 1440, summary });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  try {
+    page.setDefaultTimeout(4000);
+    await page.goto(ORIGIN + '/app/workspace?sixTopics');
+    await ui(button('查看首月目标和计划')).toHaveCount(0);
+    await button('确认目标，预览计划').click();
+    const dialog = page.getByRole('dialog');
+    const titles = ['一只杯子怎么做', '拉坯要用哪种刀', '透明釉怎么调', '怎样接稳杯把', '修坯刀怎么磨', '釉面为什么开裂'];
+    await ui(dialog.locator('li strong[title]')).toHaveText(titles);
+    await ui(dialog.getByText('等前两周的数据定方向')).toHaveCount(6);
+    await button('就按这个来').click();
+    await ui(button('去定选题')).toBeVisible();
+    expect(await page.evaluate('window.planRequests.length')).toBe(1);
+    const directory = ORIGIN + '/app/workspace?business=' + id + '&platform=all&tab=topics';
+    for (const [i, name] of titles.entries()) {
+      await page.goto(directory);
+      await page.getByRole('button', { name: /^定了没做\s*6$/ }).click();
+      const card = page.getByRole('article').filter({ has: button(name) });
+      await ui(card).toContainText('验证「试验 ' + (i + 1) + '」');
+      await card.getByRole('button', { name: '开始做' }).click();
+      await ui(page.getByLabel('定下选题')).toHaveValue(name);
+      await ui(button('就做这条')).toBeEnabled();
+      await ui(page.getByText('可以验证「试验 ' + (i + 1) + '」')).toBeVisible();
+      await button('就做这条').click();
+      await ui(page.getByRole('button', { name: '用这条' }).first()).toBeVisible();
+    }
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);
+
+it.each(['shortNames', 'firstOnly', 'latePlan', 'directions=1', 'directions=3'])(
+  'keeps trial evidence consistent between the plan, directory and chosen topic for %s', async mode => {
+    const { page, close, errors } = await openTab(browser, html, { summary });
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    const supplied = !mode.startsWith('directions');
+    try {
+      page.setDefaultTimeout(4000);
+      await page.goto(ORIGIN + '/app/workspace?' + (supplied ? 'sixTopics&' : '') + mode);
+      await ui(button('查看首月目标和计划')).toHaveCount(0);
+      await button('确认目标，预览计划').click();
+      const dialog = page.getByRole('dialog');
+      await ui(dialog.locator('li strong[title]').first()).toHaveText('一只杯子怎么做');
+      if (mode === 'shortNames' || mode === 'firstOnly') {
+        await ui(dialog.getByText('报告未标方向，按顺序安排')).toHaveCount(mode === 'shortNames' ? 6 : 1);
+      }
+      const title = supplied ? '一只杯子怎么做' : '手作 · 最容易在哪一步出错？';
+      const reason = supplied ? '试验 1' : '换个例子能否再有回应';
+      await button('就按这个来').click();
+      await ui(button('去定选题')).toBeVisible();
+      if (!supplied) {
+        await button('看整个月').click();
+        await ui(dialog.locator('li').filter({ hasText: title })).toContainText(reason);
+        await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+      }
+      await page.goto(ORIGIN + '/app/workspace?business=' + id + '&platform=all&tab=topics&' + mode);
+      await page.getByRole('button', { name: /^定了没做/ }).click();
+      const card = page.getByRole('article').filter({ has: button(title) });
+      await ui(card).toContainText('验证「' + reason + '」');
+      await card.getByRole('button', { name: '开始做' }).click();
+      await ui(page.getByText('可以验证「' + reason + '」')).toBeVisible();
+      if (supplied) {
+        await ui(page.getByText('陶艺爱好者', { exact: true })).toBeVisible();
+        await ui(page.getByText('收藏数', { exact: true })).toBeVisible();
+        if (mode === 'firstOnly') {
+          // A different real pillar must still block an accidental title match.
+          await page.getByLabel('定下选题').fill('拉坯要用哪种刀');
+          await ui(page.getByText(/可以验证「试验/)).toHaveCount(0);
+          await ui(page.getByText('收藏数', { exact: true })).toHaveCount(0);
+        }
+      }
+      expect(errors).toEqual([]);
+    } finally { await close(); }
+  }, 20000);
+
+it.each([1440, 1280])('opens six consecutive works despite the previous directory response at %i', async width => {
+  const { page, close, errors } = await openTab(browser, html, { width, summary });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const topics = page.getByRole('navigation', { name: '账号页面' }).getByText('选题', { exact: true });
+  try {
+    page.setDefaultTimeout(5000);
+    await page.goto(ORIGIN + '/app/workspace?sixTopics&race');
+    await ui(button('查看首月目标和计划')).toHaveCount(0);
+    await button('确认目标，预览计划').click();
+    const titles = await page.getByRole('dialog').locator('li strong[title]').allTextContents();
+    expect(titles).toHaveLength(6);
+    await button('就按这个来').click();
+    await ui(button('去定选题')).toBeVisible();
+    for (const [i, title] of titles.entries()) {
+      await topics.click();
+      if (i === 1) await page.waitForFunction('!!window.releaseList');
+      await page.getByRole('button', { name: /^定了没做/ }).click();
+      const card = page.getByRole('article').filter({ has: button(title) });
+      await card.getByRole('button', { name: '开始做' }).click();
+      if (i === 2) await page.evaluate('window.listFailure = true');
+      if (i === 3) await page.evaluate('window.dropReceipt = true');
+      await button('就做这条').evaluate((el: HTMLButtonElement) => { el.click(); el.click(); });
+      if (i === 3) {
+        await ui(page.getByText(/还没确认创建结果/)).toBeVisible();
+        await button('就做这条').click();
+      }
+      await ui(page).toHaveURL(/tab=works/);
+      if (i === 1) {
+        await page.evaluate('window.releaseList()');
+        await page.waitForFunction("window.readLog.filter(x => x === 'return:1').length === 2");
+      }
+      if (i === 2) {
+        await ui(page.getByText(/无法读取作品/)).toBeVisible();
+        await page.evaluate('window.listFailure = false');
+        await button('重新读取').click();
+      }
+      await ui(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+      await ui(button('作品卡')).toBeVisible();
+      expect(await page.evaluate('window.workCount()')).toBe(i + 1);
+      if (process.env.WORKSPACE_V3_SHOTS) {
+        await page.screenshot({ path: process.env.WORKSPACE_V3_SHOTS + '/work-' + width + '-' + (i + 1) + '.png' });
+      }
+    }
+    const calls = await page.evaluate<string[]>('window.created');
+    expect(calls).toHaveLength(7);
+    expect(calls[3]).toEqual(calls[4]);
+    expect(new Set(calls).size).toBe(6);
+    expect(errors).toEqual([]);
+  } finally {
+    if (process.env.WORKSPACE_V3_SHOTS) console.log(width, await page.evaluate('window.readLog'));
+    await close();
+  }
+}, 30000);
+
+it.each(['otherBrand', 'archived', 'deleted', 'denied', 'leave'])(
+  'does not open an inaccessible or abandoned work after creation: %s', async mode => {
+    const { page, close, errors } = await openTab(browser, html, { summary });
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    try {
+      page.setDefaultTimeout(5000);
+      await page.goto(ORIGIN + '/app/workspace?sixTopics&race');
+      await ui(button('查看首月目标和计划')).toHaveCount(0);
+      await button('确认目标，预览计划').click();
+      await button('就按这个来').click();
+      await button('去定选题').click();
+      await page.evaluate(value => {
+        Object.assign(window, { holdStart: value === 'leave', denied: value === 'denied',
+          otherBrand: value === 'otherBrand', hidden: ['deleted', 'archived'].includes(value) ? value : '' });
+      }, mode);
+      await button('就做这条').click();
+      if (mode === 'leave') {
+        await page.waitForFunction('!!window.finishStart');
+        await button('返回选题目录').click();
+        await page.evaluate('window.finishStart()');
+        await ui(page.getByRole('button', { name: /^定了没做\s*5$/ })).toBeVisible();
+        await ui(page).toHaveURL(/tab=topics/);
+      } else {
+        await ui(page.getByText(mode === 'denied' ? /无法读取作品/ : /作品暂不可用/)).toBeVisible();
+      }
+      await ui(button('作品卡')).toHaveCount(0);
+      expect(await page.evaluate('window.created.length')).toBe(1);
+      expect(errors).toEqual([]);
+    } finally { await close(); }
+  }, 15000,
+);
+
+it.each(['slow', 'unavailable', 'otherWork', 'leave'])('only reads back a confirmed work when the plan is %s', async mode => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  try {
+    page.setDefaultTimeout(5000);
+    await page.goto(ORIGIN + '/app/workspace?sixTopics&race&checkPlan');
+    await ui(button('查看首月目标和计划')).toHaveCount(0);
+    await button('确认目标，预览计划').click();
+    await button('就按这个来').click();
+    await button('去定选题').click();
+    if (mode === 'otherWork') await page.evaluate('window.otherWork = true');
+    else if (mode === 'unavailable') await page.evaluate('window.planFailure = true');
+    else await page.evaluate('window.holdPlan = true');
+    await button('就做这条').click();
+    if (mode === 'otherWork') {
+      await ui(page.getByText(/计划已变化。请刷新后重新选择/)).toBeVisible();
+    } else if (mode === 'slow' || mode === 'leave') {
+      await page.waitForFunction('!!window.releasePlan');
+      await ui(page.getByText('正在读取作品…', { exact: true })).toBeVisible();
+      if (mode === 'leave') await button('返回选题目录').click();
+      await page.evaluate('window.holdPlan = false; window.releasePlan()');
+      if (mode === 'leave') await ui(page.getByRole('button', { name: /^定了没做\s*5$/ })).toBeVisible();
+    } else {
+      const notice = page.getByRole('alert').filter({ hasText: '计划暂时未能更新' });
+      await ui(notice).toBeVisible();
+      await ui(page).toHaveURL(/tab=topics/);
+      await ui(button('就做这条')).toHaveCount(0);
+      const retry = notice.getByRole('button', { name: '重试' });
+      await retry.click();
+      await page.waitForFunction("window.readLog.filter(v => v === 'plan:503').length >= 2");
+      await ui(notice).toBeVisible();
+      await page.evaluate('window.planFailure = false');
+      await retry.click();
+    }
+    if (mode === 'otherWork' || mode === 'leave') {
+      await ui(page).toHaveURL(/tab=topics/);
+      await ui(button('作品卡')).toHaveCount(0);
+    } else {
+      await ui(page.getByRole('textbox', { name: '标题', exact: true })).toBeEditable();
+      await ui(page.getByRole('heading', { name: '一只杯子怎么做', exact: true })).toBeVisible();
+    }
+    expect(await page.evaluate('window.created.length')).toBe(1);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);

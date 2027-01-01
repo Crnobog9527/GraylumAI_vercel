@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { expect, it, vi } from 'vitest';
-import { confirmLegacyWork, previewLegacyWork, readPlatformHistory, readPreparation, updateAttempt, updateWorkBasis } from './store';
+import { readPlatformHistory, readPreparation, updateAttempt, updateWorkBasis } from './store';
 import { workBasisCommand } from '../../shared/growth/workBasis';
 
 const id = (n: number) => `42000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -43,18 +43,6 @@ it('restricts history to the requested target and version and accepts unavailabl
     await expect(readPlatformHistory({ rpc }, actor, input)).rejects.toThrow('GROWTH_UNAVAILABLE');
   }
 });
-it('keeps plan dates in the review and never forwards internal session identifiers', async () => {
-  const preview = { ...key, previewHash: common.previewHash, plannedDate: '2027-01-12', originalTitle: '原题',
-    platform: 'x', form: 'article', reason: null };
-  const cmd = { ...key, confirmed: true as const, requestId: id(7), previewHash: common.previewHash };
-  const rpc = vi.fn().mockResolvedValueOnce({ data: { ...preview, legacySession: id(8) } })
-    .mockResolvedValueOnce({ data: { ...preview, reason: 'unknown' } })
-    .mockResolvedValueOnce({ data: { workItemId: key.workItemId } });
-  expect(await previewLegacyWork({ rpc }, actor, key)).toEqual(preview);
-  await expect(previewLegacyWork({ rpc }, actor, key)).rejects.toThrow('GROWTH_UNAVAILABLE');
-  await confirmLegacyWork({ rpc }, actor, cmd);
-  expect(rpc).toHaveBeenLastCalledWith('growth_map_direct', { a: actor, p: cmd });
-});
 it('reopens a deleted conversation without submitting text or creating a platform version', async () => {
   const payload = { ...key, requestId: id(3), manifestRevision: 2, deletedSessionId: id(9) };
   const input = { ...payload, scope: 'reopen', confirmed: true };
@@ -64,15 +52,4 @@ it('reopens a deleted conversation without submitting text or creating a platfor
   for (const patch of [{ confirmed: false }, { fields: { body: '重写' } }, { targetId: id(7) }, { previewHash: common.previewHash }]) {
     expect(workBasisCommand.safeParse({ ...input, ...patch }).success).toBe(false);
   }
-});
-it('recognizes another tab’s handoff only after verifying current work access', async () => {
-  const conflict = { error: { message: 'GROWTH_VERSION_CONFLICT' } };
-  const view = { version: 1, workItemId: key.workItemId, manifestRevision: 1, targets: [], sharedReview: null };
-  const rpc = vi.fn().mockResolvedValueOnce(conflict).mockResolvedValueOnce({ data: view })
-    .mockResolvedValueOnce(conflict).mockResolvedValueOnce({ data: { ...view, workItemId: id(9) } })
-    .mockResolvedValueOnce(conflict).mockResolvedValueOnce({ error: { message: 'GROWTH_NOT_FOUND' } });
-  expect(await previewLegacyWork({ rpc }, actor, key)).toEqual({ ...key, mapped: true });
-  expect(rpc).toHaveBeenNthCalledWith(2, 'growth_target_preparation', { a: actor, b: key.businessId, w: key.workItemId });
-  await expect(previewLegacyWork({ rpc }, actor, key)).rejects.toThrow('GROWTH_UNAVAILABLE');
-  await expect(previewLegacyWork({ rpc }, actor, key)).rejects.toThrow('GROWTH_NOT_FOUND');
 });

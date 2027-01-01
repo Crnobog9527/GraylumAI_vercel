@@ -104,7 +104,7 @@ function FirstScript({ businessId, workItemId, slotId, disabled, reload }: {
   }
 
   return <div className={s.note}>
-    <p>用模板模拟一版口播稿，仅用于练习。不会调用真实模型，不扣积分，也不会生成成片。</p>
+    <p>用模板生成一版口播稿，不扣积分，也不会生成成片。</p>
     <button type="button" disabled={disabled || pending || access.isFetching} onClick={create}>
       {pending ? '正在核对首稿…' : '生成模拟口播首稿'}
     </button>
@@ -304,7 +304,7 @@ function Editor({ open, facts, slot, readOnly: historyOnly, view, copy, topic, v
           summary={(simulatedScript ? '模拟脚本 · ' : '') + (draft.text || (script ? '自录视频 · 未附成片' : '还没有稿子'))}
           status={bodyUnavailable ? '缺少首稿' : draft.text !== latest.text ? '未保存' : latest.bodyVersion ? `第 ${latest.bodyVersion} 版` : '待保存'}>
           {slot.platforms.includes('youtube') && <p>YouTube · 自录视频 · 未附成片</p>}
-          {simulatedScript && <p className={s.note}>首稿来源 · 模拟脚本（模板练习，未附成片）</p>}
+          {simulatedScript && <p className={s.note}>模拟</p>}
           {bodyUnavailable && (locked || !slot.platforms.includes('youtube'))
             ? <p className={s.note}>还没有可追溯的口播首稿，无法改稿或模拟发布。{!locked && '可先保存标题和简介。'}</p>
             : bodyUnavailable ? <FirstScript businessId={facts.businessId} workItemId={workItemId} slotId={slot.id}
@@ -331,7 +331,7 @@ function Editor({ open, facts, slot, readOnly: historyOnly, view, copy, topic, v
             <p>{canContinue ? '稿件已保存，去排期核对版本。只做模拟发布，不扣积分。' : '先保存标题、简介和正文，再去排期预览。'}</p>}
         </Node>
         <Node mode={mode} number={7} done={!!reviewed} status={reviewed ? '已复盘' : ''} summary={publication ? '查看这条作品的复盘' : '发布后查看'}>
-          <p>{publication?.simulated ? '模拟复盘只用于练习，没有真实效果数据。' : '完成模拟发布后，在这里查看练习建议。'}</p>
+          <p>{publication?.simulated ? '模拟' : '发布后，在这里查看复盘建议。'}</p>
         </Node>
       </CanvasView>
       <WorkDock active={active} topic={topic} platform={PLATFORMS[platform].name} account={view.brand.name} script={script}
