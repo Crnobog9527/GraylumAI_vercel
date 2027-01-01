@@ -4,7 +4,7 @@ import { division, experiment, fork, jury, pillar, revision } from './samples/sc
 import { goal, replan } from './discussion';
 import { fields, suffixes } from './samples/fields';
 import { calendar } from './samples/calendar';
-import { adapt, profileField } from './fields';
+import { adapt, profileField, sampleAnswer } from './fields';
 import { sample } from './samples';
 
 const b=sample('上涨');
@@ -386,4 +386,40 @@ it('distinguishes topic wording, asking for advice and retaining the original',a
   expect((await angles.respond('先看切面，再说价格',angles.initial,[])).add?.[0].label).toBe('先看切面，再说价格');
   expect((await next.respond('开头先给成品，再说价格',[],[])).add?.[0].label).toBe('开头先给成品，再说价格');
   expect((await pillar(3).respond('不定期的客人探店',[],[])).add?.[0].label).toBe('不定期的客人探店');
+});
+
+it.each(['这个不要','这个不考虑','这次不想加','这个不用了','这个不想改','这项我先不选','这次不要了','过两天再看'])(
+  'never turns a contextual refusal into a suggestion: %s',async q=>{
+    for(const scene of [revision('示例'),pillar(3),chapter,angles,next]){
+      const result=await scene.respond(q,scene.initial,[scene.initial[0]]);
+      expect(result.rejected).toBe(true);
+      expect(result.add).toBeUndefined();
+    }
+  },
+);
+it.each(['选啥好','选啥','选错了','换成其他的','改成待定','这项改为待定','选好了','选一个吧','选择太多了','我的想法很乱','吸引不到人',
+  '给我看看数据','帮我想想','频率以后再说','形式先不定','主页这次先跳过','选第四个','改成别的','就用其他的','先别选拉新',
+  '就用拉新，算了','选拉新，选接单','选第一个吗','不要选第一个','就用接单，频率以后再说','第一个不行'])(
+  'leaves the current field alone on ambiguous or unrelated input: %s',q=>{
+    expect(['ask','unclear']).toContain(sampleAnswer(fields[0],q).kind);
+  },
+);
+it.each(['先不定','我还没想好','不确定','还没定','我再想想','用途先不定','这项先跳过，等看完数据再说'])(
+  'reopens the current field on deferral: %s',q=>expect(sampleAnswer(fields[0],q).kind).toBe('postpone'),
+);
+it.each([
+  ['就用新客转化','新客转化'],['选第一个','拉新'],['就用第一个','拉新'],['就用你推荐的','拉新'],['选第二个','接单'],['选第三个','沉淀老客'],
+  ['就用拉新吧','拉新'],['拉新吧','拉新'],['那就拉新','拉新'],['我要拉新','拉新'],['选接单吧','接单'],['用接单','接单'],
+  ['就用接单，别的以后再说','接单'],['就用拉新，别的以后再说','拉新'],['我选拉新','拉新'],['就用沉淀老客','沉淀老客'],
+])('resolves a choice to its displayed value: %s',(q,value)=>{
+  expect(sampleAnswer(fields[0],q)).toEqual({kind:'choose',value});
+});
+it('uses the field options and a complete custom answer, never a frequency objection',()=>{
+  expect(sampleAnswer(fields[3],'就用置顶报价视频，简介写预约方式')).toEqual({kind:'choose',value:'置顶报价视频，简介写预约方式'});
+  expect(sampleAnswer(fields[3],'定为置顶三条过程视频')).toEqual({kind:'choose',value:'置顶三条过程视频'});
+  expect(sampleAnswer(fields[3],'选第三个').kind).toBe('unclear');
+  expect(sampleAnswer(fields[2],'每周 5 条')).toEqual({kind:'choose',value:'每周 5 条'});
+  for(const q of ['每周 4 条太多了','每周 5 条太多了','改成每周 5 条太多了','每周 5 条做不到']){
+    expect(sampleAnswer(fields[2],q).kind).toBe('unclear');
+  }
 });

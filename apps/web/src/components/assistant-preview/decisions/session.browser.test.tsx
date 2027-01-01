@@ -280,3 +280,32 @@ it('keeps repeated deferrals open and reopens only the requested field',async()=
     expect(errors).toEqual([]);
   } finally {await close();}
 },25000);
+
+it('retains a chosen use on requests for help and deferrals for other fields',async()=>{
+  const {page,errors,close}=await openTab(browser,html,{width:1440});
+  const use=page.getByRole('button',{name:/^用途 ·/});
+  const box=page.getByLabel('给教练发消息');
+  const send=async(q:string)=>{
+    await box.fill(q);
+    await box.press('Enter');
+    await ui(page.getByRole('log')).toContainText(q);
+    await ui(page.getByText('正在回复…')).toHaveCount(0);
+  };
+  try {
+    await page.goto(ORIGIN);
+    await page.getByRole('button',{name:'平台适配',exact:true}).click();
+    await send('选第二个');
+    await ui(use).toContainText('用途 · 接单');
+    await use.click();
+    for(const q of ['帮我想想','给我看看数据','形式先不定','频率以后再说','选错了']){
+      await send(q);
+      await ui(use).toHaveAttribute('aria-pressed','true');
+      await ui(use).toContainText('用途 · 接单');
+      await ui(use).toContainText('你定的');
+    }
+    await send('就用接单，别的以后再说');
+    await ui(use).toContainText('用途 · 接单');
+    await ui(page.getByRole('button',{name:/^形式 ·/})).toHaveAttribute('aria-pressed','true');
+    expect(errors).toEqual([]);
+  } finally {await close();}
+},25000);
