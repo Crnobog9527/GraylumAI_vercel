@@ -32,7 +32,7 @@ export function planSlots(facts: Pick<GrowthSummary, 'slots'>, scope: PlatformSc
 
 export const slotName = (slot: Slot) => slot.title || slot.direction || '待定选题';
 
-// The router adds this capability only for the isolated, allowlisted local workspace.
+// The router adds this capability for eligible, allowlisted workspaces.
 export const liveReviewEnabled = (facts: GrowthSummary) => 'reviewAvailable' in facts && facts.reviewAvailable === true;
 
 export function latestLive(records: GrowthPublication[]) {

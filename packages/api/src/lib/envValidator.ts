@@ -188,8 +188,11 @@ const envSchema = z.object({
   CI: optionalString,
   NEXT_PUBLIC_TOPIC_PREVIEW: z.enum(['0', '1']).optional(),
   NEXT_PUBLIC_COACH_PREVIEW: z.enum(['0', '1']).optional(),
-  // Calendar drafts require both local test switches. Neither grants access on its own.
-  NEXT_PUBLIC_WORKSPACE_SCHEDULE_DRAFTS: z.enum(['0', '1']).optional(),
+  // These server flags also require an eligible workspace host.
+  WORKSPACE_PLATFORM_POSITION: z.enum(['0', '1']).optional(),
+  WORKSPACE_WORK_VERSIONS: z.enum(['0', '1']).optional(),
+  WORKSPACE_PLAN_CHANGES: z.enum(['0', '1']).optional(),
+  WORKSPACE_DAY_TASKS: z.enum(['0', '1']).optional(),
   WORKSPACE_SCHEDULE_DRAFTS: z.enum(['0', '1']).optional(),
   WORKSPACE_SCHEDULE_SIMULATION: z.enum(['0', '1']).optional(),
   SIM_KEEP_COMPILED: optionalString, // 仅模拟浏览器测试的开发服务器使用（apps/web/next.config.ts），生产不设置

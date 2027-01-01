@@ -2,6 +2,7 @@
 'use client';
 
 import { AccountReads, useDelayedRefresh } from '../account-reads';
+import { Plan } from '../plan-reads';
 import { DayContext } from '../goal-canvas/today';
 import { useContext, useRef, useState } from 'react';
 import type { StartPreview, WorkStart } from '@repo/api/src/shared/growth';
@@ -19,6 +20,7 @@ const fresh = { staleTime: 0, gcTime: 0, retry: false } as const;
 
 function useCanvasIO(businessId: string): CanvasIO {
   const tasks = useContext(DayContext);
+  const plan = useContext(Plan);
   const {growth:utils,client} = trpc.useUtils();
   const library = client?.library;
   const change = trpc.growth.changeCanvas.useMutation({ retry: false });
@@ -61,12 +63,12 @@ function useCanvasIO(businessId: string): CanvasIO {
     preview: input => utils.canvasPreview.fetch(input, fresh),
     save: input => save.mutateAsync(input),
     create: input => create.mutateAsync(input),
+    refreshDay: () => { if (plan?.canRefreshDay) void tasks?.update(); },
     change: async input => {
       const result = await change.mutateAsync(input);
       // The new work must also be listed if the user skips the shortcut and goes straight to the directory.
       if (input.op === 'derive') await utils.summary.invalidate({ businessId });
       if (input.op === 'target' || input.op === 'confirm') refreshResults();
-      else if (input.op === 'save' && input.action !== 'edit') void tasks?.update();
       return result;
     },
     resolve: input => resolve.mutateAsync(input),
@@ -175,7 +177,8 @@ export function PlatformWorkspace(props: Props) {
   const choose = (id: string) => open('works', 'work-' + id, 'all');
   if (slot.workItemId) {
     const fromWork = from && typeof from === 'object' && 'fromWork' in from && from.fromWork;
-    return <LoadCanvas focus={taskFocus(props)} day={slot.id.startsWith('work-') && !props.daySlot ? facts.today : slot.plannedOn}
+    return <LoadCanvas calendarReady={facts.calendarReady === true} focus={taskFocus(props)}
+      day={slot.id.startsWith('work-') && !props.daySlot ? facts.today : slot.plannedOn}
       io={io} workItemId={slot.workItemId} businessId={businessId} readOnly={!!readOnly}
       open={choose} back={() => fromWork ? workspaceHistory.back() : open('works')}/>;
   }
@@ -195,6 +198,7 @@ function taskFocus({ dayView, view, publicationId }: Props) {
 }
 
 type LoadProps = {
+  calendarReady: boolean;
   focus?: ReturnType<typeof taskFocus>; day: string; io: CanvasIO; businessId: string; workItemId: string; readOnly: boolean; back: () => void;
   open: (id: string) => void;
 };

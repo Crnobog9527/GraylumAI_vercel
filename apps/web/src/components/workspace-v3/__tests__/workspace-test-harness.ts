@@ -54,7 +54,7 @@ const STUBS: Record<string, string> = {
       style: { padding: '4px 8px', fontSize: 12 } }, '简');`,
 };
 
-export async function buildWorkspacePage(extraClient = "", realClientEntry?: string, scheduleDrafts = false, topicPreview = false,
+export async function buildWorkspacePage(extraClient = "", realClientEntry?: string, calendarReady?: boolean, topicPreview = false,
   overrides: Record<string, string> = {}, coachPreview = false): Promise<string> {
   const stubs = { ...STUBS, ...overrides };
   const require = createRequire(import.meta.url);
@@ -63,7 +63,6 @@ export async function buildWorkspacePage(extraClient = "", realClientEntry?: str
     configFile: false, logLevel: 'silent', define: {
       'process.env.NEXT_PUBLIC_COACH_PREVIEW': JSON.stringify(coachPreview ? '1' : '0'),
       'process.env.NEXT_PUBLIC_TOPIC_PREVIEW': JSON.stringify(topicPreview ? '1' : '0'),
-      'process.env.NEXT_PUBLIC_WORKSPACE_SCHEDULE_DRAFTS': JSON.stringify(scheduleDrafts ? '1' : '0'),
       'process.env.NODE_ENV': JSON.stringify('development'), 'process.env': '({})' },
     oxc: { jsx: { runtime: 'automatic' } }, css: { postcss: { plugins: [tailwind({ base: src })] } }, resolve: { alias: { '@': src } },
     plugins: [{ name: 'workspace-v3-fixture', enforce: 'pre', resolveId(id: string) {
@@ -73,7 +72,8 @@ export async function buildWorkspacePage(extraClient = "", realClientEntry?: str
       return key ? `\0stub:${key}` : undefined;
     }, load(id: string) {
       if (id === '\0stub:@/trpc/client') return STUBS['@/trpc/client'] + `
-        trpc.growth = { summary: { useQuery: ({businessId}) => ({ isFetchedAfterMount: true, data: {businessId, stage: null, today:'2026-12-26', asOf:'2026-12-26T06:00:00Z',
+        trpc.growth = { summary: { useQuery: ({businessId}) => ({ isFetchedAfterMount: true, data: {businessId,
+          ...${JSON.stringify({ calendarReady })}, stage: null, today:'2026-12-26', asOf:'2026-12-26T06:00:00Z',
           days:[], goals:[], slots:[], lessons:[], tries:[], publications:[], connections:[], undated:[], waiting:[] } }) } };
         // The published canvas mounts the goal form immediately. Writes still need explicit fixtures.
         trpc.growth.acceptGoals = trpc.growth.saveSlots = { useMutation: () => ({}) };

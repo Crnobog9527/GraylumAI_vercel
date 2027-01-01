@@ -340,7 +340,8 @@ function Editor({ open, facts, slot, readOnly: historyOnly, view, copy, topic, v
     </div>
     <footer className={c.footer}>
       <small>{progress}</small>
-      <DraftButton picker={calendar} businessId={facts.businessId} workItemId={workItemId} day={slot.plannedOn} readOnly={historyOnly} label="日历草案" />
+      <DraftButton ready={facts.calendarReady === true} picker={calendar} businessId={facts.businessId}
+        workItemId={workItemId} day={slot.plannedOn} readOnly={historyOnly} label="日历草案" />
       {storageIssue && <span role="alert">浏览器未能暂存草稿，请在离开前保存。</span>}
       {issue && <span role="alert">{issue}</span>}
       <small role="status">{saving ? '保存中…' : status}</small>

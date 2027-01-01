@@ -18,7 +18,6 @@ import { Review } from './review';
 import s from './delivery.module.css';
 import { DraftButton, DraftCard, DraftDialog, DraftWindow, draftHour, type DraftEvent } from '../schedule/calendar';
 import { simulationLabels } from '../schedule/simulation';
-import { calendarEnabled } from '../schedule/time';
 
 export function DeliveryCanvas(props: LoopPageProps) {
   const { facts, slotId, view, publicationId } = props;
@@ -98,6 +97,7 @@ function Schedule(props: LoopPageProps) {
   const { facts, slotId, open, view, scheduleDate } = props;
   const slots = planSlots(facts, view.platform);
   const directions = [...new Set(planSlots(facts, 'all').flatMap(row => row.direction ? [row.direction] : []))];
+  const calendarEnabled = facts.calendarReady === true;
   const [picked, pick] = useState(calendarEnabled && scheduleDate ? null : slotId);
   const [initialPlatform, setInitialPlatform] = useState<PlatformId>();
   const choose = (id: string, platform?: PlatformId) => {
@@ -129,7 +129,7 @@ function Schedule(props: LoopPageProps) {
         const card = saved ? null : grid.current?.querySelector<HTMLButtonElement>('[data-draft-target="' + CSS.escape(draft.targetId) + '"]');
         (card ?? picker.current)?.focus();
       }} />, document.body)}
-    <DraftWindow ready={facts.calendarReady} businessId={facts.businessId} days={dates} scope={view.platform}>{drafts => <>
+    <DraftWindow ready={calendarEnabled} businessId={facts.businessId} days={dates} scope={view.platform}>{drafts => <>
     {empty && !drafts.some(d => d.day === day) && <p role="status">{monthDay(day)}没有安排</p>}
     {!slots.length && !drafts.length && <div className={s.row}>
       <p>这个平台还没有发布计划。</p>
@@ -143,7 +143,8 @@ function Schedule(props: LoopPageProps) {
         <button className={s.arrow} type="button" aria-label={'下一' + period} onClick={() => setDay(shift(day, weekly, 1))}>
           <ChevronRight size={16} /></button>
         <button type="button" onClick={() => setDay(facts.today)}>今天</button>
-        <DraftButton picker={picker} businessId={facts.businessId} day={day} label={monthDay(day) + ' · 选作品'} readOnly={props.readOnly} />
+        <DraftButton ready={calendarEnabled} picker={picker} businessId={facts.businessId} day={day}
+          label={monthDay(day) + ' · 选作品'} readOnly={props.readOnly} />
         <div className={s.legend} aria-label="内容方向">
           {Array.from(new Set(slots.map(row => row.direction))).map(direction => {
             const color = directionColor(direction, directions);
@@ -175,7 +176,7 @@ function Schedule(props: LoopPageProps) {
           {dates.map(date => <div key={date} className={s.day} data-out={!weekly && date.slice(0, 7) !== day.slice(0, 7)}
             data-selected={date === scheduleDate} aria-current={date === facts.today ? 'date' : undefined}>
             {!weekly && <time dateTime={date}>{date.endsWith('-01') ? monthDay(date) : Number(date.slice(8))}</time>}
-            {calendarEnabled && hour === null && <DraftButton day={date} businessId={facts.businessId}
+            {calendarEnabled && hour === null && <DraftButton ready={calendarEnabled} day={date} businessId={facts.businessId}
               label={'＋ ' + monthDay(date)} readOnly={props.readOnly} />}
             {drafts.filter(d => d.day === date && draftHour(d.time, weekly) === hour).map(d =>
               <DraftCard key={d.publicationId ?? d.targetId} event={d} open={editDraft}

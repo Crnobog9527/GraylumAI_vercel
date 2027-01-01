@@ -38,7 +38,11 @@ export async function simulationAllowed(admin: SupabaseClient, actor: string) {
 }
 
 export function positionsOn(env: Record<string, string | undefined> = process.env) {
-  return env.WORKSPACE_PLATFORM_POSITION === '1' && firstLoopHost(env) === 'local';
+  return env.WORKSPACE_PLATFORM_POSITION === '1' && simulationAccountHost(env);
+}
+
+export function reviewOn(env: Record<string, string | undefined> = process.env) {
+  return firstLoopHost(env) === 'local' || positionsOn(env);
 }
 
 export function workVersionsOn(env: Record<string, string | undefined> = process.env) {
@@ -69,10 +73,8 @@ export function simulationAccountHost(env: Record<string, string | undefined> = 
     && env.V3_RUNTIME_STAGING_DATABASE_HOST === 'gvcpmcunmfrbxuwimxfa.supabase.co');
 }
 
-// Only positioning extends to the designated staging project. Voice, schedules and work versions stay local.
-export function platformAccess(env: Record<string, string | undefined> = process.env) {
-  return env.WORKSPACE_PLATFORM_POSITION === '1' && simulationAccountHost(env);
-}
+// Enrollment additionally requires the separate intake list.
+export const platformAccess = positionsOn;
 
 export async function intakeAllowed(admin: SupabaseClient, actor: string) {
   try {

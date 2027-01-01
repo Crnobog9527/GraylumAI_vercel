@@ -195,10 +195,6 @@ export {
 /** The build the browser's saved page data belongs to (next.config.ts sets it from the commit; `dev` locally and in CI). */
 export const cacheBuild = (): string => { try { return process.env.NEXT_PUBLIC_CACHE_BUILD ?? 'dev'; } catch { return 'dev'; } };
 
-export function calendarDraftsEnabled() {
-  return process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_WORKSPACE_SCHEDULE_DRAFTS === '1';
-}
-
 export function topicPreviewEnabled() {
   return process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_TOPIC_PREVIEW === '1';
 }

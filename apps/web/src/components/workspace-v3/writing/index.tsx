@@ -25,17 +25,11 @@ function Choose({ facts, view, slot, open, readOnly, brief }: Selection) {
   const [revision] = useState(slot.revision);
   const [issue, setIssue] = useState('');
   const [saving, setSaving] = useState(false);
-  const [receipt, setReceipt] = useState<{ workItemId: string; origin: string }>();
-  const plan = useContext(Plan)?.query;
+  const { query: plan, pendingStart, startReceipt: [receipt, setReceipt] } = useContext(Plan)!;
   const start = trpc.growth.startWork.useMutation();
   const utils = trpc.useUtils();
   const busy = useRef(false);
-  const mounted = useRef(false);
   const request = useRef<{ text: string; id: string } | null>(null);
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
   const linked = receipt && slot.state === 'taken' && slot.workItemId === receipt.workItemId;
   // Invalidation can resolve with a failed refetch. Wait for the plan (including a
   // read-only retry) to confirm this exact work before navigating.
@@ -64,12 +58,14 @@ function Choose({ facts, view, slot, open, readOnly, brief }: Selection) {
       const signature = JSON.stringify([text, platform, bindingId]);
       if (request.current?.text !== signature) request.current = { text: signature, id: crypto.randomUUID() };
       const origin = location.href;
+      const requestId = request.current.id;
+      pendingStart.current = requestId;
       const { workItemId } = await start.mutateAsync({
         businessId: facts.businessId, platform, slotId: slot.id, expectedRevision: revision,
-        requestId: request.current.id, title: text, ...(bindingId ? { bindingId } : {}),
+        requestId, title: text, ...(bindingId ? { bindingId } : {}),
       });
       // The canvas must not join a directory read that started before this work existed.
-      if (mounted.current && location.href === origin) {
+      if (pendingStart.current === requestId && location.href === origin) {
         setReceipt({ workItemId, origin });
         await utils.opc.library.cancel({ search: '', from: null, to: null });
       }
