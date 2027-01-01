@@ -365,6 +365,9 @@ importers:
       sax:
         specifier: 2.0.0
         version: 2.0.0
+      sharp:
+        specifier: 0.35.6
+        version: 0.35.6(@types/node@26.6.12)
       stripe:
         specifier: ^22.6.2
         version: 22.6.2(@types/node@26.6.12)

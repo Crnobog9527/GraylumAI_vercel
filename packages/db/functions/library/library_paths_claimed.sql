@@ -10,5 +10,9 @@ CREATE OR REPLACE FUNCTION public.library_paths_claimed(paths text[])
 AS $function$
  SELECT coalesce(array_agg(x.path),'{}'::text[]) FROM unnest(paths) x(path)
  WHERE cardinality(paths)<=100 AND EXISTS(SELECT 1 FROM library_upload_reservations
-  WHERE original_path=x.path OR text_path=x.path)
+  r JOIN library_documents d ON d.id=r.document_id AND d.actor_id=r.actor_id
+  WHERE r.original_path=x.path OR r.text_path=x.path OR
+   (r.image_parts IS NOT NULL AND d.status='uploading' AND NOT r.cleanup
+    AND r.original_path=regexp_replace(x.path,'/part-[1-4]$','/original')
+    AND x.path ~ '/part-[1-4]$'))
 $function$;
