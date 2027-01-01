@@ -21,9 +21,10 @@ import { fastSearchOnly, researchRuntimeTools } from '../research/researchRuntim
 import { frozenResearchConfig, RESEARCH_RESULT_RESERVE_BYTES, type FrozenResearchTurn } from '../research/researchTurn';
 import type { RuntimeTool } from '../agent/runner';
 import type { ConfigurationRows } from '../settings/settingsRows';
+import { BENCHMARK_BATCH as BATCH } from '../resume';
 import { TurnStop } from '../call';
 import { acquireSlot, type CounterStore } from '../limiter';
-import { turnResearchStore, type PreparedResearch } from './benchmarkStore';
+import { deliveringResearch, operationsOnly, turnResearchStore, type PreparedResearch } from './benchmarkStore';
 import { openToolRow, ToolLimitReached, type ToolRow } from './meter';
 import { MAX_TOOL_DEFINITIONS, paidToolBounds, PRODUCTION } from './plan';
 import { MIN_SUPPLIER_MS, SUPPLIER_SLOT_WAIT_MS, VENDOR_CONCURRENCY } from './suppliers';
@@ -42,7 +43,7 @@ const FREE: readonly string[] = ['propose_keywords', 'propose_more_candidates'];
 /** A finished round is not searched again (its lookups were paid for): the model is pointed at its card instead. */
 const ROUND_FINISHED = toolEnvelope({ status: 'ok', reason: 'ROUND_ALREADY_COMPLETED',
   nextStep: '这一轮已经搜完，候选卡已经给过用户。请用户在卡上确认；要更多候选用 propose_more_candidates，要换方向就提新的关键词。' });
-const BATCH = 5, LOOKUP_MS = 30_000;
+const LOOKUP_MS = 30_000;
 /** Rows of the one paid tool call: the largest configurable allowance (RUN_MAX_CALLS - 3 = 29) in batches. */
 export const BENCHMARK_ROWS = 6;
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -73,7 +74,11 @@ export const mentorResearchBounds = (research: MentorResearch, modelMultiplier: 
 const highestMultiplier = (policies: readonly ToolCallPolicy[]) =>
   policies.reduce((max, p) => decimal(p.multiplier) > decimal(max) ? p.multiplier : max, policies[0]!.multiplier);
 
-export type BenchmarkToolsInput = { research: MentorResearch; prepared: PreparedResearch; refreshId?: string; deps?: BenchmarkDeps; admin: SupabaseClient;
+type Journal = NonNullable<ReturnType<ReturnType<typeof turnResearchStore>['journal']>>;
+type Checkpoint = Journal & { spent?: number; ceiling?: number; completedTool?: { name: string; output: string } };
+
+export type BenchmarkToolsInput = { manualContinuation?: boolean; executionId?: string; paused?: unknown;
+  research: MentorResearch; prepared: PreparedResearch; refreshId?: string; deps?: BenchmarkDeps; admin: SupabaseClient;
   slots: CounterStore; calls: ToolCallDeps; actorId: string; sessionId: string; requestId: string; text: string; deadline: number;
   emit: (event: ResearchTurnEvent) => void;
   /** The user declined profile links in this conversation (mentorInput.ts profileLinksDeclined). */
@@ -88,15 +93,27 @@ const REAL_VENDORS: VendorCalls = { tikhub: callTikhub, parallel: callParallel, 
 
 export function turnBenchmarkTools(input: BenchmarkToolsInput) {
   const { research: { research, tools: names, policies } } = input;
+  // Only the authenticated server pause envelope supplies this checkpoint. Replay ids stay
+  // stable, but the SQL continuation marker must name this turn, not the one closed as resumed.
+  const prior = (input.paused as { research?: Checkpoint } | undefined)?.research;
+  const executionId = input.executionId ?? input.requestId;
+  let ceiling = Math.min(research.subcalls, prior?.ceiling ?? research.subcalls);
+  let spent = prior?.spent ?? prior?.operations.filter(o => o.result?.outcome !== 'not_sent').length ?? 0;
+  let completedTool = prior?.completedTool;
   const scope = { userId: input.actorId, sessionId: input.sessionId, executionId: input.requestId };
   const turnStore = turnResearchStore({ actorId: input.actorId, sessionId: input.sessionId, requestId: input.requestId, text: input.text,
+    async readPrior(id) {
+      const index = input.prepared.priorOperations;
+      if (!index) throw new Error('RESEARCH_STATE_UNAVAILABLE');
+      return index[id] ?? null;
+    },
     prepared: input.prepared, ...(input.refreshId ? { refreshId: input.refreshId } : {}) });
   const { store } = turnStore;
   const left = () => input.deadline - Date.now();
   const multiplier = highestMultiplier(policies);
   const [rowUpper] = paidToolBounds(policies, BENCHMARK_ROWS, BATCH * BENCHMARK_ROWS, multiplier);
   let row: ToolRow | undefined, rows = 0, active = { name: '', args: '' }, vendor: ResearchVendor = 'tikhub';
-  let release: (() => Promise<void>) | undefined, reported = 0;
+  let release: (() => Promise<void>) | undefined, reported = turnStore.operations().length;
   // Each receipt keeps the operations settled since the last one.
   const settle = async () => {
     if (!row) return;
@@ -113,6 +130,7 @@ export function turnBenchmarkTools(input: BenchmarkToolsInput) {
   const readKey = input.deps?.readKey ?? platformSecretReader(input.admin);
   const keys = new Map<ResearchVendor, Promise<string | null>>();
   const subcall: SubcallContext = {
+    onSupplierDispatch: () => { spent++; },
     policies, evidence: store.evidence(), phase: research.phase, vendors,
     secrets: name => { const key = keys.get(name) ?? readKey(name); keys.set(name, key); return key; },
     // The in-flight slot below is the supplier limit of this path (suppliers.ts).
@@ -135,7 +153,7 @@ export function turnBenchmarkTools(input: BenchmarkToolsInput) {
     timeoutMs: () => Math.min(DEFAULT_TIMEOUT_MS, Math.floor(left())),
     // A supplier slot, taken last: with none (or no time) nothing is sent and the subcall is free.
     beforeSend: async () => {
-      if (left() < MIN_SUPPLIER_MS) return false;
+      if (spent >= ceiling || left() < MIN_SUPPLIER_MS) return false;
       try { release = await acquireSlot(input.slots, `vendor:${vendor}`, { limit: VENDOR_CONCURRENCY[vendor], waitMs: SUPPLIER_SLOT_WAIT_MS }); }
       catch { return false; }
       return true;
@@ -147,13 +165,15 @@ export function turnBenchmarkTools(input: BenchmarkToolsInput) {
     },
   };
   const profileCache = sharedProfileCache();
-  const ctx: ResearchToolContext = { scope, executionId: input.requestId, config: frozenResearchConfig(research), store, subcall,
+  const ctx: ResearchToolContext = { manualContinuation: !!input.manualContinuation,
+    scope, executionId: input.requestId, config: frozenResearchConfig(research), store, subcall,
     emit: event => { if (event.type === 'research_call') vendor = event.dataKind === 'web_search' ? 'parallel'
       : event.dataKind === 'web_fetch' ? 'firecrawl' : 'tikhub'; input.emit(event); },
     now: () => new Date(), lookupTime: () => left() >= MIN_SUPPLIER_MS + LOOKUP_MS, ...(profileCache ? { profileCache } : {}),
     ...(input.linksDeclined ? { linksDeclined: true } : {}) };
   let used = false;
-  const runtime = researchRuntimeTools(ctx, names, { roundEvidence: turnStore.roundEvidence });
+  const runtime = researchRuntimeTools(ctx, names, { roundEvidence: turnStore.roundEvidence,
+    usedSubcalls: async () => research.subcalls - ceiling + spent });
   const tools: RuntimeTool[] = runtime.map(tool => ({ ...tool, async execute(args, callId) {
     if (used) return toolEnvelope({ status: 'budget_exhausted', reason: 'REPLY_CALL_LIMIT' });
     used = true;
@@ -163,9 +183,22 @@ export function turnBenchmarkTools(input: BenchmarkToolsInput) {
     try {
       if (tool.name === 'benchmark_discover' && turnStore.finishedRound(args)) return ROUND_FINISHED;
       if (FREE.includes(tool.name)) return await tool.execute(args, callId);
-      await input.callGate(research.subcalls);
+      if (completedTool?.name === tool.name) {
+        for (const d of prior?.discoveries ?? []) {
+          if (d.state === 'running' && d.cursor.continueFrom) input.emit({ type: 'research_continue', discoveryId: d.id });
+        }
+        return completedTool.output;
+      }
+      // A deployment can set a lower discovery cap. Keep it across every top-up, too.
+      if (tool.name === 'benchmark_discover') ceiling = Math.min(ceiling, research.discoverSubcalls);
+      const left = Math.max(0, ceiling - spent);
+      if (left) await input.callGate(left);
       active = { name: tool.name, args: JSON.stringify({ name: tool.name, args }) };
-      try { return await tool.execute(args, callId); }
+      try {
+        const output = await tool.execute(args, callId);
+        completedTool = { name: tool.name, output };
+        return output;
+      }
       finally { await settle(); }
     } catch (error) {
       if (error instanceof TurnStop) { input.onStop(error); throw error; }
@@ -173,5 +206,13 @@ export function turnBenchmarkTools(input: BenchmarkToolsInput) {
       return toolEnvelope({ status: 'unavailable', reason: 'RESEARCH_STATE_UNAVAILABLE' });
     }
   } }));
-  return { tools, journal: turnStore.journal };
+  const journal = () => {
+    const saved = prior?.completedTool ? prior : turnStore.journal();
+    if (!saved) return;
+    return deliveringResearch(saved, executionId);
+  };
+  return { tools, journal, undelivered: () => operationsOnly(journal()), checkpoint: () => {
+    const made = journal();
+    return made && { ...made, spent, ceiling, completedTool };
+  } };
 }

@@ -252,17 +252,18 @@ export function keywordCardHeld(input: { host: HostTurnContext; history: readonl
 /** The saved option, never a model's alternative. Later corrections follow normal capture protection.
  * Keep malformed output invalid so the close can report the failed organizer. */
 export function coachNotes(output: unknown, stepId: string,
-  answer?: { card: QuestionCard; optionIndex?: number }) {
+  answer?: { card: QuestionCard; optionIndex?: number }, upstream: string[] = []) {
+  const allowed = new Set([stepId, ...upstream]);
   if (!output || typeof output !== 'object' || !('patches' in output) || !Array.isArray(output.patches)) return output;
   const platform = FIXED_QUESTIONS.find(q => q.id === 'platform')!;
   const selection = answer && answer.optionIndex !== undefined && Object.values(platform.question).includes(answer.card.question)
     ? answer.card.options[answer.optionIndex] : undefined;
-  const patches = output.patches.filter(p => p?.stepId === stepId && (p.fieldId !== 'platforms' || !selection));
+  const patches = output.patches.filter(p => allowed.has(p?.stepId) && (p.stepId !== stepId || p.fieldId !== 'platforms' || !selection));
   if (selection && coachPlatforms.includes(selection)) {
     patches.push({ stepId, fieldId: 'platforms', value: selection, status: 'provisional', nature: 'decision', basis: 'user_statement' });
   }
   const withdrawals = 'withdrawals' in output && Array.isArray(output.withdrawals)
-    ? { withdrawals: output.withdrawals.filter(w => w?.stepId === stepId && (!selection || w.fieldId !== 'platforms')) } : {};
+    ? { withdrawals: output.withdrawals.filter(w => allowed.has(w?.stepId) && (w.stepId !== stepId || !selection || w.fieldId !== 'platforms')) } : {};
   return { ...output, patches, ...withdrawals };
 }
 

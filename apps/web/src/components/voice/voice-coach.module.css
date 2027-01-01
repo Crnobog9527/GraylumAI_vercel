@@ -1,0 +1,13 @@
+/* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
+.split { display:grid; grid-template-columns:minmax(0,1fr) clamp(320px,32%,380px); gap:12px; color:#292929; min-width:0 }
+.sheet { min-width:0; background:white; border:1px solid #e5e5e5; border-radius:16px; padding:18px; font-size:14px; line-height:1.65; overflow-wrap:anywhere }
+.sheet h3 { font-weight:600; margin-bottom:12px }
+.sheet small { margin-left:6px; font-size:12px; font-weight:400; color:#74716b }
+.sheet dl > div { display:grid; grid-template-columns:30% minmax(0,1fr); border-top:1px solid #eee; padding:12px 0 }
+.sheet dt,.sheet del { color:#716f69; font-size:13px }
+.sheet ins { display:block; text-decoration:none; background:#f4f4f3; border-radius:6px; padding:1px 4px }
+.sheet dd button { font-size:12px; margin-left:12px; text-decoration:underline; cursor:pointer }
+.sheet fieldset { padding:12px; background:#fcf9ee; border:1px solid #e8dec4; border-radius:9px; font-size:13px }
+.sheet p { margin-bottom:7px }
+.split > aside { height:clamp(500px,62vh,720px); position:sticky; top:0 }
+@media(max-width:800px){.split{grid-template-columns:minmax(0,1fr)}}

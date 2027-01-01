@@ -187,6 +187,7 @@ const envSchema = z.object({
   // 平台注入和测试专用
   CI: optionalString,
   NEXT_PUBLIC_TOPIC_PREVIEW: z.enum(['0', '1']).optional(),
+  NEXT_PUBLIC_COACH_PREVIEW: z.enum(['0', '1']).optional(),
   // Calendar drafts require both local test switches. Neither grants access on its own.
   NEXT_PUBLIC_WORKSPACE_SCHEDULE_DRAFTS: z.enum(['0', '1']).optional(),
   WORKSPACE_SCHEDULE_DRAFTS: z.enum(['0', '1']).optional(),

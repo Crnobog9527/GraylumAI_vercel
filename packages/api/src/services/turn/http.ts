@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { admitCoach, coachScope, reservedCoach } from '../coachAccess';
+import { admitCoachReport, type AdmittedCoach, admitCoach, coachScope, reservedCoach } from '../coachAccess';
 import { chatImagesField } from './provider/imageInput';
 import { z } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -11,7 +11,8 @@ import { runCompareTurn } from './compare';
 import { codeOf, juryTurn } from './jury';
 import { reportTurnRequest, runReportTurn } from './report';
 import { runMentorTurn } from './mentor';
-import { runResumedTurn } from './resumeTurn';
+import { finishChangedCoach, finishRequest, resumeScope } from './coachPause';
+import { coachResume, runResumedTurn } from './resumeTurn';
 import { mentorAnswer } from './mentorInput';
 import { planTurnRequest, runPlanTurn } from './plan';
 import { storable } from './storableText';
@@ -49,8 +50,9 @@ export const turnRequest = z.discriminatedUnion('kind', [
   // CONTENT-CONVERSATION-2: the minutes of this conversation ("整理纪要" / "整理本选题"); a button press or the chat's request.
   z.object({ kind: z.literal('minutes'), ...common }).strict(),
   // V2-10: continue a turn paused for credits. What the user asked was saved at the pause, so any device can send this.
-  z.object({ kind: z.literal('resume'), ...common, resumeOf: z.number().int().positive() }).strict(),
-  reportTurnRequest,
+  z.object({ kind: z.literal('resume'), ...common, resumeOf: z.number().int().positive(), coach: resumeScope.optional() }).strict(),
+  finishRequest,
+  reportTurnRequest.extend({ coach: coachScope.optional() }),
   planTurnRequest,
   // V2-7b: as the old compare request. Everything else is read and checked on the server (compare.ts).
   z.object({ kind: z.literal('compare'), ...common, question: z.string().trim().min(1).max(20_000),
@@ -128,8 +130,24 @@ async function answerTurn(request: Request, deps: TurnHttpDeps, input: z.infer<t
   if (limited) return json(429, 'TURN_RATE_LIMITED');
   const pilot = await swallow('coach_config_failed', reservedCoach(deps.chat.admin, actorId), false as const);
   if (pilot === false) return json(503, 'TURN_CONFIGURATION');
-  let coach: z.infer<typeof coachScope> | null = null;
-  if (pilot || (input.kind === 'mentor' && input.coach)) {
+  if (input.kind === 'finishChangedCoach') {
+    const ended = pilot?.enabled && await swallow('coach_finish_denied',
+      finishChangedCoach(deps.chat.admin, deps.userClient(request), actorId, input), false);
+    return ended ? Response.json({ ok: true }) : json(403, 'TURN_MENTOR_DENIED');
+  }
+  if (input.kind === 'resume' && (pilot || input.coach)) {
+    if (!pilot?.enabled || !input.coach) return json(403, 'TURN_MENTOR_DENIED');
+    const resumed = await swallow('coach_resume_denied',
+      coachResume(deps.chat, deps.userClient(request), actorId, { ...input, coach: input.coach }), null);
+    if (!resumed) return json(403, 'TURN_MENTOR_DENIED');
+    return stream(emit => runMentorTurn(deps.chat, resumed, emit));
+  }
+  let coach: AdmittedCoach | null = null;
+  if (input.kind === 'report' && (pilot || input.coach)) {
+    if (!pilot?.enabled || !input.coach || !await swallow('coach_report_denied',
+      admitCoachReport(deps.chat.admin, deps.userClient(request), actorId, input), false))
+      return json(403, 'TURN_MENTOR_DENIED');
+  } else if (pilot || (input.kind === 'mentor' && input.coach)) {
     if (!pilot?.enabled || input.kind !== 'mentor' || !input.coach || input.images || input.researchRefreshId
       || input.continueOf || !input.organizeAfter)
       return json(403, 'TURN_MENTOR_DENIED');

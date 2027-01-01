@@ -16,6 +16,8 @@
 .panel button:disabled { cursor: default; opacity: .5; }
 .update, .mine { padding: 10px 12px; background: #f8f4eb; border-radius: 12px; }
 .update, .status, .editor [role=alert] { color: #734e13; font-size: 13px; }
+.editor button { scroll-margin-block: 4px; }
+.editor small[role=alert] { font-size: 12px; }
 .status:empty { display: none; }
 .log { max-height: max(130px, calc(78dvh - 321px)); overflow: auto; padding-right: 4px; }
 .mine { width: fit-content; margin-left: auto !important; max-width: 92%; border-bottom-right-radius: 3px; }
@@ -28,3 +30,10 @@
   .panel button, .links summary { min-height: 42px; }
   .log { max-height: 44dvh; }
 }
+.research { min-width: 0; overflow-x: auto; overflow-wrap: anywhere; padding-block: 12px; }
+.research > p { font-size: 13px; color: #656565; margin-block: 6px; }
+.panel.choiceActions { gap: 5px; font-size: 13px; }
+.choiceActions, .choiceActions .status { scroll-margin-block: 6px; }
+.panel.choiceActions p { padding-block: 0; }
+.readNotice { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 10px; background: #f8f4eb; line-height: 1.4; }
+.readNotice button { flex: none; background: #fff; border: 1px solid #cbb690; border-radius: 8px; padding: 0 8px; }

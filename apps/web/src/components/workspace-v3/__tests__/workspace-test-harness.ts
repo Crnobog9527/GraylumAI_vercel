@@ -55,12 +55,13 @@ const STUBS: Record<string, string> = {
 };
 
 export async function buildWorkspacePage(extraClient = "", realClientEntry?: string, scheduleDrafts = false, topicPreview = false,
-  overrides: Record<string, string> = {}): Promise<string> {
+  overrides: Record<string, string> = {}, coachPreview = false): Promise<string> {
   const stubs = { ...STUBS, ...overrides };
   const require = createRequire(import.meta.url);
   const { build } = await import(pathToFileURL(createRequire(require.resolve('vitest/package.json')).resolve('vite')).href);
   const bundle = await build({
     configFile: false, logLevel: 'silent', define: {
+      'process.env.NEXT_PUBLIC_COACH_PREVIEW': JSON.stringify(coachPreview ? '1' : '0'),
       'process.env.NEXT_PUBLIC_TOPIC_PREVIEW': JSON.stringify(topicPreview ? '1' : '0'),
       'process.env.NEXT_PUBLIC_WORKSPACE_SCHEDULE_DRAFTS': JSON.stringify(scheduleDrafts ? '1' : '0'),
       'process.env.NODE_ENV': JSON.stringify('development'), 'process.env': '({})' },

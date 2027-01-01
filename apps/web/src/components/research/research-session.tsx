@@ -1,7 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isUnauthorizedError } from "@/lib/auth-recovery";
 import { trpc } from "@/trpc/client";
 import { BenchmarkTable } from "./benchmark-table";
 import { CandidateCardView } from "./candidate-card";
@@ -67,12 +68,21 @@ export function useResearchCalls(sessionId: string | null | undefined) {
   return { observe, of, continuation, panel: { continuation, autoContinue } };
 }
 
+// All observers of these two queries must agree when the host provides manual recovery.
+export const coachChoiceRetry = {
+  retry: (count: number, error: unknown) => count < 1 && !isUnauthorizedError(error),
+  retryDelay: 180,
+};
+const choiceReadOptions = (manual?: boolean) => ({ staleTime: 30_000, ...(manual && coachChoiceRetry) });
+
 /**
  * The session's selection cards in the conversation (plan §1.6), oldest first: confirmed ones as a read-only echo,
  * open ones to answer. Each card is confirmed once through `research.confirmCard`; `onConfirmed` then lets the
  * page continue the conversation. Renders nothing while the session has no cards.
  */
-export function ResearchSessionCards({ sessionId, disabled, onConfirmed }: {
+export function ResearchSessionCards({ sessionId, disabled, onConfirmed, handlesReadError, afterCard }: {
+  afterCard?: { id: string; content: ReactNode };
+  handlesReadError?: boolean;
   sessionId: string;
   /**
    * The conversation cannot take an answer right now: a reply is running, the draft is read-only, or another step
@@ -82,11 +92,11 @@ export function ResearchSessionCards({ sessionId, disabled, onConfirmed }: {
   onConfirmed?: (confirmation: CardConfirmation) => void;
 }) {
   const utils = trpc.useUtils();
-  const cards = trpc.research.cards.useQuery({ sessionId }, { staleTime: 30_000 });
+  const cards = trpc.research.cards.useQuery({ sessionId }, choiceReadOptions(handlesReadError));
   const confirm = trpc.research.confirmCard.useMutation();
   const rows = toSessionCards((cards.data?.items ?? []) as StoredCard[]);
   if (rows.length === 0) {
-    return cards.error ? <p role="alert" className={styles.problem}>选择卡没有读到，请刷新页面再试。</p> : null;
+    return cards.error && !handlesReadError ? <p role="alert" className={styles.problem}>选择卡没有读到，请刷新页面再试。</p> : null;
   }
   const submit = async (cardId: string, submission: KeywordSubmission | CandidateSubmission) => {
     const confirmation = await confirm.mutateAsync({ cardId, ...submission }) as CardConfirmation;
@@ -96,11 +106,14 @@ export function ResearchSessionCards({ sessionId, disabled, onConfirmed }: {
   };
   return (
     <div aria-label="研究选择卡" className="space-y-3">
-      {rows.map(({ card, confirmation }) => card.kind === "keywords"
-        ? <KeywordCardView key={card.cardId} card={card} confirmation={confirmation} disabled={Boolean(disabled)} busy={disabled === "busy"}
-          onConfirm={submission => submit(card.cardId, submission)}/>
-        : <CandidateCardView key={card.cardId} card={card} confirmation={confirmation} disabled={Boolean(disabled)} busy={disabled === "busy"}
-          onConfirm={submission => submit(card.cardId, submission)}/>)}
+      {rows.map(({ card, confirmation }) => <Fragment key={card.cardId}>
+        {card.kind === "keywords"
+          ? <KeywordCardView card={card} confirmation={confirmation} disabled={Boolean(disabled)} busy={disabled === "busy"}
+            onConfirm={submission => submit(card.cardId, submission)}/>
+          : <CandidateCardView card={card} confirmation={confirmation} disabled={Boolean(disabled)} busy={disabled === "busy"}
+            onConfirm={submission => submit(card.cardId, submission)}/>}
+        {afterCard?.id === card.cardId && afterCard.content}
+      </Fragment>)}
     </div>
   );
 }
@@ -109,7 +122,10 @@ export function ResearchSessionCards({ sessionId, disabled, onConfirmed }: {
  * This session's benchmark table (plan §1.4) under the conversation, from `research.benchmarks`; nothing until the
  * first account is fetched. Says how many qualified benchmarks the positioning report still needs.
  */
-export function ResearchSessionBenchmarks({ sessionId, disabled = false, onRefresh }: {
+export function ResearchSessionBenchmarks({ sessionId, disabled = false, onRefresh, note, interactiveSources, handlesReadError }: {
+  handlesReadError?: boolean;
+  interactiveSources?: boolean;
+  note?: string;
   sessionId: string;
   /** The conversation cannot take a message now (a reply is running, another step is shown). */
   disabled?: boolean;
@@ -129,12 +145,12 @@ export function ResearchSessionBenchmarks({ sessionId, disabled = false, onRefre
     const timer = setTimeout(() => setLock("idle"), REFRESH_LOCK_MS);
     return () => clearTimeout(timer);
   }, [lock, disabled]);
-  const shortfall = trpc.research.shortfall.useQuery({ sessionId }, { staleTime: 30_000 });
+  const shortfall = trpc.research.shortfall.useQuery({ sessionId }, choiceReadOptions(handlesReadError));
   const { rows, fetchedAt } = toBenchmarkRows((table.data?.items ?? []) as StoredBenchmark[]);
   if (rows.length === 0) return table.error ? <p role="alert" className={styles.problem}>对标表没有读到，请刷新页面再试。</p> : null;
   const qualified = rows.filter(row => row.qualified).length;
   return (
-    <BenchmarkTable rows={rows} fetchedAt={fetchedAt} refreshDisabled={disabled || lock !== "idle"}
+    <BenchmarkTable interactiveSources={interactiveSources} note={note} rows={rows} fetchedAt={fetchedAt} refreshDisabled={disabled || lock !== "idle"}
       onRefresh={onRefresh && (async row => {
         if (lock !== "idle") throw new Error("RESEARCH_REFRESH_BUSY");
         setLock("creating");
@@ -160,22 +176,29 @@ export function ResearchSessionBenchmarks({ sessionId, disabled = false, onRefre
  * The shortfall choice card (0320), once the host offered it. The choice is stored once; `onChosen` then lets the
  * page tell the coach what the user picked.
  */
-export function ResearchShortfallCard({ sessionId, disabled, onChosen }: {
+export function ResearchShortfallCard({ sessionId, disabled, onChosen, onStored, handlesReadError }: {
+  handlesReadError?: boolean;
   sessionId: string;
   disabled: boolean;
-  onChosen?: (choice: ShortfallChoice, qualified: number) => void;
+  onStored?: (id: string) => void;
+  onChosen?: (choice: ShortfallChoice, qualified: number, id: string) => void;
 }) {
   const utils = trpc.useUtils();
-  const shortfall = trpc.research.shortfall.useQuery({ sessionId }, { staleTime: 30_000 });
+  const shortfall = trpc.research.shortfall.useQuery({ sessionId }, choiceReadOptions(handlesReadError));
   const choose = trpc.research.chooseShortfall.useMutation();
   const card = shortfall.data?.card as ShortfallCard | null | undefined;
   if (!card) return null;
+  // Echo the receipt while the coach verifies the read. Never offer the same confirmation twice.
+  const receipt = onStored && choose.data?.confirmationId && choose.data.cardId === card.cardId
+    && (shortfall.isFetching || shortfall.isPaused || shortfall.isError) ? choose.data : null;
   return (
-    <ShortfallCardView card={card} disabled={disabled} onChoose={async choice => {
+    <ShortfallCardView card={receipt ?? card} disabled={disabled} onChoose={async choice => {
       const saved = await choose.mutateAsync({ cardId: card.cardId, choice });
+      // Record the receipt before a slow refetch can overtake a newer confirmation.
+      if (saved.confirmationId) onStored?.(saved.confirmationId);
       await utils.research.shortfall.invalidate({ sessionId });
       await utils.runtime.reportPreflight.invalidate({ sessionId });
-      onChosen?.(choice, saved.chosenQualified ?? card.offeredQualified);
+      onChosen?.(choice, saved.chosenQualified ?? card.offeredQualified, saved.confirmationId ?? card.cardId);
     }}/>
   );
 }
@@ -189,11 +212,13 @@ export const SETTLE_REREAD_MS = [1500, 4000, 9000] as const;
  * `onSend` sends one mentor message on the page's behalf: after a card is confirmed, and for a refresh (with the
  * one-time grant the host issued).
  */
-export function ResearchSessionPanel({ settledTurns, onSend, continuation = null, autoContinue, tablePlaced, ...props }:
+export function ResearchSessionPanel({ settledTurns, onSend, continuation = null, autoContinue, tablePlaced, onShortfallStored, ...props }:
   Omit<Parameters<typeof ResearchSessionCards>[0], "onConfirmed"> & {
   tablePlaced?: boolean;
+  /** Manual send: keep the receipt immediately instead of sending after the refresh. */
+  onShortfallStored?: (id: string) => void;
   settledTurns: number;
-  onSend: (text: string, researchRefreshId?: string) => void | Promise<void>;
+  onSend: (text: string, researchRefreshId?: string, confirmationId?: string, cardId?: string) => void | Promise<void>;
   /** The host's latest "the discovery round goes on" signal (`useResearchCalls().continuation`). */
   continuation?: ResearchContinuation | null;
   /** The page-level record of what was sent on the user's behalf (`useResearchCalls().panel.autoContinue`). */
@@ -269,9 +294,14 @@ export function ResearchSessionPanel({ settledTurns, onSend, continuation = null
       {decision === "limit"
         ? <p className={styles.hint}>已经自动接着搜了 {AUTO_CONTINUE_LIMIT} 次，回复"继续"可以接着搜完这一轮。</p>
         : batch > 0 && Boolean(props.disabled) && <p className={styles.hint} role="status">正在扩大搜索，第 {batch + 1} 批…已经查过的不会重复收费。</p>}
-      <ResearchSessionCards {...props} onConfirmed={confirmation => void onSend(researchConfirmedInput(confirmation))}/>
-      <ResearchShortfallCard sessionId={sessionId} disabled={Boolean(props.disabled)}
-        onChosen={(choice, qualified) => void onSend(shortfallChoiceInput(choice, qualified))}/>
+      <ResearchSessionCards {...props} onConfirmed={confirmation => {
+        void onSend(researchConfirmedInput(confirmation), undefined, confirmation.confirmationId, confirmation.cardId);
+      }}/>
+      <ResearchShortfallCard sessionId={sessionId} handlesReadError={props.handlesReadError} disabled={Boolean(props.disabled)}
+        onStored={onShortfallStored}
+        onChosen={onShortfallStored ? undefined : (choice, qualified, id) => {
+          void onSend(shortfallChoiceInput(choice, qualified), undefined, id);
+        }}/>
       {!tablePlaced && <ResearchSessionBenchmarks sessionId={sessionId} disabled={Boolean(props.disabled)}
         onRefresh={async grant => void onSend(researchRefreshInput(grant.platform, grant.account), grant.refreshId)}/>}
     </>

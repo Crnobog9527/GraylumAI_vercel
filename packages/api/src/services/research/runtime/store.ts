@@ -46,6 +46,8 @@ export interface RuntimeResearchStore {
   authorization: AuthorizationStore;
   evidence: (discoveryId?: string) => EvidencePort;
   cancelUnsentPlan: (id: string) => Promise<void>;
+  /** Only a consumed result, never a probe to calculate the remaining budget. */
+  reuseOperation?: (id: string) => void;
   readOperation: (id: string) => Promise<RuntimeOperation | null>;
   readPlan: (id: string) => Promise<RuntimePlan | null>;
   readCard: (id: string) => Promise<SelectionCard | null>;
