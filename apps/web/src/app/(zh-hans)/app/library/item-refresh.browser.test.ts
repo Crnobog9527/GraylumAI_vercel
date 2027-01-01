@@ -81,6 +81,36 @@ beforeAll(async () => {
 },60000);
 afterAll(async()=>{await browser?.close();});
 
+it('explains a save started offline and sends the frozen request only on manual recovery', async () => {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(3500);
+  try {
+    await page.route('**/*', route => route.fulfill({ contentType:'text/html', body:'<div id="root"></div>' }));
+    await page.goto('https://library.test/app/library');
+    await page.addScriptTag({ content:code });
+    const click = (name:string) => page.getByRole('button',{ name, exact:true }).click();
+    await page.locator('#item-a button').first().click();
+    await click('编辑稿件');
+    await page.getByRole('button',{ name:/选题方向/ }).click();
+    const field = page.getByLabel('方向名称',{ exact:true });
+    await field.fill('离线修改');
+    await page.context().setOffline(true);
+    await page.waitForFunction(() => !navigator.onLine);
+    await click('保存选题方向');
+    await ui(page.getByRole('alert')).toContainText('还不确定有没有保存成功',{ timeout:1200 });
+    await ui(field).toHaveValue('离线修改');
+    const frozen = await page.evaluate(() => JSON.parse(localStorage.getItem('opc-library-edit:a')!));
+    expect(frozen.patch.title).toBe('离线修改');
+    await page.context().setOffline(false);
+    await page.waitForFunction(() => navigator.onLine);
+    expect(await page.evaluate('window.writes')).toEqual([]);
+    await click('恢复原保存');
+    await ui(page.getByText('选题方向已保存')).toBeVisible();
+    expect(await page.evaluate('window.writes')).toEqual([frozen]);
+    expect(await page.evaluate(() => localStorage.getItem('opc-library-edit:a'))).toBeNull();
+  } finally { await page.close(); }
+});
+
 it.each(['OPC_CONTENT_BINDING','OPC_BUSINESS_ARCHIVED','FORBIDDEN','offline'])(
   'keeps the typed title and only freezes an uncertain save (%s)',async failure=>{
     const page=await browser.newPage();

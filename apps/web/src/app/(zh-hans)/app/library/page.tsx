@@ -65,7 +65,8 @@ function ItemCard({item,account,onSaved,focused}:{item:Item;account:Account;onSa
  const {contentType,revision,title,brief,day}=topic;
  const publicationConflict=!publicationRecovery && pub.revision!==publication.revision;
  const topicConflict=!pending && revision!==item.revision;
- const edit=trpc.opc.editLibrary.useMutation(),finalize=trpc.opc.saveContentManual.useMutation();
+ // Keep retries manual even if connectivity changes between the check and mutateAsync.
+ const edit=trpc.opc.editLibrary.useMutation({networkMode:'always'}),finalize=trpc.opc.saveContentManual.useMutation();
  const publicationEdit=trpc.opc.publicationUiChange.useMutation();
  const kind=item.contentType==='video'?'script':'brief';
  const versions=useMemo(()=>item.content.filter(version=>version.kind===kind).sort((a,b)=>b.version-a.version),[item.content,kind]);
@@ -85,6 +86,10 @@ function ItemCard({item,account,onSaved,focused}:{item:Item;account:Account;onSa
    const frozen=raw?JSON.parse(raw):{requestId:crypto.randomUUID(),target:'item' as const,targetId:item.workItemId,
     expectedRevision:revision,patch:{title:title.trim(),brief:brief.trim(),day,contentType}};
    localStorage.setItem(editKey,JSON.stringify(frozen));setPending(true);
+   if(!navigator.onLine){
+    setError('网络已断开，还不确定有没有保存成功。你的修改已保留，请联网后点「恢复原保存」。');
+    return;
+   }
    await edit.mutateAsync(frozen);
    localStorage.removeItem(editKey);
    await onSaved();
