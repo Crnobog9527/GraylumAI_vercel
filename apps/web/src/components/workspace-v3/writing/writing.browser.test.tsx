@@ -18,15 +18,18 @@ beforeAll(async () => {
       return { ...answer(fn(input)), refetch: async () => refresh(n => n + 1) };
     } });
     const mutation = mutateAsync => ({ useMutation: () => ({ mutateAsync }) });
+    const daily = sessionStorage.daily;
+    if (daily) trpc.growth.canvas = { useQuery: () => { throw Error('legacy work requested the platform canvas'); } };
     let refreshPlan;
     const plan = query(({businessId}) => ({
-      businessId, ...(sessionStorage.managed ? {independentWorks: [], bindings: {instagram:'binding'}} : {}),
+      businessId, ...(daily ? {dayActorId:'u1', legacyWorks:['writing']} : {}),
+      ...(sessionStorage.managed ? {independentWorks: [], bindings: {instagram:'binding'}} : {}),
       today: '2026-12-26', stage: { number: 1, startsOn: '2026-12-26' },
       goals: [{platform, positioningVersionId: 'version', weeks: [100, 200, 300, 400]}],
       lessons: [], connections: [], days: [], undated: [], waiting: [], daysFrom: '2026-12-26',
       publications: [{id: 'pub', platform, state: 'published', simulated: true, workItemId: 'previous'}],
       tries: [{...change, sourceDeleted: !!sessionStorage.deleted}],
-      slots: [{id:'before', title:'如何选好花盆', platforms:[platform], plannedOn:'2026-12-25', state:'taken', workItemId:'previous'},
+      slots: daily ? [] : [{id:'before', title:'如何选好花盆', platforms:[platform], plannedOn:'2026-12-25', state:'taken', workItemId:'previous'},
         { id: 'first', legacy:!!sessionStorage.managed, title:sessionStorage.topic || '如何种好薄荷', platforms:[platform], plannedOn:'2026-12-26',
         state: sessionStorage.work ? 'taken' : 'open', workItemId: sessionStorage.work || null, revision: 1 }],
     }));
@@ -36,6 +39,12 @@ beforeAll(async () => {
       return result;
     } };
     trpc.useUtils = () => ({
+      client:{growth:{
+        today:{query:async()=>({businessId:'${account}',day:'2026-12-26',zone:'UTC',recorded:true,global:[1,0],selected:[1,0],simulated:[0,0],
+          tasks:[{slotId:daily==='outside'?null:daily,workId:'writing',taskKey:'draft',platforms:[platform],label:'今日旧稿',
+            stageId:daily==='previous'?'old':daily==='outside'?null:'current',node:'final',simulated:false,status:'open',auto:'P1',manual:null}]})},
+        dayApply:{mutate:async p=>({day:p.day,op:p.op})}
+      }},
       opc: { library: { cancel: async () => {} } },
       growth: { summary: { invalidate: () => refreshPlan() } },
     });
@@ -298,3 +307,30 @@ it.each([false, true])('re-reads the first script and preserves the actual sourc
     await close();
   }
 }, 20000);
+
+it.each(['previous','hidden','outside'])('saves version two in the original canvas from a daily task (%s)', async kind => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  try {
+    await page.addInitScript(value => {
+      sessionStorage.daily = value;
+      sessionStorage.managed = '1';
+      sessionStorage.topic = '今日旧稿';
+      sessionStorage.work = 'writing';
+      sessionStorage.copies = JSON.stringify([{id:'v1',version:1,title:'初稿',description:'第一版'}]);
+    }, kind);
+    await page.goto(ORIGIN + '/app/workspace?business=' + account + '&tab=topics&platform=all');
+    await page.getByLabel('今天的安排').getByText('今日旧稿').click();
+    await check(page).toHaveURL(new RegExp('slot=' + (kind === 'outside' ? 'work-writing' : kind)));
+    await check(page.getByRole('button',{name:'全部展开'})).toBeVisible();
+    await page.getByRole('button',{name:'全部展开'}).click();
+    const title = page.getByRole('textbox',{name:'标题',exact:true});
+    await check(title).toHaveValue('初稿');
+    await title.fill('今日改稿');
+    await page.getByRole('button',{name:'保存标题和简介'}).click();
+    await check(page.getByRole('main')).toContainText('标题和简介已存为第 2 版');
+    expect(await page.evaluate(() => JSON.parse(sessionStorage.copies)[1])).toMatchObject({
+      workItemId:'writing',version:2,title:'今日改稿',
+    });
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);

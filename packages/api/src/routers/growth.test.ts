@@ -595,8 +595,8 @@ it('exposes canvas and simulated outcomes only to the isolated workspace, with s
     await expect(fixture({ signedIn: false }).caller.resolveAttempt(input)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
     await expect(f.caller.resolveAttempt({ ...input, actorId:id(6) } as never)).rejects.toMatchObject({ code:'BAD_REQUEST' });
     await expect(f.caller.resolveAttempt({ ...input, event:'cancel' } as never)).rejects.toMatchObject({ code:'BAD_REQUEST' });
-    const directory = fixture({reply:{data:{...summary, independentWorks:[]},error:null}});
-    expect(await directory.caller.summary({businessId:id(2)})).toMatchObject({independentWorks:[]});
+    const directory = fixture({reply:{data:{...summary, independentWorks:[], legacyWorks:[id(6)]},error:null}});
+    expect(await directory.caller.summary({businessId:id(2)})).toMatchObject({independentWorks:[],legacyWorks:[id(6)]});
     expect(directory.growthCalls()[0].name).toBe('growth_work_summary');
     await expect(f.caller.resolveAttempt(input)).resolves.toEqual(ack);
     expect(f.growthCalls()).toEqual([{client:'admin',name:'growth_resolve_target',args:{a:id(1),p:input}}]);

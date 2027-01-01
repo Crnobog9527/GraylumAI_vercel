@@ -183,6 +183,7 @@ export const workSource = z.strictObject({
 
 export const growthSummary = z.object({
   calendarReady: z.boolean().optional(),
+  legacyWorks: z.array(id).optional(),
   independentWorks: z.array(z.strictObject({
     workItemId: id, title: z.string(), platforms: z.array(platform), createdOn: day, source: workSource.nullable(),
   })).optional(),

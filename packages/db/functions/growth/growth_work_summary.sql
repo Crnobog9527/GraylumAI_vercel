@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION public.growth_work_summary(a uuid, b uuid, p_from dat
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-DECLARE result jsonb; works jsonb;
+DECLARE result jsonb; works jsonb; legacy jsonb;
 BEGIN
  result:=CASE WHEN p_schedule THEN growth_schedule_summary(a,b,p_from) ELSE growth_summary(a,b,p_from,true) END;
  -- Unmanaged brands continue through growth_start_work. Only a recorded origin identifies a new canvas.
@@ -21,7 +21,26 @@ BEGIN
  ),'[]'::jsonb));
  -- Both summary paths already require an open actor. Check the live brand once for the directory.
  IF NOT EXISTS(SELECT FROM opc_businesses WHERE id=b AND actor_id=a AND archived_at IS NULL AND erased_at IS NULL)
- THEN RETURN result||'{"independentWorks":[]}'::jsonb; END IF;
+ THEN RETURN result||'{"independentWorks":[],"legacyWorks":[]}'::jsonb; END IF;
+
+ -- Day tasks also include other stages, reminders turned off and works without a slot.
+ -- IDs only route owned works. Day tasks and canvas reads still enforce source and content access.
+ WITH old_items AS MATERIALIZED (
+  SELECT i.work_item_id
+  FROM growth_strategy_bindings l
+  JOIN opc_accounts ac ON ac.project_id=l.account_project_id AND ac.actor_id=a AND ac.business_id=b
+   AND ac.platform=l.platform AND ac.erased_at IS NULL
+  JOIN artifact_projects account ON account.id=ac.project_id AND account.actor_id=a
+   AND account.erased_at IS NULL AND account.content_deleted_at IS NULL
+  JOIN opc_items i ON i.account_project_id=ac.project_id AND i.erased_at IS NULL
+  JOIN artifact_projects ap ON ap.id=i.work_item_id AND ap.actor_id=a AND ap.erased_at IS NULL AND ap.content_deleted_at IS NULL
+  LEFT JOIN opc_work_ui ui ON ui.actor_id=a AND ui.work_item_id=i.work_item_id
+  WHERE l.actor_id=a AND l.business_id=b AND l.current AND l.platform IN ('youtube','instagram','tiktok','x')
+   AND NOT coalesce(ui.deleted OR ui.archived,false)
+   AND NOT EXISTS(SELECT FROM growth_work_origins o WHERE o.work_item_id=i.work_item_id)
+   AND NOT EXISTS(SELECT FROM jsonb_array_elements(result->'slots') sl WHERE (sl->>'workItemId')::uuid=i.work_item_id)
+ )
+ SELECT coalesce(jsonb_agg(work_item_id ORDER BY work_item_id),'[]') INTO legacy FROM old_items;
 
  WITH candidates AS MATERIALIZED (
   SELECT o.work_item_id,o.created_at,o.derivation,o.parent_work_id,o.parent_version_id
@@ -54,5 +73,5 @@ BEGIN
   ORDER BY o.created_at DESC,o.work_item_id),'[]') INTO works
  FROM candidates o JOIN visible pr ON pr.id=o.work_item_id
  LEFT JOIN allowed src ON src.id=o.parent_work_id AND src.version_id=o.parent_version_id;
- RETURN result||jsonb_build_object('independentWorks',works);
+ RETURN result||jsonb_build_object('independentWorks',works,'legacyWorks',legacy);
 END $function$;

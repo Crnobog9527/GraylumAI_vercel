@@ -4352,7 +4352,7 @@
   "fn:growth_work_finish(uuid,jsonb,text,jsonb,uuid[])": "bdbd3ed66d06",
   "fn:growth_work_preview(uuid,jsonb)": "44bbe92c5363",
   "fn:growth_work_source(uuid,uuid,uuid)": "02a178f050b7",
-  "fn:growth_work_summary(uuid,uuid,date,boolean)": "cafa244e9aaa",
+  "fn:growth_work_summary(uuid,uuid,date,boolean)": "a2bdeb6573c2",
   "fn:guard_model_setting_references()": "a799b7fc80c9",
   "fn:hook_before_user_created(jsonb)": "497654464238",
   "fn:is_admin()": "9558f773e551",

@@ -24,12 +24,13 @@ const fixture = `
       {id:'first',title:sessionStorage.long || '种薄荷',platforms:sessionStorage.missing ? ['x','tiktok'] : ['x'],
        plannedOn:'2026-12-27',state:sessionStorage.work ? 'taken' : 'open',workItemId:sessionStorage.work || null}
     ];
+    const task = sessionStorage.dayTask;
     const daily = location.search.includes('daily');
-    const facts = () => ({businessId,dayActorId:daily?'u1':undefined,calendarReady:!sessionStorage.noPosition, independentWorks:sessionStorage.legacy ? undefined : sessionStorage.child ? [
+    const facts = () => ({businessId,dayActorId:daily||task?'u1':undefined,calendarReady:!sessionStorage.noPosition, independentWorks:sessionStorage.legacy ? undefined : sessionStorage.child ? [
       {workItemId:'new',platforms:['x'],createdOn:'2026-12-26',title:'新作品',source:source()}
     ] : [], today:'2026-12-26',stage:{id:'stage',revision:1,planRevision:1,timeZone:'Asia/Shanghai',number:1,startsOn:'2026-12-26',endsOn:'2027-01-22'},
       goals:[{platform:'x',weeks:[100,200,300,400]}], primaryPlatform:'x', days:[],undated:[],waiting:[],lessons:[],
-      publications:[],tries:[],connections:[],slots:slots()});
+      publications:[],tries:[],connections:[],slots:task ? [] : slots()});
     let update;
     trpc.growth.summary.useQuery = () => {
       const [value, set] = useSummaryState(facts);
@@ -72,7 +73,9 @@ const fixture = `
         return row;
       }},
       today:{query:async()=>({businessId,day:'2026-12-26',zone:'UTC',recorded:true,global:[0,0],selected:[0,0],simulated:[1,0],
-        tasks:[{slotId:'old',workId:'old',taskKey:'attempt',publicationId:'old-receipt',platforms:['tiktok'],label:'核对成片',node:'publish',
+        tasks:task ? [{slotId:task==='outside'?null:task,workId:'new',taskKey:'draft',platforms:['x'],label:'今日新稿',
+          stageId:task==='previous'?'old':task==='outside'?null:'stage',node:'final',simulated:false,status:'open',auto:'P1',manual:null}]
+          : [{slotId:'old',workId:'old',taskKey:'attempt',publicationId:'old-receipt',platforms:['tiktok'],label:'核对成片',node:'publish',
           simulated:true,canvasReceipt:true,status:'unknown',auto:'P1',manual:null}]})},
       dayApply:{mutate:async p=>({day:p.day,op:p.op})}
     }},growth:{
@@ -847,3 +850,15 @@ it.each([false, true])('opens the daily receipt for an absent platform without l
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 20000);
+
+it.each(['previous','hidden','outside'])('opens the platform canvas from a daily task (%s)', async kind => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  try {
+    await page.addInitScript(value => { sessionStorage.dayTask = value; }, kind);
+    await page.goto(base + 'topics');
+    await page.getByLabel('今天的安排').getByText('今日新稿').click();
+    await ui(page).toHaveURL(new RegExp('slot=' + (kind === 'outside' ? 'work-new' : kind)));
+    await ui(page.getByLabel('稿件范围')).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);

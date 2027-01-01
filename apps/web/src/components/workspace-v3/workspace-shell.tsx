@@ -152,6 +152,7 @@ function AccountArea({ view, origin, facts, paid, retryNames, notice }: {
     t.workId && (publicationId === undefined || publicationId === t.publicationId)
     && (t.slotId ?? 'work-' + t.workId) === selected && (platform === 'all' || t.platforms.includes(platform)));
   const fallback = item && selected && facts ? { id: selected, workItemId: item.workId, title: item.label,
+    legacy: item.workId && facts.legacyWorks?.includes(item.workId) ? true as const : undefined,
     platforms: item.platforms, plannedOn: facts.today, state: 'taken' as const, revision: 1, direction: null } : undefined;
   const slot = direct ?? planned ?? fallback;
   const daySlot = detailPage ? direct ?? fallback : fallback;

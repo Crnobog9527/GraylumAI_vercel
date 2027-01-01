@@ -65,6 +65,7 @@ export async function simulation(c) {
   assert.equal(key,attachAccountKey('youtube',draftId));
   const summary=async(schedule=false)=>growthSummary.parse(await call('growth_work_summary',businessId,null,schedule));
   assert.equal((await summary()).independentWorks,undefined);
+  assert.equal((await summary()).legacyWorks,undefined);
   const change={action:'enable'};
   const input={businessId,change,simulationActor:actor};
   const view=async p=>positionView.parse(await call('growth_position_preview',p));
