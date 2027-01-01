@@ -66,6 +66,23 @@ describe('workspace image quotes (isolated catalog)', () => {
       expect(() => quoteImages(input, 100, 200)).toThrow('INVALID_DECIMAL');
     });
 
+  it.each(['0', '0.2'])('rejects a zero output estimate even with priced references and a %s ceiling', upper => {
+    const input = sample();
+    input.items.push(direction(2));
+    const quote = quoteImages(input, 100, 200);
+    input.items[1]!.output = price('0.000', upper);
+    expect(() => quoteImages(input, 100, 200)).toThrow('QUOTE_INVALID');
+    expect(() => checkImageQuote(quote, input, 150)).toThrow('QUOTE_INVALID');
+  });
+
+  it('preserves a valid output price with explicitly included reference inputs', () => {
+    const input = sample();
+    const row = input.items[0]!;
+    row.output = price('0.000000000001');
+    row.references[0]!.input = row.otherInput = price('0');
+    expect(quoteImages(input, 100, 200).breakdown).toMatchObject({ estimatedCredits: 1, upperCredits: 1 });
+  });
+
   it('rejects missing prices, an inverted component range, and an unpriced job', () => {
     const input = sample();
     const row = input.items[0]!;
@@ -76,6 +93,7 @@ describe('workspace image quotes (isolated catalog)', () => {
     expect(() => quoteImages(input, 100, 200)).toThrow('QUOTE_INVALID');
     row.output = row.otherInput = ref.input = price('0');
     expect(() => quoteImages(input, 100, 200)).toThrow('QUOTE_INVALID');
+    row.output = price('0.01');
     input.creditsPerUsd = '0';
     expect(() => quoteImages(input, 100, 200)).toThrow('INVALID_RULES');
   });

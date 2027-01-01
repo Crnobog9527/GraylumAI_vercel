@@ -45,16 +45,15 @@ function priceItem(row: ImageQuoteBasis['items'][number], source: ImageQuoteBasi
     || !distinct(refs.map(r => r.id.toLowerCase()))) {
     throw new Error('GROWTH_IMAGE_REFERENCES_INVALID');
   }
-  // An included input must explicitly cost zero. A missing price is never treated as free.
+  // Included inputs may cost zero, but their fees cannot stand in for an unpriced output.
+  if (decimal(row.output.estimateUsd) === 0n) throw new Error('GROWTH_IMAGE_QUOTE_INVALID');
   const parts = [row.output, row.otherInput, ...refs.map(r => r.input)];
   if (parts.some(p => decimal(p.estimateUsd) > decimal(p.upperUsd))) {
     throw new Error('GROWTH_IMAGE_QUOTE_INVALID');
   }
   const credits = (field: 'estimateUsd' | 'upperUsd') =>
     aggregateCredits(parts.map(p => p[field]), source.creditsPerUsd, imageMultiplier);
-  const upperCredits = credits('upperUsd');
-  if (!upperCredits) throw new Error('GROWTH_IMAGE_QUOTE_INVALID');
-  return { id: row.id, estimatedCredits: credits('estimateUsd'), upperCredits };
+  return { id: row.id, estimatedCredits: credits('estimateUsd'), upperCredits: credits('upperUsd') };
 }
 
 /** Internal snapshot. Only the credit breakdown goes to the price display, never the cost basis. */
