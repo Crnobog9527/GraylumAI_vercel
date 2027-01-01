@@ -450,3 +450,16 @@ it.each([
 it.each(['每周三到两条','每周 5 到 2 条','每周 2 到 3 条太多了'])('leaves invalid or disputed ranges open: %s',q=>{
   expect(sampleAnswer(fields[2],q).kind).toBe('unclear');
 });
+
+it('explains the tradeoff for each field separately from unavailable evidence',async()=>{
+  for(const row of fields) {
+    const scene=adapt('TikTok',row,'来源','理由',true);
+    const data=await scene.respond('给我看看数据',[],[]);
+    const comparison=await scene.respond('两个有什么区别',[],[]);
+    expect(data.reply).toContain('没有可核对的明细');
+    expect(comparison.reply).toBeTruthy();
+    expect(comparison.reply).not.toBe(data.reply);
+    expect(comparison.reply).not.toContain('先试「');
+    expect(comparison.add).toBeUndefined();
+  }
+});

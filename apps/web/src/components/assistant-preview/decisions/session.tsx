@@ -8,11 +8,11 @@ import s from './session.module.css';
 export type Scope=Parameters<typeof useThread>[0];
 type Props={
   scope:Scope; scene:Scene; role:string; onBack:()=>void;
-  children?:ReactNode; extra?:ReactNode; onAnswer?:(text:string)=>boolean;
+  actions?:(disabled:boolean)=>ReactNode; children?:ReactNode; extra?:ReactNode; onAnswer?:(text:string)=>boolean;
 };
 
 // All context and sample responses come from the host. This panel has no account or data client.
-export function Session({scope,scene,role,onBack,children,extra,onAnswer}:Props) {
+export function Session({scope,scene,role,onBack,actions,children,extra,onAnswer}:Props) {
   const chat=useThread({...scope,selection:scene.multi?'multiple':'single'});
   const {thread,change,source,stale}=chat;
   const {options,selected,highlight}=thread;
@@ -70,12 +70,12 @@ export function Session({scope,scene,role,onBack,children,extra,onAnswer}:Props)
         onInput={onAnswer}/>
     </div>
     <footer className={s.foot}>
-      {!onAnswer &&
+      {onAnswer ? actions?.(busy || stale) :
         <>
           <span>{busy?'':!picked.length?'先在左边选'+(scene.multi?'一项或多项':'一项'):'已选 '+picked.length+' 项'}</span>
-          <button className={s.primary} disabled={!ready} onClick={confirm}>确认想法</button>
+          <button className={s.primary} disabled={!ready} onClick={confirm}>{scope.node==='pillar'?'加上这个方向':'确认想法'}</button>
         </>}
-      <button onClick={onBack}>先不定</button>
+      <button onClick={onBack}>{onAnswer?'取消':'先不定'}</button>
     </footer>
   </div>;
 }

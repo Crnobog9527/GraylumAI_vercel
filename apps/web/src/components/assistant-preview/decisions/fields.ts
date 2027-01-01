@@ -32,6 +32,7 @@ function customAnswer(field:string[],text:string) {
   }
   if(/太多|太少|不了|不合适|不行|不对|不想|不够|不到|困难|错了|只是|待定|再说|再定|做不到|算了/.test(value)) return;
   if(value===text && /^(?:本地|新客|老客|复购|预约|推广)/.test(value)) return;
+  if(value!==text && field[0]==='受众' && /^给[^，,。！？?]+的人$/.test(value)) return value.slice(1);
   if(value!==text && field[0]==='形式' && /^(?:图文|短视频|直播|图片)(?:为主|切片|连载|问答)?$/.test(value)) return value;
   if(value!==text && field[0]==='主页' && /^只放.+表$/.test(value)) return value;
   if(/^我的想法(?:是.+)?$/.test(value)) return value;
@@ -67,6 +68,25 @@ export function sampleAnswer(field:string[],q:string):Answer {
   return custom ? choose(custom) : {kind:'unclear'};
 }
 
+function comparison(platform:string,key:string) {
+  const instagram=platform==='Instagram';
+  const differences:Record<string,string>={
+    用途:'拉新看有多少新客认识你，适合展示制作过程。接单看询价和订单，要讲清价格和预约方式。沉淀老客看复购。',
+    形式:instagram?'短视频让人直观看制作过程，图文方便保存价格和配方。':'短视频让人快速看完成品变化，一分钟讲解能把一个疑问讲透。',
+    频率:instagram?'每周三条以常规作品为主，两条加三次快拍更侧重日常互动。':'每周四条能多试几种题材，两条给每次拍摄留的时间更多。',
+    主页:instagram?'报价图让顾客直接下单，过程视频先展示手艺。':'热门作品加地区介绍先吸引附近的人，报价视频加链接方便直接下单。',
+    受众:'本地家庭按庆典场合选蛋糕，第一次定制的人更需要了解尺寸、价格和流程。',
+    对标:'本地店能帮你了解附近客人的需求，同品类工作室更适合比较产品和拍法。',
+    选题比重:'第一种主打过程，也讲客人故事。第二种不讲故事，把一半篇幅留给报价。',
+    开头结构:'切面先展示成品，提问先引出观众的疑惑。',
+    包装:'讲成品变化吸引想看过程的人，标价格方便有预算的客人筛选。',
+    标签:'地名和品类帮助本地客人找店，场合标签面向正在筹备庆典的人。',
+    转化:'私信适合先聊细节，主页预约让需求明确的客人直接留时间。',
+    验证方法:'留存看观众有没有继续看，有效询价看有没有人准备下单。',
+  };
+  return differences[key];
+}
+
 export function adapt(platform:string,field:string[],source:string,why:string,required:boolean):Scene {
   const [key,first,second]=field;
   const label=platform+' · '+key;
@@ -75,9 +95,13 @@ export function adapt(platform:string,field:string[],source:string,why:string,re
     quick:[...quickChoices(field),...(required?['为什么这么建议？']:[])],initial:[option('default',first,reason),option('alt',second,'另一种做法，需另行验证')],
     async respond(q){
       const answer=sampleAnswer(field,q);
-      if(answer.kind==='postpone') return {reply:'这项先留着，想好再定。'};
+      if(answer.kind==='postpone') return {reply:'「'+key+'」已回到未定，其他项保留。'};
       if(answer.kind==='unclear') return {reply:'还没记下新选择。你可以点一个选项，或直接说自己的决定，比如「就用'+first+'」。'};
-      if(answer.kind==='ask') return {reply:reason+'。先试「'+first+'」，再看效果。',highlight:'default'};
+      if(answer.kind==='ask') {
+        if(/数据|明细/.test(q)) return {reply:'这份模拟样例没有可核对的明细，不能用数据判断哪种更好。'};
+        if(/区别|不同|差别|差在哪/.test(q)) return {reply:comparison(platform,key)};
+        return {reply:reason+'。先试「'+first+'」，再看效果。',highlight:'default'};
+      }
       const next=answer.value;
       return {reply:next,add:[option('own:'+next,next,'还需验证，不改其他项')]};
     }};

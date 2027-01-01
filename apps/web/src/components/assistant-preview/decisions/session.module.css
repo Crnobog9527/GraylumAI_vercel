@@ -37,3 +37,6 @@
 .bars { display:flex; align-items:end; gap:5px; font-size:11px; margin:6px 0 }
 .bars span { flex:1; text-align:center }
 .bars i { display:block; background:#487d70; border-radius:4px 4px 0 0; margin:2px auto; width:70% }
+.menu p,.menu dd { overflow-wrap:anywhere }
+.menu dt { color:#646460; font-size:12px }
+.menu dd { font-weight:550; margin-bottom:8px }

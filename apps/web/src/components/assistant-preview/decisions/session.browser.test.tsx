@@ -204,20 +204,21 @@ it.each([
   try {
     await page.goto(ORIGIN);
     await btn(menu).click();
+    const confirm=btn(menu==='加一个内容方向'?'加上这个方向':'确认想法');
     if(menu==='按剩下的时间重排') await btn('无漏发').click();
     await first.click();
     await btn(why).click();
     await ui(page.getByRole('log')).toContainText(why);
-    await ui(btn('确认想法')).toBeEnabled();
+    await ui(confirm).toBeEnabled();
     await ui(selected).toHaveCount(1);
     await box.fill(request);
     await box.press('Enter');
     await ui(page.getByRole('log')).toContainText(request);
     await ui(page.getByText('正在回复…')).toHaveCount(0);
     await ui(selected).toHaveCount(0);
-    await ui(btn('确认想法')).toBeDisabled();
+    await ui(confirm).toBeDisabled();
     await first.click();
-    await ui(btn('确认想法')).toBeEnabled();
+    await ui(confirm).toBeEnabled();
     expect(errors).toEqual([]);
   } finally {await close();}
 },20000);
@@ -270,7 +271,7 @@ it('keeps repeated deferrals open and reopens only the requested field',async()=
     await send('先不定');
     await ui(decided).toHaveCount(1);
     await button('模拟换版').click();
-    await button('先不定').click();
+    await button('取消').click();
     await button('平台适配').click();
     await ui(use).toContainText('要你定');
     await ui(button(/^形式 ·/)).toContainText('你定的');
@@ -309,3 +310,62 @@ it('retains a chosen use on requests for help and deferrals for other fields',as
     expect(errors).toEqual([]);
   } finally {await close();}
 },25000);
+
+it.each(['数据','区别','受众','取消','生效','方向'])('preview repair · %s',async(test)=>{
+  const {page,errors,close}=await openTab(browser,html,{width:1440});
+  const btn=(name:string)=>page.getByRole('button',{name,exact:true});
+  const send=async(text:string)=>{
+    const box=page.getByLabel('给教练发消息');
+    await box.fill(text);
+    await box.press('Enter');
+    await ui(page.getByRole('log')).toContainText(text);
+    await ui(page.getByText('正在回复…')).toHaveCount(0);
+  };
+  try {
+    await page.goto(ORIGIN);
+    if(test==='方向'){
+      const start=btn('加一个内容方向');
+      await start.click();
+      await send('蛋糕怎么选');
+      await ui(btn('加上这个方向')).toBeEnabled({timeout:1200});
+      await btn('加上这个方向').click();
+      await ui(start).toBeFocused();
+      await ui(page.getByRole('status')).toContainText('模拟加上了：蛋糕怎么选');
+      await page.getByLabel('身份').selectOption('乙');
+      await ui(page.getByText(/蛋糕怎么选/)).toHaveCount(0);
+    } else {
+      await btn('平台适配').click();
+      await btn('接单').click();
+      const use=page.getByRole('button',{name:/^用途 ·/});
+      if(test==='生效'){
+        await ui(page.getByText(/还有 3 件没定/)).toBeVisible({timeout:1200});
+        await btn('30 秒内的过程短视频').click();
+        await btn('每周 2 条').click();
+        await btn('置顶报价视频，简介放下单链接').click();
+        await btn('让方案生效').click();
+        await ui(page.getByRole('heading')).toContainText('TikTok 适配方案生效了（模拟）');
+        await ui(page.getByText('每周 2 条',{exact:true})).toBeVisible();
+        await btn('好了').click();
+        await ui(btn('平台适配')).toBeFocused();
+      } else if(test==='受众'){
+        const audience=page.getByRole('button',{name:/^受众 ·/});
+        await audience.click();
+        await send('改成给第一次定制蛋糕的人');
+        await ui(audience).toContainText('第一次定制蛋糕的人',{timeout:1200});
+        await ui(audience).toContainText('你定的');
+      } else {
+        await use.click();
+        if(test==='取消'){
+          await ui(btn('取消')).toBeVisible({timeout:1200});
+          await btn('取消').click();
+          await btn('平台适配').click();
+        } else {
+          await send(test==='数据'?'给我看看数据':'两个有什么区别');
+          await ui(page.getByRole('log')).toContainText(test==='数据'?'没有可核对的明细':'接单看询价和订单',{timeout:1200});
+        }
+      }
+      if(test!=='生效') await ui(use).toContainText('接单');
+    }
+    expect(errors).toEqual([]);
+  } finally {await close();}
+},20000);

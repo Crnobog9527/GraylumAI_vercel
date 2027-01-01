@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { useRef, useState } from 'react';
-import { Conversations, previewOn } from '../panel';
+import { Conversations, previewOn, useThread } from '../panel';
 import { Session, type Scope } from './session';
 import { division, experiment, fork, jury, pillar, revision } from './samples/scenes';
 import { goal, replan } from './discussion';
@@ -46,6 +46,12 @@ function Proof({basis}:{basis:Basis}) {
   </>;
 }
 
+function PillarResult({scope}:{scope:Scope}) {
+  const {thread}=useThread({...scope,node:'pillar',field:'pillar'});
+  const direction=thread.accepted?.[0]?.label;
+  return direction && <p role="status">模拟加上了：{direction}。未保存到账号。</p>;
+}
+
 export function Preview() {
   const [current,setCurrent]=useState<Key>();
   const [platform,setPlatform]=useState(identities[0]);
@@ -89,7 +95,7 @@ export function Preview() {
   }}>
     <nav>
       <strong>阿宁的私房烘焙</strong>
-      <span>合成样例 · 仅预览，所有选择还没生效</span>
+      <span>合成样例 · 仅模拟，不会更改账号</span>
       <select aria-label="身份" value={actor} onChange={e=>setActor(e.target.value)}><option>甲</option><option>乙</option></select>
       <button onClick={()=>setDenied(!denied)}>{denied?'恢复权限':'撤权'}</button>
       {current && <button onClick={()=>setRevision(n=>n+1)}>模拟换版</button>}
@@ -117,6 +123,7 @@ export function Preview() {
           {chapters.map(([title],i)=><option key={title} value={i}>{title}</option>)}</select>}
       </Session> : <section className={s.menu}>
         <h1>和教练商量方案</h1><p>从一件想调整的事开始。可以反复比较、提条件，确认只留在当前预览里。</p>
+        <PillarResult scope={scope}/>
         {Object.entries(menu).map(([key,label])=><button key={key}
           ref={node=>{
             if(node && key===entry.current) {
