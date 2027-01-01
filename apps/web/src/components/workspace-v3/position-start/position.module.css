@@ -62,13 +62,12 @@
 .checking { padding: 16px; }
 .platformField { width: 100%; text-align: left; }
 .platformField span { color: #262626; font-size: 14px; white-space: pre-wrap; }
-.platforms { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.platforms { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 10px; }
 .platforms button { min-height: 32px; padding: 6px 10px; border: 1px solid #dedede; border-radius: 8px;
   color: #444; background: white; font-size: 12px; line-height: 1.5; }
 .platforms button[aria-pressed=false]:hover { border-color: #8d8880; }
 .platforms button[aria-pressed=true] { border-color: #c7a357; background: #fff2cd; }
 .canvas .platforms button:disabled:not(.nodeTitle) { color: #737373; background: #ededed; border-color: #ddd; opacity: 1; }
-.platformHint { color: #666; font-size: 12px; margin: 8px 0; }
 .steps textarea { width: 100%; background: transparent; font-size: 14px; line-height: 1.6; color: #262626; resize: none; min-height: 24px; }
 .steps textarea:focus-visible { outline-offset: 3px; }
 .steps textarea::placeholder { color: #818181; }

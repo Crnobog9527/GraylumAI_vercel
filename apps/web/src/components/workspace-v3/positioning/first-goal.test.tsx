@@ -51,3 +51,15 @@ describe('first goal from a confirmed positioning version', () => {
     for (const bad of [0, 1.1, 99, 1e12, Infinity, NaN]) expect(firstGoal(input, bad, request)).toBeNull();
   });
 });
+
+it('requires every selected binding and submits all four goals in one request', () => {
+  const platforms = ['instagram', 'x', 'tiktok', 'youtube'] as const;
+  const bindings = Object.fromEntries(platforms.map(id => [id,crypto.randomUUID()]));
+  const context = { ...input, platforms: [...platforms], summary: { ...input.summary, bindings } };
+  const values = { instagram:'6000', x:'2000', tiktok:'9000', youtube:'3000' };
+  const request = crypto.randomUUID();
+  expect(firstGoal(context, values, request)?.goals.map(g => [g.platform, g.bindingId, g.source]))
+    .toEqual(platforms.map(id => [id, bindings[id], id === 'x' ? 'user' : 'suggested']));
+  expect(firstGoal(context, { ...values, x: '' }, request)).toBeNull();
+  expect(firstGoal({ ...context, summary: { ...input.summary, bindings: { instagram: bindings.instagram } } }, values, request)).toBeNull();
+});

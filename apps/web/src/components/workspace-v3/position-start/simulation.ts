@@ -1,9 +1,18 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { stepBody } from '@/components/opc/capture-state';
 import type { DraftData } from './confirmation';
+import type { PlatformId } from '../workspace-types';
+import { isPlatformId } from '../platforms';
+
+// Keep pick order. Earlier YouTube answers may contain free-form notes after the name.
+export function simulatedPlatforms(value: string): PlatformId[] {
+  const names = value.trim().toLowerCase().split(/\s*[、,，·]\s*/);
+  if (names.every(isPlatformId)) return new Set(names).size === names.length ? names : [];
+  return /^youtube(?![a-z0-9])/i.test(value.trim()) && !/[、·]/.test(value) ? ['youtube'] : [];
+}
 
 export function supportsSimulatedPlan(platform: string) {
-  return /^youtube(?![a-z0-9])/i.test(platform.trim());
+  return simulatedPlatforms(platform).length > 0;
 }
 
 const fields = [

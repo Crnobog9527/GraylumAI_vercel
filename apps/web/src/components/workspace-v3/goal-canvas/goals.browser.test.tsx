@@ -408,7 +408,7 @@ it('does not infer YouTube from another primary platform mentioning it', async (
   const { page, close, errors } = await openTab(browser, html, { summary });
   try {
     await page.goto(ORIGIN + '/app/workspace?longTopic&platformText=TikTok%20and%20YouTube');
-    await ui(page.getByText('当前模拟仅支持 YouTube。')).toBeVisible();
+    await ui(page.getByText('无法识别定稿中的平台，请核对定位。')).toBeVisible();
     await ui(page.getByRole('button', { name: '确认目标，预览计划' })).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally { await close(); }
@@ -788,6 +788,29 @@ it.each(['slow', 'unavailable', 'otherWork', 'leave'])('only reads back a confir
       await ui(page.getByRole('heading', { name: '一只杯子怎么做', exact: true })).toBeVisible();
     }
     expect(await page.evaluate('window.created.length')).toBe(1);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('saves separate targets and a shared plan for Instagram and X', async () => {
+  const { page, close, errors } = await openTab(browser, html, { summary, width: 1280 });
+  try {
+    await page.goto(ORIGIN + '/app/workspace?longTopic&platformText=' + encodeURIComponent('Instagram、X'));
+    const submit = page.getByRole('button', { name: '确认目标，预览计划' });
+    await page.getByLabel('X 四周展示目标').fill('17');
+    await ui(submit).toBeDisabled();
+    await page.getByLabel('X 四周展示目标').fill('2500');
+    await ui(page.getByLabel('Instagram 四周播放目标')).toHaveValue('6000');
+    await submit.click();
+    const plan = page.getByRole('dialog', { name: '第一个月测试计划' });
+    await ui(plan).toContainText('Instagram、X');
+    const goals = await page.evaluate<{weeks:number[]; platform:string}[]>('JSON.parse(sessionStorage.testGoal).goals');
+    expect(goals.map(g => [g.platform, g.weeks.reduce((a,b) => a+b)])).toEqual([['instagram',6000],['x',2500]]);
+    await plan.getByRole('button', { name: '就按这个来' }).click();
+    await ui(page.getByRole('button', { name: '去定选题', exact: true })).toBeVisible();
+    const changes = await page.evaluate<{ slot: {platforms:string[]} }[]>('window.savedSlots');
+    expect(changes).toHaveLength(12);
+    for (const row of changes) expect(row.slot.platforms).toEqual(['instagram','x']);
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);

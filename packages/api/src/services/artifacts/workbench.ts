@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { simulationAllowed, simulationRegistration } from '../firstLoopAccess';
+import { intakeAllowed, positionsOn, simulationAllowed, simulationRegistration } from '../firstLoopAccess';
 import { pickerVisibleModules } from '../skills/databaseSource';
 import {throwIfContentErased} from '../accountErasure/content';
 import { z } from "zod";
@@ -260,11 +260,12 @@ export function workbenchService(
           .single();
         if (visible.error || visible.data?.id !== fixed.moduleId)
           throw new Error("ARTIFACT_DENIED");
+        const enroll = v.action === "publish" && fixed.workflow.id === simulationRegistration &&
+          positionsOn() && await intakeAllowed(privateClient!, id, true);
         const result = await privateClient!
           .rpc(
-            v.action === "publish"
-              ? "artifact_publish_current"
-              : "artifact_save_candidate",
+            v.action !== "publish" ? "artifact_save_candidate" :
+              enroll ? "growth_publish_first_position" : "artifact_publish_current",
             {
               p_actor_id: id,
               p_module_id: fixed.moduleId,

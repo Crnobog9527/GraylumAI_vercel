@@ -89,10 +89,12 @@ it('re-checks the resolved simulation at finalization, including a retry after r
   const { makeWorkflow } = await import('../services/__tests__/fixtures/artifacts');
   for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
   const publish = vi.fn();
+  const enroll = vi.fn();
   const workflow = { ...makeWorkflow(3), id: 'sim-blank-seven' };
   const client = {
     rpc(name: string) {
       if (name === 'artifact_publish_current') publish();
+      if (name === 'growth_publish_first_position') enroll();
       return { abortSignal: async () => ({ data: { moduleId: id, skillId: id, revisionId: id, account: null, workflow } }) };
     },
     from() { return { select: () => ({ eq: () => ({ maybeSingle: setting, eq: () => ({ single: async () => ({ data: { id } }) }) }) }) }; },
@@ -116,9 +118,26 @@ it('re-checks the resolved simulation at finalization, including a retry after r
   setting.mockResolvedValue({ data: null, error: null });
   await expect(save()).rejects.toThrow('ARTIFACT_DENIED');
   expect(publish).toHaveBeenCalledOnce();
+  vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'staging');
+  vi.stubEnv('WORKSPACE_PLATFORM_POSITION', '1');
+  vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://auth-staging.graylum.com');
+  vi.stubEnv('V3_RUNTIME_STAGING_DATABASE_HOST', 'gvcpmcunmfrbxuwimxfa.supabase.co');
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://gvcpmcunmfrbxuwimxfa.supabase.co');
+  setting.mockResolvedValue({ data: allowed, error: null });
+  await save();
+  expect(enroll).toHaveBeenCalledOnce();
+  setting.mockResolvedValueOnce({ data: allowed, error: null }).mockResolvedValueOnce({ error: new Error('offline') });
+  await expect(save()).rejects.toThrow('ARTIFACT_DENIED');
+  expect(publish).toHaveBeenCalledOnce();
+  expect(enroll).toHaveBeenCalledOnce();
+  setting.mockResolvedValueOnce({ data: allowed, error: null }).mockResolvedValueOnce({ data: null, error: null });
+  await save();
+  expect(enroll).toHaveBeenCalledOnce();
+  expect(publish).toHaveBeenCalledTimes(2);
   workflow.id = 'real-positioning';
   await save();
-  expect(publish).toHaveBeenCalledTimes(2);
+  expect(publish).toHaveBeenCalledTimes(3);
+  expect(enroll).toHaveBeenCalledOnce();
 });
 
 it('only permits a new manual brand with the reserved registration', async () => {

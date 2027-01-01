@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved.
+import { firstPlatforms } from './first-platforms.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -27,11 +28,11 @@ export async function simulation(c) {
   await set('workspace_v3',listed);
   await set('core_path_v2',{enabled:true,stopLoss:{limitUsd:1000,p:8,poolSize:8,uFastUsd:1,uBigUsd:5}});
   const {module_id:moduleId,skill_id:skillId,workflow} = await one("SELECT * FROM artifact_workflows WHERE id='sim-blank-seven'");
-  const makeDraft=async()=>{
+  const makeDraft=async(platform='YouTube')=>{
     const {businessId,draftId,roundId,projectId,sessionId} = await call('opc_start_b1',randomUUID(),workflow.id,'manual',null,null,'gold');
     const expected = {}, upstream = {};
     for (const step of workflow.steps) {
-      const values = Object.fromEntries(step.information.map(({id})=>[id,{value:id==='platform'?'YouTube':'分享陶艺',nature:'fact',status:'confirmed'}]));
+      const values = Object.fromEntries(step.information.map(({id})=>[id,{value:id==='platform'?platform:'分享陶艺',nature:'fact',status:'confirmed'}]));
       const current = await call('opc_query',draftId);
       const st = current.snapshot.steps[step.id];
       const {snapshot} = await call('opc_confirm_step',{draftId,roundId,projectId,sessionId,moduleId,requestId:randomUUID(),
@@ -56,6 +57,8 @@ export async function simulation(c) {
     const [first,second]=await Promise.all([publish(c),publish(tab)]);
     assert.equal(first.versionId,second.versionId);
     assert.equal((await publish(c)).versionId,first.versionId);
+    await firstPlatforms(c,tab,actor,await makeDraft('X、Instagram'),
+      enabled=>set('workspace_platform_intake',{...listed,enabled}),data=>growthSummary.parse(data));
     const old=await makeDraft();
     await repairAccount(c,tab,actor,old,enabled=>set('workspace_v3',{...listed,enabled}),attachAccountKey('youtube',old.draftId));
   } finally {await tab.end();}

@@ -15,7 +15,8 @@ import { workspaceHref } from '../workspace-url';
 import { usePositionEdits } from './edits';
 import { useGoalTarget } from './goal-target';
 import { stepBaseline, useConfirmStep, type DraftData } from './confirmation';
-import { isSimPositioning } from './simulation';
+import { PLATFORM_IDS, PLATFORMS } from '../platforms';
+import { isSimPositioning, simulatedPlatforms } from './simulation';
 import { SimulationPanel } from './simulation-panel';
 import { Existing } from './existing';
 import { PositionCanvas } from './canvas';
@@ -114,7 +115,7 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
   const [messageStep, setMessageStep] = useState('');
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState('');
-  const youtube = useRef<HTMLButtonElement>(null);
+  const firstChoice = useRef<HTMLButtonElement>(null);
   const platformValue = useId();
   const answer = useRef<HTMLTextAreaElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
@@ -184,11 +185,11 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
     if (platform.readOnly) setEditing(platform.step.id);
     setFocus(platform.key);
     notify('');
-    requestAnimationFrame(() => youtube.current?.focus());
+    requestAnimationFrame(() => firstChoice.current?.focus());
   };
-  const coach = active && active === platform ? <PlatformPicker key={active.value} youtube={youtube}
-    value={active.value} accept={() => {
-      active.update('YouTube');
+  const coach = active && active === platform ? <PlatformPicker key={active.value} firstChoice={firstChoice}
+    value={active.value} accept={selection => {
+      active.update(selection);
       const followUp = available.find(row => row.step === active.step && row !== active && !row.value.trim());
       setFocus(followUp?.key ?? active.key);
       requestAnimationFrame(() => (followUp ? answer : saveButton).current?.focus());
@@ -289,20 +290,22 @@ function Fields({ actor, existing, goToGoals, businessId, draft, draftId, sessio
     form={form} coach={coach} editing={!!edit || !!pending || !!editing} /> : <PositionCanvas current={1} nodes={[form]} coach={coach} />;
 }
 
-function PlatformPicker({ youtube, value, accept }: { youtube: Ref<HTMLButtonElement>; value: string; accept: () => void }) {
-  const [picked, pick] = useState(value === 'YouTube');
+function PlatformPicker({ firstChoice, value, accept }: {
+  firstChoice: Ref<HTMLButtonElement>; value: string; accept: (value: string) => void;
+}) {
+  const [picked, pick] = useState(() => simulatedPlatforms(value));
   const question = useId();
-  const hint = useId();
   return <div className={s.bubble}>
-    <p id={question}>打算先在哪个平台做？</p>
+    <p id={question}>打算先在哪些平台做？可以多选，没把握就先选一个，以后随时能加。</p>
     <div className={s.platforms} role="group" aria-labelledby={question}>
-      {['Instagram', 'TikTok', 'YouTube', 'X'].map(name => name === 'YouTube'
-        ? <button key={name} type="button" ref={youtube} aria-pressed={picked} aria-describedby={hint}
-            onClick={() => pick(!picked)}>{name}</button>
-        : <button key={name} type="button" disabled aria-describedby={hint}>{name}</button>)}
+      {PLATFORM_IDS.map((id, index) => <button key={id} type="button" ref={index === 0 ? firstChoice : undefined}
+        aria-pressed={picked.includes(id)}
+        onClick={() => pick(list => list.includes(id) ? list.filter(p => p !== id) : [...list, id])}>
+        {PLATFORMS[id].name}
+      </button>)}
     </div>
-    <p id={hint} className={s.platformHint}>现在先开放 YouTube，其他平台以后开放</p>
-    <button type="button" className={s.primary} disabled={!picked} onClick={accept}>就这些</button>
+    <button type="button" className={s.primary} disabled={!picked.length}
+      onClick={() => accept(picked.map(id => PLATFORMS[id].name).join('、'))}>就这些</button>
   </div>;
 }
 

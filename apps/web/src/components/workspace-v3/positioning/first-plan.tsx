@@ -8,11 +8,12 @@ import { PlanDialog, type PlanModal } from './plan-dialog';
 import { MonthGrid, planIntro } from './month-grid';
 import { PLATFORMS } from '../platforms';
 
-type Summary = Pick<GrowthSummary, 'businessId' | 'stage' | 'goals' | 'slots' | 'asOf'>;
+type Summary = Pick<GrowthSummary, 'businessId' | 'stage' | 'goals' | 'slots' | 'asOf' | 'bindings'>;
 type Context = {
   summary: Summary;
   businessId: string;
   platform: GrowthPlatform;
+  platforms?: GrowthPlatform[];
   positioningVersionId: string;
   goalVersion: number;
   subscribed: boolean;
@@ -23,20 +24,27 @@ type Context = {
 type Command = ReturnType<typeof slotsSaveInput.parse>;
 type Props = Context & { modal?: PlanModal; save: (input: Command) => Promise<void> };
 
-// First month for a single primary platform. No assumed winners and no automatic publishing.
+function matchingGoals({ summary, platforms, platform, positioningVersionId, goalVersion }: Context) {
+  const selected = platforms ?? [platform];
+  if (!positioningVersionId || selected[0] !== platform || selected.length !== summary.goals.length ||
+      new Set(selected).size !== selected.length) return false;
+  return selected.every(id => summary.goals.some(goal => goal.platform === id && goal.positioningVersionId === positioningVersionId
+    && (!summary.bindings || (!!goal.bindingId && goal.bindingId === summary.bindings[id]))
+    && (id !== platform || goal.version === goalVersion) && goal.weeks.some(n => n > 0)));
+}
+
+// One shared slot per date, even when the report names multiple platforms.
 export function firstPlan(input: Context) {
-  const { summary, businessId, platform, goalVersion, positioningVersionId, subscribed, firstTitle } = input;
-  const { stage, goals, slots } = summary;
-  const goal = goals[0];
+  const { summary, businessId, platform, subscribed, firstTitle } = input;
+  const { stage, slots } = summary;
   const directions = [...new Set(input.directions.map(value => value.trim()).filter(Boolean))];
   if (!subscribed || summary.businessId !== businessId || !stage || stage.number !== 1 || stage.planRevision !== 0 ||
-      slots.length || goals.length !== 1 || !goal || goal.platform !== platform || !goal.weeks.some(n => n > 0) ||
-      goal.version !== goalVersion || !positioningVersionId || goal.positioningVersionId !== positioningVersionId ||
+      slots.length || !matchingGoals(input) ||
       !directions.length || directions.some(d => d.length > 80) || !firstTitle.trim() || firstTitle.trim().length > 160) return null;
   const today = localDate(summary.asOf, stage.timeZone);
   const dates = firstPlanDates(stage.startsOn, today);
   if (!dates.length) return null;
-  return schedule(stage.startsOn, dates, 'three', directions, { platforms: [platform], title: firstTitle.trim() }, input.topics);
+  return schedule(stage.startsOn, dates, 'three', directions, { platforms: input.platforms ?? [platform], title: firstTitle.trim() }, input.topics);
 }
 
 export function planCommand(context: Context, uuid = () => crypto.randomUUID(), slots = firstPlan(context)) {
@@ -49,7 +57,8 @@ export function planCommand(context: Context, uuid = () => crypto.randomUUID(), 
 export function FirstPlan(props: Props) {
   const { summary, platform, positioningVersionId, goalVersion, firstTitle, directions } = props;
   const today = summary.stage && localDate(summary.asOf, summary.stage.timeZone);
-  const key = JSON.stringify([summary.businessId, summary.stage, today, platform, positioningVersionId, goalVersion, firstTitle, directions, props.topics]);
+  const key = JSON.stringify([summary.businessId, summary.stage, today, platform, props.platforms, positioningVersionId, goalVersion,
+    summary.goals.map(g => [g.platform, g.version]), firstTitle, directions, props.topics]);
   return <PlanForm key={key} {...props} />;
 }
 
@@ -59,9 +68,8 @@ function PlanForm(props: Props) {
   const busy = useRef(false);
   const base = firstPlan(props);
   if (!props.subscribed) return <p>订阅后可确认首月计划。</p>;
-  const { stage, asOf, goals, businessId } = props.summary;
-  const matches = stage && businessId === props.businessId && goals.length === 1 && goals[0]?.platform === props.platform &&
-    goals[0].version === props.goalVersion && goals[0].positioningVersionId === props.positioningVersionId;
+  const { stage, asOf, businessId } = props.summary;
+  const matches = stage && businessId === props.businessId && matchingGoals(props);
   if (matches && stage.planRevision > 0 && props.summary.slots.length)
     return <p role="status">首月计划已确认，请在当前计划中查看。</p>;
   if (matches && localDate(asOf, stage.timeZone) >= addDays(stage.startsOn, 27))
@@ -92,7 +100,7 @@ function PlanForm(props: Props) {
     saving={state === 'saving'} retry={state === 'retry'} confirm={confirm} />;
   return (
     <section data-first-month="" className="mx-auto grid min-w-0 max-w-6xl gap-5 py-4 [overflow-wrap:anywhere]">
-      <h3 className="text-xl font-semibold">{PLATFORMS[props.platform].name} · 首月计划</h3>
+      <h3 className="text-xl font-semibold">{(props.platforms ?? [props.platform]).map(id => PLATFORMS[id].name).join('、')} · 首月计划</h3>
       <p>{slots.length === 12 ? '每周三条。' : '只安排明天起的剩余日期。'}{planIntro(slots)}</p>
       <MonthGrid startsOn={stage.startsOn} slots={slots} topics={props.topics} />
       {state === 'preview'
