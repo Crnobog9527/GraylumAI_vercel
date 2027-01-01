@@ -66,3 +66,14 @@ it('does not prove absence on listing failure, cleanup failure, or another subje
   await expect(f.adapter().cleanSubject(doc)).rejects.toThrow('ERASURE_IDENTITY_CHANGED');
   expect(f.rpc.mock.calls.some(([, args]) => args.verified)).toBe(false);
 });
+
+it('removes registered image parts before proving zero and leaves unknown paths for review', async () => {
+  const f = fixture();
+  const key = (n: number) => actor + '/' + doc + '/part-' + n;
+  for (const n of [1,2,3,4,5]) f.objects.add(key(n));
+  expect(await f.adapter().cleanSubject(actor)).toMatchObject({ complete:false, manualReview:1 });
+  expect([...f.objects]).toEqual([key(5)]);
+  expect(f.rpc.mock.calls.some(([, args]) => args.verified)).toBe(false);
+  f.objects.clear();
+  expect(await f.adapter().cleanSubject(actor)).toMatchObject({complete:true});
+});

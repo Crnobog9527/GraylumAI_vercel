@@ -83,3 +83,16 @@ it('a sweep does the same pass without the backlog count; the cron and erasure c
   await runLibraryCleanup(client());
   expect(rpc.mock.calls.filter(call => call[0] === 'library_cleanup_backlog')).toHaveLength(1);
 });
+
+it('does not release a deleted image until the original and all reserved parts are absent', async () => {
+  rpc.mockResolvedValueOnce({data:[{...rows[0], image_parts:4}]});
+  const remaining = new Set([rows[0]!.original_path.replace('original','part-4')]);
+  vi.mocked(storage.absent).mockImplementation(async path => !remaining.has(path));
+  await sweepLibrary(client());
+  expect(storage.remove).toHaveBeenCalledWith([...remaining][0]);
+  expect(rpc).toHaveBeenCalledWith('library_cleanup_observe', expect.objectContaining({absent:false}));
+  remaining.clear();
+  rpc.mockResolvedValueOnce({data:[{...rows[0], image_parts:4}]});
+  await sweepLibrary(client());
+  expect(rpc).toHaveBeenCalledWith('library_cleanup_observe', expect.objectContaining({absent:true}));
+});

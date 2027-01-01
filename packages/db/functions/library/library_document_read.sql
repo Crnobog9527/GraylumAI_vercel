@@ -15,5 +15,8 @@ BEGIN
  IF d.id IS NULL OR d.deleted_at IS NOT NULL OR d.status IN ('deleting','failed')
   OR (require_ready AND d.status<>'ready') THEN RAISE EXCEPTION 'LIBRARY_NOT_FOUND'; END IF;
  SELECT * INTO r FROM library_upload_reservations WHERE document_id=did;
+ -- Only the image service can inspect unverified originals. Owner downloads retain
+ -- the existing personal library rules, independently of platform/brand grants.
+ IF r.image_parts IS NOT NULL AND d.status<>'ready' THEN RAISE EXCEPTION 'LIBRARY_NOT_FOUND'; END IF;
  RETURN to_jsonb(d)||jsonb_build_object('path',r.original_path,'guardUntil',r.original_guard_until,'textPath',r.text_path,'textGuardUntil',r.text_guard_until);
 END $function$;

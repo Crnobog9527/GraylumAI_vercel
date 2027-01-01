@@ -47,10 +47,16 @@ type ViewState={search:string;selectedProject:string;scrollTop:number;statusFilt
 const typeLabel:Record<string,string>={unknown:'类型待确认',article:'文章',image_text:'图文',video:'视频'};
 const stageLabel={unknown:'阶段待确认',starting:'起步期',growing:'发展期',mature:'成熟期'} as const;
 
+function revealPublicationError(node:HTMLParagraphElement|null){
+ node?.scrollIntoView({block:'nearest',behavior:'instant'});
+}
+
 function ItemCard({item,account,onSaved,focused}:{item:Item;account:Account;onSaved:()=>Promise<unknown>;focused:boolean}){
  const [open,setOpen]=useState(false),[mode,setMode]=useState<'overview'|'content'|'topic'>('overview'),[history,setHistory]=useState(false);
  const currentMode=useRef(mode);currentMode.current=mode;
- const [pending,setPending]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const [notice,setNotice]=useState('');
+ const [topicError,setTopicError]=useState(''),[finalError,setFinalError]=useState(''),[publicationError,setPublicationError]=useState('');
+ const [topicRecovery,setTopicRecovery]=useState(false),[finalRecovery,setFinalRecovery]=useState(false);
  const [publicationRecovery,setPublicationRecovery]=useState(false);
  // A pristine form reads directly from the query. The first edit pins all fields
  // and their revision together, even when the query replaces a cached item.
@@ -65,71 +71,158 @@ function ItemCard({item,account,onSaved,focused}:{item:Item;account:Account;onSa
  const {plannedDate,publicationStatus,publishedDate}=pub;
  const {contentType,revision,title,brief,day}=topic;
  const publicationConflict=!publicationRecovery && pub.revision!==publication.revision;
- const topicConflict=!pending && revision!==item.revision;
+ const topicConflict=!topicRecovery && revision!==item.revision;
  // Keep retries manual even if connectivity changes between the check and mutateAsync.
- const edit=trpc.opc.editLibrary.useMutation({networkMode:'always'}),finalize=trpc.opc.saveContentManual.useMutation();
- const publicationEdit=trpc.opc.publicationUiChange.useMutation();
+ const edit=trpc.opc.editLibrary.useMutation({networkMode:'always'});
+ const finalize=trpc.opc.saveContentManual.useMutation({networkMode:'always'});
+ const publicationEdit=trpc.opc.publicationUiChange.useMutation({networkMode:'always'});
+ const pending=topicRecovery||finalRecovery||publicationEdit.isPending;
  const kind=item.contentType==='video'?'script':'brief';
  const versions=useMemo(()=>item.content.filter(version=>version.kind===kind).sort((a,b)=>b.version-a.version),[item.content,kind]);
  const latest=versions[0];
  const editKey='opc-library-edit:'+item.workItemId,finalKey='opc-library-final:'+item.workItemId;
- useEffect(()=>{setPending(Boolean(localStorage.getItem(editKey)||localStorage.getItem(finalKey)));},[editKey,finalKey]);
- useEffect(()=>{setPublicationRecovery(Boolean(sessionStorage.getItem('opc-publication:'+item.workItemId)));},[item.workItemId]);
+ const publicationKey='opc-publication:'+item.workItemId;
+ useEffect(()=>{
+  const editRequest=localStorage.getItem(editKey),publicationRequest=sessionStorage.getItem(publicationKey);
+  setTopicRecovery(Boolean(editRequest));
+  setFinalRecovery(Boolean(localStorage.getItem(finalKey)));
+  setPublicationRecovery(Boolean(publicationRequest));
+  // Show what the existing retry will actually send, even after a remount.
+  if(editRequest){
+   try{
+    const {patch,expectedRevision}=JSON.parse(editRequest);
+    setMetadataDraft({...patch,revision:expectedRevision});
+   }catch{setTopicError('无法读取本机保留的选题，请先核对已保存的内容。');}
+  }
+  if(publicationRequest){
+   try{
+    const {plannedDate,status,publishedDate,expectedRevision}=JSON.parse(publicationRequest);
+    setPublicationDraft({plannedDate:plannedDate??'',publicationStatus:status,publishedDate:publishedDate??'',revision:expectedRevision});
+   }catch{setPublicationError('无法读取本机保留的发布信息，请先核对已保存的内容。');}
+  }
+ },[editKey,finalKey,publicationKey]);
  useEffect(()=>{if(focused){document.getElementById('item-'+item.workItemId)?.scrollIntoView({block:'center'});setOpen(true);}},[focused,item.workItemId]);
  useEffect(()=>{if(!open)return;function escape(event:KeyboardEvent){if(event.key==='Escape'&&!pending&&!history&&!document.querySelector('[role="dialog"][aria-label="编辑标题与正文"], [role="dialog"][aria-label="历史版本"]')){setOpen(false);setMode('overview');}}window.addEventListener('keydown',escape);return()=>window.removeEventListener('keydown',escape);},[open,pending,history]);
  function finalized(){setOpen(false);setMode('overview');toast.success('正文稿件已定稿');}
- function beginMetadata(){setError('');setNotice('');setMode('topic');}
+ function beginMetadata(){if(!topicRecovery)setTopicError('');setNotice('');setMode('topic');}
+ // A second click can arrive before the mutation disables its button. Do not queue it
+ // behind the first request: by then the saved request id may have been cleared.
+ const saving=useRef(new Set<string>());
+ async function saveOnce(key:string,send:()=>Promise<void>){
+  if(saving.current.has(key))return;
+  saving.current.add(key);
+  try{await navigator.locks.request(key,send);}
+  finally{saving.current.delete(key);}
+ }
  async function saveMetadata(){
   if(topicConflict)return;
-  setError('');
-  try{await navigator.locks.request(editKey,async()=>{
+  setTopicError('');
+  try{await saveOnce(editKey,async()=>{
    const raw=localStorage.getItem(editKey);
    const frozen=raw?JSON.parse(raw):{requestId:crypto.randomUUID(),target:'item' as const,targetId:item.workItemId,
     expectedRevision:revision,patch:{title:title.trim(),brief:brief.trim(),day,contentType}};
-   localStorage.setItem(editKey,JSON.stringify(frozen));setPending(true);
+   localStorage.setItem(editKey,JSON.stringify(frozen));setTopicRecovery(true);
    if(!navigator.onLine){
-    setError('网络已断开，还不确定有没有保存成功。你的修改已保留，请联网后点「恢复原保存」。');
+    setTopicError('网络已断开，还不确定有没有保存成功。你的修改已保留，请联网后点「恢复原保存」。');
     return;
    }
    await edit.mutateAsync(frozen);
    localStorage.removeItem(editKey);
    await onSaved();
-   setMetadataDraft(null);setPending(false);setNotice('选题方向已保存');setMode('content');
+   setMetadataDraft(null);setTopicRecovery(false);setNotice('选题方向已保存');setMode('content');
   });}catch(cause){
    const code=workWriteRefusal(cause);
-   if(code){localStorage.removeItem(editKey);setPending(false);await onSaved();setError(opcRejectedCopy(code,'topic'));}
-   else setError(opcUnconfirmedCopy('topic','恢复原保存'));
+   if(code){localStorage.removeItem(editKey);setTopicRecovery(false);await onSaved();setTopicError(opcRejectedCopy(code,'topic'));}
+   else setTopicError(opcUnconfirmedCopy('topic','恢复原保存'));
   }
  }
- async function finalizeLatest(){if(!latest||!item.sourceAvailable)return;if(localStorage.getItem('opc-content-draft:'+item.workItemId+':'+kind)||localStorage.getItem('opc-content-draft:'+item.workItemId)){setError('有未保存编辑。请先进入稿件编辑，确认内容后再定稿。');return;}setError('');try{await navigator.locks.request(finalKey,async()=>{const raw=localStorage.getItem(finalKey);const frozen=raw?JSON.parse(raw):{workItemId:item.workItemId,requestId:crypto.randomUUID(),expectedVersion:latest.version,sourceContentId:latest.id,kind,status:'final' as const,title:latest.title||item.title,body:latest.body??''};localStorage.setItem(finalKey,JSON.stringify(frozen));setPending(true);await finalize.mutateAsync(frozen);localStorage.removeItem(finalKey);setPending(false);await onSaved();if(currentMode.current==='overview'&&!localStorage.getItem('opc-content-draft:'+item.workItemId+':'+kind))finalized();else toast.success('正文稿件已定稿，后续编辑已保留');});}catch(cause){const code=workWriteRefusal(cause);if(code){localStorage.removeItem(finalKey);setPending(false);await onSaved();setError(opcRejectedCopy(code,'finalize'));}else setError(opcUnconfirmedCopy('finalize','恢复原定稿'));}}
+ async function finalizeLatest(){
+  if(!latest||!item.sourceAvailable)return;
+  const draftKey='opc-content-draft:'+item.workItemId;
+  // A final saved without typing has a pending editor request but no local draft.
+  const saveKey='opc-content-save:'+item.workItemId;
+  if(localStorage.getItem(saveKey+':'+kind)||localStorage.getItem(saveKey)){
+   setFinalError('稿件编辑里还有一次保存未确认，请先进入稿件编辑恢复原操作。');
+   return;
+  }
+  if(localStorage.getItem(draftKey+':'+kind)||localStorage.getItem(draftKey)){
+   setFinalError('有未保存编辑。请先进入稿件编辑，确认内容后再定稿。');
+   return;
+  }
+  setFinalError('');
+  try{
+   await saveOnce(finalKey,async()=>{
+    const raw=localStorage.getItem(finalKey);
+    const frozen=raw?JSON.parse(raw):{workItemId:item.workItemId,requestId:crypto.randomUUID(),expectedVersion:latest.version,
+     sourceContentId:latest.id,kind,status:'final' as const,title:latest.title||item.title,body:latest.body??''};
+    localStorage.setItem(finalKey,JSON.stringify(frozen));
+    setFinalRecovery(true);
+    if(!navigator.onLine){
+     setFinalError('网络已断开，稿件已保留。请联网后点「恢复原定稿」。');
+     return;
+    }
+    await finalize.mutateAsync(frozen);
+    localStorage.removeItem(finalKey);
+    setFinalRecovery(false);
+    await onSaved();
+    if(currentMode.current==='overview'&&!localStorage.getItem(draftKey+':'+kind))finalized();
+    else toast.success('正文稿件已定稿，后续编辑已保留');
+   });
+  }catch(cause){
+   const code=workWriteRefusal(cause);
+   if(code){
+    localStorage.removeItem(finalKey);
+    setFinalRecovery(false);
+    await onSaved();
+    setFinalError(opcRejectedCopy(code,'finalize'));
+   }else setFinalError(opcUnconfirmedCopy('finalize','恢复原定稿'));
+  }
+ }
  async function savePublication(){
   if(publicationConflict)return;
-  const key='opc-publication:'+item.workItemId;setError('');
-  try{await navigator.locks.request(key,async()=>{
-   const raw=sessionStorage.getItem(key);
+  setPublicationError('');
+  try{await saveOnce(publicationKey,async()=>{
+   const raw=sessionStorage.getItem(publicationKey);
    if(!raw && publicationStatus==='published'){
-    if(!publishedDate||!versions.some(version=>version.status==='final')){setError('请先将稿件定稿，并填写实际发布日期。');return;}
-    if(publishedDate>new Date().toLocaleDateString('sv-SE')){setError('实际发布日期不能晚于今天，未来安排请填写预计发布日期。');return;}
+    if(!publishedDate||!versions.some(version=>version.status==='final')){setPublicationError('请先将稿件定稿，并填写实际发布日期。');return;}
+    if(publishedDate>new Date().toLocaleDateString('sv-SE')){setPublicationError('实际发布日期不能晚于今天，未来安排请填写预计发布日期。');return;}
    }
    const frozen=raw?JSON.parse(raw):{workItemId:item.workItemId,requestId:crypto.randomUUID(),expectedRevision:pub.revision,
     plannedDate:plannedDate||null,status:publicationStatus,publishedDate:publicationStatus==='published'?publishedDate:null};
-   sessionStorage.setItem(key,JSON.stringify(frozen));setPublicationRecovery(true);setPending(true);
+   sessionStorage.setItem(publicationKey,JSON.stringify(frozen));
+   setPublicationRecovery(true);
+   if(!navigator.onLine){
+    setPublicationError('网络已断开，发布信息已保留。请联网后点「恢复原保存」。');
+    return;
+   }
    await publicationEdit.mutateAsync(frozen);
-   sessionStorage.removeItem(key);
+   sessionStorage.removeItem(publicationKey);
    await onSaved();
-   setPublicationDraft(null);setPublicationRecovery(false);setPending(false);
+   setPublicationDraft(null);setPublicationRecovery(false);
   });}
-  catch(cause){const code=workWriteRefusal(cause);if(code){sessionStorage.removeItem(key);setPublicationRecovery(false);setPending(false);await onSaved();setError(opcRejectedCopy(code,'publication'));}else {setPending(false);setError(opcUnconfirmedCopy('publication','恢复原保存'));}}
+  catch(cause){
+   const code=workWriteRefusal(cause);
+   if(code){
+    sessionStorage.removeItem(publicationKey);
+    setPublicationRecovery(false);
+    await onSaved();
+    setPublicationError(opcRejectedCopy(code,'publication'));
+   }else setPublicationError(opcUnconfirmedCopy('publication','恢复原保存'));
+  }
  }
  return <article id={'item-'+item.workItemId} className={styles.item}>
   <button className={styles.itemOpen} onClick={()=>{setOpen(true);setMode('overview');setNotice('');}}><span><strong>{item.title}</strong><small>{typeLabel[item.contentType??'unknown']}</small></span><span>{platformName(account.platform)}<small>{(account.displayName??account.account)}</small></span><span>{latest?`v${latest.version} ${latest.status==='final'?'已定稿':'草稿'}`:'待创作'}</span><span>{item.publication?.status==='published'?<>已发布<small>{item.publication.publishedDate} · v{item.publication.publishedVersion}<br/>手动登记</small></>:'未发布'}</span><span>{item.createdAt?new Date(item.createdAt).toLocaleDateString('sv-SE'):'—'}</span><span>{item.publication?.plannedDate??'未安排'}</span></button>
   {open&&<div className={styles.backdrop} onMouseDown={event=>{if(event.target===event.currentTarget&&!pending)setOpen(false);}}><div role="dialog" aria-modal="true" aria-label="选题详情" className={styles.dialog}>
    <header className={styles.dialogHead}><h2>选题详情</h2><button aria-label="关闭窗口" disabled={pending} onClick={()=>setOpen(false)}>×</button></header>
-   {mode==='overview'&&<div className={styles.dialogBody}>{notice&&<p role="status" className={styles.success}>{notice}</p>}<div className={styles.detailIntro}><h3>{item.title}</h3><p>{platformName(account.platform)} · {(account.displayName??account.account)} · {typeLabel[item.contentType??'unknown']} · {latest?`v${latest.version} ${latest.status==='final'?'已定稿':'草稿'}`:'待起草'}</p></div><section><div className={styles.sectionTitle}><h4>正文稿件</h4><span>创建于 {item.createdAt?new Date(item.createdAt).toLocaleDateString('sv-SE').replaceAll('-','/'):'—'}{item.publication?.publishedVersion?` · 发布记录关联 v${item.publication.publishedVersion}`:''}</span></div><p className={styles.preview}>{latest?(latest.contentAvailable?latest.body:'该版本来源已不可用，正文暂不展示。'):'还没有正文稿件。'}</p><div className={styles.actionRow}><button disabled={!item.sourceAvailable} onClick={()=>setMode('content')}>编辑稿件</button><button onClick={()=>setHistory(true)}>稿件历史</button><Link href={'/app/runtime?session='+item.sessionId}>继续讨论</Link><button disabled={!latest||!item.sourceAvailable||latest.status==='final'||finalize.isPending} onClick={finalizeLatest}>{pending?'恢复原定稿':'确认定稿当前稿件'}</button></div></section><section><h4>发布安排</h4><div className={styles.publicationForm}><div className={styles.publicationFields}><label>预计发布日期<input aria-label="预计发布日期" disabled={publicationRecovery} type="date" value={plannedDate} onChange={event=>setPublicationDraft({...pub,plannedDate:event.target.value})}/></label><label>发布状态<select aria-label="发布状态" disabled={publicationRecovery} value={publicationStatus} onChange={event=>setPublicationDraft({...pub,publicationStatus:event.target.value as 'unpublished'|'published'})}><option value="unpublished">未发布</option><option value="published">已发布（手动登记）</option></select></label></div>{publicationStatus==='published'&&<div className={styles.publicationActual}><p>{item.publication?.publishedVersion?`登记的是定稿版本 v${item.publication.publishedVersion}`:'登记的是最新一版定稿'}，这里只做记录，不会替你发布到平台。</p><label>实际发布日期<input aria-label="实际发布日期" disabled={publicationRecovery} type="date" value={publishedDate} onChange={event=>setPublicationDraft({...pub,publishedDate:event.target.value})}/></label></div>}{publicationConflict&&<p role="alert" className={styles.error}>发布信息已有新版本。已保留你的输入，载入后将替换当前输入。<button type="button" onClick={()=>{setPublicationDraft(null);setError('');}}>载入最新版本</button></p>}
-    <button type="button" disabled={publicationConflict||publicationEdit.isPending||!item.sourceAvailable} onClick={savePublication}>{publicationRecovery?'恢复原保存':'保存发布信息'}</button></div><PublishEntry workItemId={item.workItemId} finalized={versions.some(version=>version.status==='final')}/></section>{error&&<p role="alert" className={styles.error}>{error}</p>}</div>}
+   {mode==='overview'&&<div className={styles.dialogBody}>{notice&&<p role="status" className={styles.success}>{notice}</p>}<div className={styles.detailIntro}><h3>{item.title}</h3><p>{platformName(account.platform)} · {(account.displayName??account.account)} · {typeLabel[item.contentType??'unknown']} · {latest?`v${latest.version} ${latest.status==='final'?'已定稿':'草稿'}`:'待起草'}</p></div><section><div className={styles.sectionTitle}><h4>正文稿件</h4><span>创建于 {item.createdAt?new Date(item.createdAt).toLocaleDateString('sv-SE').replaceAll('-','/'):'—'}{item.publication?.publishedVersion?` · 发布记录关联 v${item.publication.publishedVersion}`:''}</span></div><p className={styles.preview}>{latest?(latest.contentAvailable?latest.body:'该版本来源已不可用，正文暂不展示。'):'还没有正文稿件。'}</p><div className={styles.actionRow}><button disabled={!item.sourceAvailable} onClick={()=>setMode('content')}>编辑稿件</button><button onClick={()=>setHistory(true)}>稿件历史</button><Link href={'/app/runtime?session='+item.sessionId}>继续讨论</Link><button disabled={!latest||!item.sourceAvailable||(!finalRecovery&&latest.status==='final')||finalize.isPending} onClick={finalizeLatest}>{finalRecovery?'恢复原定稿':'确认定稿当前稿件'}</button></div>
+    {finalError&&<p role="alert" className={styles.error}>{finalError}</p>}
+   </section><section><h4>发布安排</h4><div className={styles.publicationForm}><div className={styles.publicationFields}><label>预计发布日期<input aria-label="预计发布日期" disabled={publicationRecovery} type="date" value={plannedDate} onChange={event=>setPublicationDraft({...pub,plannedDate:event.target.value})}/></label><label>发布状态<select aria-label="发布状态" disabled={publicationRecovery} value={publicationStatus} onChange={event=>setPublicationDraft({...pub,publicationStatus:event.target.value as 'unpublished'|'published'})}><option value="unpublished">未发布</option><option value="published">已发布（手动登记）</option></select></label></div>{publicationStatus==='published'&&<div className={styles.publicationActual}><p>{item.publication?.publishedVersion?`登记的是定稿版本 v${item.publication.publishedVersion}`:'登记的是最新一版定稿'}，这里只做记录，不会替你发布到平台。</p><label>实际发布日期<input aria-label="实际发布日期" disabled={publicationRecovery} type="date" value={publishedDate} onChange={event=>setPublicationDraft({...pub,publishedDate:event.target.value})}/></label></div>}{publicationConflict&&<p role="alert" className={styles.error}>发布信息已有新版本。已保留你的输入，载入后将替换当前输入。<button type="button" onClick={()=>{setPublicationDraft(null);setPublicationError('');}}>载入最新版本</button></p>}
+    <button type="button" disabled={publicationConflict||publicationEdit.isPending||!item.sourceAvailable} onClick={savePublication}>{publicationRecovery?'恢复原保存':'保存发布信息'}</button>
+    {publicationError&&<p ref={revealPublicationError} role="alert" className={styles.error}>{publicationError}</p>}
+    </div><PublishEntry workItemId={item.workItemId} finalized={versions.some(version=>version.status==='final')}/></section></div>}
    {mode==='content'&&<div className={styles.contentEditor}><button className={styles.back} onClick={()=>setMode('overview')}>← 返回详情</button><button type="button" className={styles.topicOverview} onClick={beginMetadata}><span><strong>选题方向</strong><small>{item.title} · {typeLabel[item.contentType??'unknown']}</small><small>{item.brief||'暂无选题简报'}</small></span><span>查看与修改 →</span></button>{notice&&<p role="status" className={styles.success}>{notice}</p>}<ContentEditor item={{...item,platform:account.platform,account:(account.displayName??account.account)}} onSaved={onSaved} onFinalized={finalized}/></div>}
-   {mode==='topic'&&<div className={styles.topicPage}><button className={styles.back} onClick={()=>setMode('content')}>← 返回稿件</button><div className={styles.metaForm}><h3>选题方向</h3><p className={styles.muted}>这是一句话的创作方向，不是正文。修改后不会改写已有稿件。</p><label>内容类型<select aria-label="内容类型" disabled={pending||edit.isPending||item.content.length>0||item.publication?.status==='published'} value={contentType} onChange={event=>setMetadataDraft({...topic,contentType:event.target.value})}>{Object.entries(typeLabel).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label><label>方向名称<input aria-label="方向名称" disabled={pending||edit.isPending} value={title} maxLength={160} onChange={event=>setMetadataDraft({...topic,title:event.target.value})}/></label><label>选题简报<textarea aria-label="选题简报" disabled={pending||edit.isPending} value={brief} maxLength={2000} onChange={event=>setMetadataDraft({...topic,brief:event.target.value})}/></label><label>时间节点<input aria-label="时间节点" disabled={pending||edit.isPending} type="date" value={day} onChange={event=>setMetadataDraft({...topic,day:event.target.value})}/></label>{error&&<p role="alert" className={styles.error}>{error}</p>}{topicConflict&&<p role="alert" className={styles.error}>选题已有新版本。已保留你的输入，载入后将替换当前输入。<button type="button" onClick={()=>{setMetadataDraft(null);setError('');}}>载入最新版本</button></p>}
-    <button className={styles.saveTopic} disabled={topicConflict||edit.isPending||(!pending&&(!title.trim()||!brief.trim()||!day))} onClick={saveMetadata}>{pending?'恢复原保存':'保存选题方向'}</button></div></div>}
+   {mode==='topic'&&<div className={styles.topicPage}><button className={styles.back} onClick={()=>setMode('content')}>← 返回稿件</button><div className={styles.metaForm}><h3>选题方向</h3><p className={styles.muted}>这是一句话的创作方向，不是正文。修改后不会改写已有稿件。</p><label>内容类型<select aria-label="内容类型" disabled={topicRecovery||edit.isPending||item.content.length>0||item.publication?.status==='published'} value={contentType} onChange={event=>setMetadataDraft({...topic,contentType:event.target.value})}>{Object.entries(typeLabel).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label><label>方向名称<input aria-label="方向名称" disabled={topicRecovery||edit.isPending} value={title} maxLength={160} onChange={event=>setMetadataDraft({...topic,title:event.target.value})}/></label><label>选题简报<textarea aria-label="选题简报" disabled={topicRecovery||edit.isPending} value={brief} maxLength={2000} onChange={event=>setMetadataDraft({...topic,brief:event.target.value})}/></label><label>时间节点<input aria-label="时间节点" disabled={topicRecovery||edit.isPending} type="date" value={day} onChange={event=>setMetadataDraft({...topic,day:event.target.value})}/></label>{topicError&&<p role="alert" className={styles.error}>{topicError}</p>}{topicConflict&&<p role="alert" className={styles.error}>选题已有新版本。已保留你的输入，载入后将替换当前输入。<button type="button" onClick={()=>{setMetadataDraft(null);setTopicError('');}}>载入最新版本</button></p>}
+    <button className={styles.saveTopic} disabled={topicConflict||edit.isPending||(!topicRecovery&&(!title.trim()||!brief.trim()||!day))} onClick={saveMetadata}>{topicRecovery?'恢复原保存':'保存选题方向'}</button></div></div>}
   </div></div>}
   {history&&<VersionCompare versions={versions} onClose={()=>setHistory(false)}/>}
  </article>;

@@ -5,16 +5,20 @@ import { useState } from 'react';
 import { trpc } from '@/trpc/client';
 import type { GrantItem, GrantPage, ScopeEdit } from '@repo/api/src/shared/libraryGrants';
 import { platformName } from '@/components/publish-monitor/labels';
+import { ProductionImage } from './production-image';
 import s from './my-documents.module.css';
 
-export function DocumentGrants() {
+export function DocumentGrants({reload}:{reload?:()=>void}) {
   const enabled = trpc.library.grantsOn.useQuery(undefined, {retry:false, gcTime:0});
   const [open, setOpen] = useState(false);
   if (!enabled.data || enabled.isError) return null;
-  return <details onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary>管理自写文章、图片和成片的品牌与账号授权</summary>
-    {open && <GrantList />}
-  </details>;
+  return <>
+    {reload && <ProductionImage reload={reload} />}
+    <details onToggle={e => setOpen(e.currentTarget.open)}>
+      <summary>管理自写文章、图片和成片的品牌与账号授权</summary>
+      {open && <GrantList />}
+    </details>
+  </>;
 }
 
 function GrantList() {

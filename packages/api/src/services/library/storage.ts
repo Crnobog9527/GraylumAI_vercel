@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
+import { IMAGE_LIMIT } from '../../shared/productionImage';
 import { storageFor } from '../../lib/fileStore';
 import { BUCKET, canonicalPath, MAX_BYTES } from './content';
 
@@ -48,14 +49,15 @@ export function libraryStorage(client: SupabaseClient) {
       if (error || !data) throw failure();
       return data.signedUrl;
     },
-    async inspect(path: string, full: boolean, allowEmpty = false) {
+    async inspect(path: string, full: boolean | 'thumbnail', allowEmpty = false) {
+      const limit = full === 'thumbnail' ? IMAGE_LIMIT : MAX_BYTES;
       check(path);
       if (allowEmpty && (!full || !path.endsWith('/text'))) throw failure();
       const info = await bucket.info(path);
       if (info.error || !info.data) throw failure();
       const size = info.data.size;
       const contentType = info.data.contentType;
-      if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < (allowEmpty ? 0 : 1) || size > MAX_BYTES) throw new Error('LIBRARY_SIZE');
+      if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < (allowEmpty ? 0 : 1) || size > limit) throw new Error('LIBRARY_SIZE');
       const signed = await bucket.createSignedUrl(path, 60);
       if (signed.error || !signed.data) throw failure();
       // Only a service-created URL is fetched. No user URL, redirects, parser, or image decoder.
@@ -73,7 +75,7 @@ export function libraryStorage(client: SupabaseClient) {
         while (true) {
           const next = await reader.read();
           if (next.done) break;
-          if (full && length + next.value.length > MAX_BYTES) throw new Error('LIBRARY_SIZE');
+          if (full && length + next.value.length > limit) throw new Error('LIBRARY_SIZE');
           const part = full ? next.value : next.value.subarray(0, Math.max(0, 32 - length));
           parts.push(part); length += part.length;
           if (!full && length >= 32) break;
