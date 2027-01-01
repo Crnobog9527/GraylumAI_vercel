@@ -2,6 +2,7 @@
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import type { LoopPageProps } from '../loop-page';
+import { GoalTargetProvider } from '../position-start/goal-target';
 import { PositionEdits } from '../position-start/edits';
 import { GoalCanvas as Canvas } from './index';
 import { AccountReads, useAccountReads } from '../account-reads';
@@ -87,9 +88,9 @@ it('rejects foreign accounts and cached grants but allows reading an existing pl
 });
 
 it('opens only the current draft in the canvas and never links out to the old conversation', () => {
-  const page = () => render(<PositionEdits>
+  const page = () => render(<GoalTargetProvider><PositionEdits>
     <GoalCanvas {...props} facts={{ ...props.facts, stage: null, goals: [], slots: [] }} />
-  </PositionEdits>);
+  </PositionEdits></GoalTargetProvider>);
   entitlement.mockReturnValue({ isFetchedAfterMount: true, data: { level: 'pro' } });
   const draft = (id: string) => ({ isFetchedAfterMount: true, data: {
     draftId: 'own', snapshot: { state: 'published' }, report: { available: true, id,

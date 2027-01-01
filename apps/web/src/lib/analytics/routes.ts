@@ -50,6 +50,7 @@ const APP_TEMPLATES = [
   '/app/expert-consult',
   '/app/runtime',
   '/app/positioning',
+  '/app/positioning/interview', // Retired static route, never a draft ID.
   '/app/positioning/[draftId]',
   '/app/positioning/[draftId]/review/[reviewId]',
   '/app/positioning/[draftId]/topics',
