@@ -2,7 +2,7 @@
 'use client';
 
 import { displayDate } from '../display-date';
-import { lazy, Suspense, useContext, useEffect, useRef, useState } from 'react';
+import { lazy, useContext, useEffect, useRef, useState } from 'react';
 import { ArrowRight, CalendarDays, PenLine } from 'lucide-react';
 import { trpc } from '@/trpc/client';
 import type { LoopPageProps } from '../loop-page';
@@ -16,7 +16,6 @@ import { TopicDirectory } from './topic-directory';
 import { WorksDirectory } from './directories';
 import d from './directory.module.css';
 import { independentRows } from './directory-model';
-
 import s from './writing.module.css';
 
 type Selection = LoopPageProps & { slot: Slot; brief: Brief };
@@ -129,14 +128,10 @@ export function WritingCanvas(props: LoopPageProps) {
   if (works) slots.push(...independentRows(facts, view.platform));
   const selected = slots.find(slot => slot.id === slotId) ?? props.daySlot;
   if (facts.independentWorks && selected && (works || (!props.readOnly && !selected.workItemId && selected.state === 'open'))) {
-    return <Suspense fallback={<p role="status">正在读取作品…</p>}>
-      <PlatformWorkspace key={facts.businessId + ':' + selected.id} {...props} slot={selected}/>
-    </Suspense>;
+    return <PlatformWorkspace key={facts.businessId + ':' + selected.id} {...props} slot={selected}/>;
   }
   if (works && slotId && selected?.workItemId) {
-    return <Suspense fallback={<p role="status">正在读取作品…</p>}>
-      <WorkCanvas key={selected.workItemId} {...props} slot={selected} workItemId={selected.workItemId} />
-    </Suspense>;
+    return <WorkCanvas key={selected.workItemId} {...props} slot={selected} workItemId={selected.workItemId} />;
   }
   return <WithBrief page={props}>
     {brief => <section className={d.page} key={[view.brand.id, view.platform, view.tab, slotId].join(':')}>

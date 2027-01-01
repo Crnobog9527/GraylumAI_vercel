@@ -115,7 +115,9 @@ function LoopPage(props: LoopPageProps) {
     case 'goals': return props.readOnly && !props.facts.stage
       ? <PositionStart businessId={props.view.brand.id} /> : <GoalCanvas {...props} />;
     case 'topics':
-    case 'works': return <WritingCanvas {...props} />;
+    case 'works': return <Suspense fallback={<p role="status">正在读取作品…</p>}>
+      <WritingCanvas {...props} />
+    </Suspense>;
     case 'schedule':
     case 'review': {
       const { daySlot, facts } = props;
