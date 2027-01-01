@@ -76,7 +76,7 @@ export function VoiceCoach({actor,brand,source,profile}:{actor:string;brand:stri
     stance:profile.stance,phrases:profile.phrases.join('、'),avoid:profile.avoid.join('、'),platforms:profile.platforms}), ...values};
   function answer(text:string) {
     const correction=text.match(/^不像[^，,。]*[，,。]\s*(.+)/)?.[1];
-    const decline=/^(不用改了|不用了|不改了|退回)/;
+    const decline=/^(不用改了?|不用了|不改了?|退回)/;
     if(!asking && correction && !decline.test(correction)) return suggest(correction,previous);
     if(step===2 && /^(不用了|没有特别的|没有|无)[。！! ]*$/.test(text)) text='没有特别的';
     if (decline.test(text) || text.startsWith('不像')) return {reply:'保留原样。',verdict:'decline' as const};

@@ -270,3 +270,49 @@ it('accepts explicit weekend and weekly limits in either order',async()=>{
   expect(a.add).toEqual(b.add);
   expect(a.add?.[0].weekend).toBe('true');
 });
+
+it.each([
+  '2 万太高了','达不到 2 万','不能定 2 万','2 万零五百','我先不改目标，25,000 只是举例',
+  '假如定 2 万呢？','2 万可以吗','这个月做不到 2 万','2万元','2 5000','TikTok 和 Instagram 定 2 万','25,00','2万？',
+])('rejects non-commitments or incomplete goal amounts: %s',async q=>{
+  const reply=await context.respond(q,context.initial,[context.initial[0]]);
+  expect(reply).toMatchObject({rejected:true});
+  expect(reply.add).toBeUndefined();
+});
+it.each(['25,000','这个月定 2.5 万','TikTok 目标改为 25000','定 25k'])('accepts a complete goal: %s',async q=>{
+  expect((await context.respond(q,context.initial,[])).add?.[0].total).toBe('25000');
+});
+
+const sharing=division({客人故事:['TikTok','Instagram'],过程揭秘:['TikTok'],定价透明:['Instagram','X']},['TikTok','Instagram','X']);
+it.each(['不要发','别发','不想发','不发','停发','撤下','移除','取消','去掉','不再发','别再发'])(
+  'removes an existing destination and blocks removing the last one: %s',async verb=>{
+    const result=await sharing.respond('定价透明'+verb+' Instagram',sharing.initial,[]);
+    expect(JSON.parse(result.add![0].matrix).定价透明).toEqual(['X']);
+    const refused=await sharing.respond('定价透明'+verb+' Instagram',sharing.initial,[sharing.initial[0]]);
+    expect(refused.reply).toContain('至少');
+    expect(refused).toMatchObject({rejected:true});
+  });
+it.each(['客人故事不要发 X','客人故事别发 X','客人故事不要发 TikTok','过程揭秘不想发 Instagram',
+  '客人故事发 X 吗？','客人故事也发 X 和 TikTok','客人故事不只发 X','定价透明发 Instagram，客人故事别发 X',
+])('never adds a destination from a refusal, question or conflicting request: %s',async q=>{
+  const result=await sharing.respond(q,sharing.initial,[sharing.initial[0]]);
+  expect(result).toMatchObject({rejected:true});
+  expect(result.add).toBeUndefined();
+});
+it.each(['不知道怎么选','我还不知道怎么选','怎么选比较好？','我还没决定','应该选哪个','选拉新吗？','先不选'])(
+  'keeps adaptation questions open: %s',async q=>{
+    const result=await adapt('TikTok',fields[0],'经验待验证','示例',true).respond(q,[],[]);
+    expect(result.add).toBeUndefined();
+  });
+it.each(['为什么减掉定价透明？','为什么是每周两条？'])('preserves a weekly choice for an explanation: %s',async q=>{
+  const result=await schedule.respond(q,schedule.initial,[schedule.initial[0]]);
+  expect(result.rejected).toBeFalsy();
+  expect(result.add).toBeUndefined();
+});
+it('does not turn indecision into a new free-text proposal',async()=>{
+  for(const scene of [revision('示例'),pillar(3),jury(['章节','原','新','短']),angles,next]){
+    const reply=await scene.respond('我还不知道怎么选',scene.initial,[scene.initial[0]]);
+    expect(reply.add).toBeUndefined();
+    expect(reply.rejected).toBe(true);
+  }
+});

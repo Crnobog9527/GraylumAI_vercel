@@ -1,7 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
-import { option, type Scene } from './discussion';
+import { option, undecided, type Scene } from './discussion';
 
-export const needsExplanation=(q:string)=>q.includes('为什么') || /^(我)?(还)?(不知道|不确定|没想好|怎么选)[。？！?!]*$/.test(q);
+export const needsExplanation=(q:string)=>undecided(q) ||
+  /为什么|怎么办|选什么|哪个好|哪一个|建议呢|不清楚|不太懂|还在考虑|不想选|别选|取消|[？?]|[吗呢嘛][。！!]*$/.test(q);
 
 export function adapt(platform:string,field:string[],source:string,why:string,required:boolean):Scene {
   const [key,first,second,other]=field;

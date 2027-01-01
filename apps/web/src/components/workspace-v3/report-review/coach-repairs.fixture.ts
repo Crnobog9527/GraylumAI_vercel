@@ -156,7 +156,7 @@ export function checkRepairs(open:(content?:string)=>ReturnType<typeof openTab>)
     await click(p,'关闭报告');await ui(entry(p)).toBeFocused();
   });
   for(const phrase of ['不用了','不改了','不像','就用这版',
-    '不像我说话，不用改了','不像我说话，不用了','不像我说话，不改了','不像我说话，退回']) check('recognizes '+phrase,'voice',async p=>{
+    '不像我说话，不用改了','不像我说话，不用了','不像我说话，不改了','不像我说话，退回','不像我说话，不用改']) check('recognizes '+phrase,'voice',async p=>{
     await click(p,'更直接一点');await p.locator('ins').first().waitFor();await send(p,phrase);
     await ui(p.locator('ins')).toHaveCount(0);
     await ui(p.getByLabel('文风预览').locator('dl')).not.toContainText('家人们、了');

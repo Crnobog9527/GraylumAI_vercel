@@ -191,6 +191,8 @@ it.each([
   ['按剩下的时间重排','为什么推荐第一个？','这两周每周最多 0 条，先停一下'],
   ['和教练商量目标','为什么这么建议？','这个月定 100'],
   ['改平台分工','为什么这么分？','定价透明不发 Instagram'],
+  ['改平台分工','为什么这么分？','定价透明别发 Instagram'],
+  ['和教练商量目标','为什么这么建议？','我先不改目标，25,000 只是举例'],
 ])('clears refused conditions but preserves questions in %s (%s / %s)',async (menu,why,request)=>{
   const {page,errors,close}=await openTab(browser,html,{width:1280});
   const btn=(name:string)=>page.getByRole('button',{name,exact:true});
@@ -218,15 +220,15 @@ it.each([
   } finally {await close();}
 },20000);
 
-it('keeps an undecided adaptation answer open for discussion',async()=>{
+it.each(['不知道','我还不知道怎么选'])('keeps an undecided adaptation answer open for discussion: %s',async q=>{
   const {page,errors,close}=await openTab(browser,html,{width:1440});
   try {
     await page.goto(ORIGIN);
     await page.getByRole('button',{name:'平台适配',exact:true}).click();
     const box=page.getByLabel('给教练发消息');
-    await box.fill('不知道');
+    await box.fill(q);
     await box.press('Enter');
-    await ui(page.getByRole('log')).toContainText('不知道');
+    await ui(page.getByRole('log')).toContainText(q);
     await ui(page.getByText('正在回复…')).toHaveCount(0);
     await ui(page.getByText('你定的',{exact:true})).toHaveCount(0);
     await ui(page.getByRole('button',{name:/用途 ·/})).toHaveAttribute('aria-pressed','true');
