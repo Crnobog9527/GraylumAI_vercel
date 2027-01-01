@@ -44,10 +44,8 @@ export function ContentDraftView({
      placeholder="先写下草稿，保存后会形成可找回的版本。"/></label>
     <p className={styles.version}>{versionLine}</p>
     {saved&&<p role="status" className={styles.success}>{saved}</p>}
-    {error&&<p role="alert" className={styles.error}>{error}</p>}
     {rebaseVersion!=null&&<button className={styles.rebase} onClick={onRebase}>我已看过最新版本，在 v{rebaseVersion} 基础上保留我的编辑</button>}
     <div className={styles.actions}>
-     {pending&&<button onClick={onRecover} disabled={recoverDisabled}>{recoverLabel}</button>}
      <button ref={expandRef} onClick={onExpand}>展开编辑</button>
      <button ref={historyRef} onClick={onHistory}>历史版本</button>
      {onErase&&<button onClick={onErase}>永久删除稿件</button>}
@@ -55,6 +53,10 @@ export function ContentDraftView({
     {children}
    </>}
   </div>
+  {!unavailable&&(error||pending)&&<div className={styles.recovery}>
+   {error&&<p role="alert" className={styles.error}>{error}</p>}
+   {pending&&<button onClick={onRecover} disabled={recoverDisabled}>{recoverLabel}</button>}
+  </div>}
   <footer><button className={styles.primary} onClick={onFinalize} disabled={finalizeDisabled}>确认定稿{contentLabel}</button>
    <p>修改会自动同步为草稿；定稿会另存正式版本，不等于发布。</p></footer>
   {overlay}

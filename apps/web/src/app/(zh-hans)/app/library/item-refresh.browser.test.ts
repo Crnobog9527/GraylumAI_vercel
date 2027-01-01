@@ -31,16 +31,25 @@ beforeAll(async () => {
     '@/hooks/use-scan-recognition': 'export const useScanRecognition=()=>({})',
     '@/trpc/client': `
       import { useState } from 'react';
-      const read=data=>({data,isSuccess:true,refetch:async()=>({data})});
+      const read=data=>({data,isSuccess:true,refetch:async()=>{
+        if(location.search.includes('slow') && !window.refreshStarted){
+          window.refreshStarted=true;
+          await new Promise(resolve=>setTimeout(resolve,2500));
+          window.refreshFinished=true;
+        }
+        return {data};
+      }});
       window.writes=[];
       import { useMutation } from '@tanstack/react-query';
       const write={useMutation:options=>useMutation({...options,mutationFn:async input=>{
         window.writes.push(input);
+        if(location.search.includes('hold') && window.writes.length===1)await new Promise(resolve=>window.finishSave=resolve);
         if(input.patch && location.search.includes('lost') && window.writes.length===1) throw new Error('offline');
         const failure=new URLSearchParams(location.search).get('failure');
         if(failure==='FORBIDDEN')throw Object.assign(new Error('拒绝'),{data:{code:failure,httpStatus:403,path:'opc.editLibrary'}});
         if(failure)throw new Error(failure);
-        return {revision:3,id:'v2',version:2,status:input.status}}})};
+        const version=(input.expectedVersion??1)+1;
+        return {revision:3,id:'v'+version,version,status:input.status}}})};
       const item={workItemId:'a',revision:1,title:'旧题',brief:'旧简报',day:'2025-02-01',sourceAvailable:true,
         contentType:'article',content:[{kind:'brief',id:'v',version:1,status:location.search.includes('draft')?'draft':'final',body:'正文',contentAvailable:true}]};
       const id='e09b7908-9c3d-4009-a393-cdccf4f31515';
@@ -129,6 +138,99 @@ it('explains a save started offline and sends the frozen request only on manual 
     expect(await page.evaluate(() => localStorage.getItem('opc-library-edit:a'))).toBeNull();
   } finally { await page.close(); }
 });
+
+it.each(['draft','final'])('keeps the next %s while the library refresh is slow', async action => {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  try {
+    await page.route('**/*', route => route.fulfill({ contentType:'text/html', body:'<div id="root"></div>' }));
+    await page.goto('https://library.test/app/library?draft&slow&hold');
+    await page.addScriptTag({ content:code });
+    await page.locator('#item-a button').first().click();
+    const button = (name:string) => page.getByRole('button',{ name, exact:true });
+    await button('编辑稿件').click();
+    const field = page.getByLabel('文章正文',{exact:true});
+    await field.fill('正文A');
+    await page.waitForFunction('window.finishSave !== undefined');
+    if (action === 'draft') await field.fill('正文AB');
+    await page.evaluate('window.finishSave()');
+    await page.waitForFunction('window.refreshStarted');
+    if (action === 'final') {
+      await ui(button('确认定稿文章')).toBeEnabled();
+      await button('确认定稿文章').click();
+      expect(await page.evaluate('!!window.refreshFinished')).toBe(false);
+    }
+    await page.waitForFunction('window.refreshFinished');
+    await ui.poll(() => page.evaluate('window.writes.length'),{timeout:2000}).toBe(2);
+    expect(await page.evaluate('window.writes')).toMatchObject([
+      {status:'draft',body:'正文A',expectedVersion:1},
+      {status:action,body:action === 'draft' ? '正文AB' : '正文A',expectedVersion:2,sourceContentId:'v2'},
+    ]);
+    if (action === 'draft') {
+      await ui(field).toHaveValue('正文AB');
+      await ui(page.getByRole('status')).toContainText('已保存 v3');
+    } else await ui(page.getByRole('dialog')).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('opc-content-draft:a:brief'))).toBeNull();
+  } finally { await page.close(); }
+}, 15000);
+
+it('does not repeat an already confirmed final while its refresh is slow', async () => {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  try {
+    await page.route('**/*', route => route.fulfill({contentType:'text/html',body:'<div id="root"></div>'}));
+    await page.goto('https://library.test/app/library?draft&slow');
+    await page.addScriptTag({content:code});
+    await page.locator('#item-a button').first().click();
+    await page.getByRole('button',{name:'编辑稿件',exact:true}).click();
+    const finalize=page.getByRole('button',{name:'确认定稿文章',exact:true});
+    await finalize.click();
+    await page.waitForFunction('window.refreshStarted');
+    await finalize.click();
+    await page.waitForFunction('window.refreshFinished');
+    await ui(page.getByRole('dialog')).toHaveCount(0);
+    expect(await page.evaluate('window.writes.length')).toBe(1);
+  } finally { await page.close(); }
+}, 10000);
+
+it.each(['publication','editor','autosave'])('shows offline %s feedback and recovery without scrolling on a phone', async action => {
+  const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
+  page.setDefaultTimeout(4000);
+  try {
+    const html = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div>';
+    await page.route('**/*', route => route.fulfill({ contentType:'text/html', body:html }));
+    await page.goto('https://library.test/app/library?draft');
+    await page.addStyleTag({content:'*{box-sizing:border-box}body{margin:0;font:14px system-ui}'+css});
+    await page.addScriptTag({content:code});
+    const button = (name:string) => page.getByRole('button',{name,exact:true});
+    await page.locator('#item-a button').first().tap();
+    if (action === 'publication') await page.getByLabel('预计发布日期').fill('2026-02-01');
+    else await button('编辑稿件').tap();
+    await page.context().setOffline(true);
+    await page.waitForFunction(() => !navigator.onLine);
+    const field = page.getByLabel('文章正文',{exact:true});
+    if (action === 'autosave') await field.fill('断网改字');
+    else await button(action === 'publication' ? '保存发布信息' : '确认定稿文章').tap();
+    const alert = page.getByRole('alert');
+    const recover = button(action === 'publication' ? '恢复原保存' : action === 'editor' ? '恢复原定稿' : '恢复草稿同步');
+    await ui(alert).toContainText('网络已断开');
+    await ui(alert).toBeInViewport({ratio:1,timeout:1000});
+    await ui(recover).toBeInViewport({ratio:1,timeout:1000});
+    if (action === 'autosave') {
+      await field.fill('断网改字后继续');
+      await ui(alert).toContainText('网络已断开');
+      await ui(page.getByText('正在自动同步草稿…')).toHaveCount(0);
+      await page.context().setOffline(false);
+      await page.waitForFunction(() => navigator.onLine);
+      await recover.tap();
+      await ui.poll(() => page.evaluate('window.writes.length')).toBe(2);
+      expect(await page.evaluate('window.writes')).toMatchObject([
+        {status:'draft',body:'断网改字',expectedVersion:1},
+        {status:'draft',body:'断网改字后继续',expectedVersion:2},
+      ]);
+    } else expect(await page.evaluate('window.writes')).toEqual([]);
+  } finally { await page.close(); }
+}, 15000);
 
 it.each(['final', 'publication', 'editor', 'autosave'])(
   'keeps an offline %s for explicit recovery only, including after reconnect', async action => {

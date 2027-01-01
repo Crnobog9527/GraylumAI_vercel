@@ -38,7 +38,8 @@ export const ContentEditor=forwardRef<ContentEditorHandle,{item:EditableItem;onS
  expandedOpen.current=expanded;
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  const [expandedDraft,setExpandedDraft]=useState<Draft|null>(null);
- const saving=useRef(false);
+ const saving=useRef(false),saveSequence=useRef(0);
+ const lastSave=useRef<Pick<ContentVersion,'id'|'version'|'status'|'title'|'body'>|null>(null);
  const saveMutation=trpc.opc.saveContentManual.useMutation({networkMode:'always'});
  useEffect(()=>{
   try{
@@ -81,7 +82,13 @@ export const ContentEditor=forwardRef<ContentEditorHandle,{item:EditableItem;onS
  function change(patch:Partial<Draft>){
   if(!draft)return;
   const next={...draft,...patch};
-  try{localStorage.setItem(key,JSON.stringify(next));setDraft(next);if(next.baseVersion>=(latest?.version??0))setError('');setSaved('正在自动同步草稿…');}
+  try{
+   localStorage.setItem(key,JSON.stringify(next));
+   setDraft(next);
+   if(pending)return;
+   if(next.baseVersion>=(latest?.version??0))setError('');
+   setSaved('正在自动同步草稿…');
+  }
   catch{setError('无法保留未保存编辑，请检查本机存储。');}
  }
  useEffect(()=>{
@@ -98,15 +105,19 @@ export const ContentEditor=forwardRef<ContentEditorHandle,{item:EditableItem;onS
   if(!pendingRaw&&(!title||!body)){setError('请填写标题和正文。');return;}
   if(!pendingRaw&&(body.length>20000||title.length>160)){setError('标题或正文超出长度限制。');return;}
   // A successful save can advance the draft before the library query refreshes.
-  // The service checks expectedVersion, so a stale query must not block the next explicit save.
-  if(!pendingRaw&&latest?.version===draft.baseVersion&&latest?.status===status&&latest?.title===title&&latest?.body===body){
+  // Compare against that response until the query catches up, so a second tap cannot duplicate a final.
+  const known=lastSave.current?.id===draft.sourceContentId&&(latest?.version??0)<draft.baseVersion?lastSave.current:latest;
+  if(!pendingRaw&&known?.version===draft.baseVersion&&known.status===status&&known.title===title&&known.body===body){
    localStorage.removeItem(key);setSaved('当前内容已经是已保存版本。');if(status==='final'&&mounted.current&&!expandedOpen.current)onFinalized?.();return;
   }
   setError('');setSaved('');
   let action=status;
+  const sequence=++saveSequence.current;
   saving.current=true;
+  let confirmed:string|undefined;
+  let rejected=false;
   try{
-   await navigator.locks.request(pendingKey,async()=>{
+   confirmed=await navigator.locks.request(pendingKey,async()=>{
     const raw=localStorage.getItem(pendingKey);
     if(pendingStatus&&!raw){setPendingStatus(null);return;}
     const frozen:Frozen=raw?JSON.parse(raw):{...draft,body,title,workItemId:item.workItemId,requestId:crypto.randomUUID(),expectedVersion:draft.baseVersion,kind,status};
@@ -122,29 +133,40 @@ export const ContentEditor=forwardRef<ContentEditorHandle,{item:EditableItem;onS
      workItemId:frozen.workItemId,requestId:frozen.requestId,expectedVersion:frozen.expectedVersion,
      sourceContentId:frozen.sourceContentId,kind:frozen.kind,status:frozen.status,title:frozen.title,body:frozen.body,
     }) as {id:string;version:number;status:string};
+    lastSave.current={...result,title:frozen.title,body:frozen.body};
     localStorage.removeItem(pendingKey);setPendingStatus(null);
     const currentRaw=localStorage.getItem(key);
     const current:Draft=currentRaw?JSON.parse(currentRaw):draft;
     const next={...current,baseVersion:result.version,sourceContentId:result.id};
-    if(current.title===frozen.title&&current.body===frozen.body){
-     localStorage.removeItem(key);setDraft(next);
+    if(current.title.trim()===frozen.title&&current.body.trim()===frozen.body){
+     localStorage.removeItem(key);
+     setSaved(opcSavedCopy(result.version,result.status));
     }else{
-     localStorage.setItem(key,JSON.stringify(next));setDraft(next);
+     localStorage.setItem(key,JSON.stringify(next));
+     setSaved('正在自动同步草稿…');
     }
-    setSaved(opcSavedCopy(result.version,result.status));
-    try{await onSaved();if(result.status==='final'&&mounted.current&&!expandedOpen.current&&!localStorage.getItem(key))onFinalized?.();}catch{setError(OPC_SAVED_HISTORY_STALE);}
+    setDraft(next);
+    return result.status;
    });
   }catch(cause){
    const code=workWriteRefusal(cause);
    if(code){
+    rejected=true;
     localStorage.removeItem(pendingKey);setPendingStatus(null);
-    await onSaved();
     setError(code==='OPC_VERSION_CONFLICT'?'已有更新版本。你的编辑已保留，请比较历史后再明确重试。'
      // CONTENT-CONVERSATION-2 (validation of #1996): a script edited by hand must start from a saved one (opc_content_manual_save).
      :code==='OPC_CONTENT_SOURCE'&&kind==='script'?SCRIPT_NEEDS_SOURCE
      :opcRejectedCopy(code,action==='final'?'finalize':'draft',{kept:true}));
    }else setError(action==='final'?opcUnconfirmedCopy('finalize','恢复原定稿'):opcUnconfirmedCopy('draft','恢复草稿同步'));
   }finally{saving.current=false;}
+  // Only writes share the lock. A slow refresh must not swallow another edit or an explicit final.
+  if(!confirmed&&!rejected)return;
+  try{
+   await onSaved();
+   if(confirmed==='final'&&sequence===saveSequence.current&&mounted.current&&!expandedOpen.current&&!localStorage.getItem(key))onFinalized?.();
+  }catch{
+   if(confirmed&&sequence===saveSequence.current&&!localStorage.getItem(key))setError(OPC_SAVED_HISTORY_STALE);
+  }
  }
  useImperativeHandle(ref,()=>({finalize:()=>{void save('final');}}));
  if(!draft)return <PageSkeleton compact rows={4} label="当前成果读取中"/>;

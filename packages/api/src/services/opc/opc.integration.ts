@@ -1080,7 +1080,7 @@ async function planBrowser(
   page.setDefaultTimeout(90000);
   const path = "/app/positioning/" + f.d.draftId + "/topics";
   await page.goto(
-    process.env.V3_LOCAL_APP + "/login?redirect=" + encodeURIComponent(path),
+    process.env.V3_LOCAL_APP + "/login?method=email&redirect=" + encodeURIComponent(path),
   );
   await page.getByPlaceholder("name@example.com").fill(f.email);
   await page.getByPlaceholder("输入你的密码").fill(f.password);
@@ -3837,10 +3837,10 @@ it("OPC: library finalization closes only on success and account discussion swit
   await dialog.getByRole('button',{name:/选题方向/}).filter({hasText:'改名后的选题方向'}).waitFor();
   await page.route('**/api/trpc/opc.saveContentManual*',route=>route.abort());
   await dialog.getByRole('button',{name:'确认定稿文章',exact:true}).click();
-  await dialog.getByRole('alert').filter({hasText:'还不确定有没有保存成功'}).waitFor();
+  await dialog.getByRole('alert').filter({hasText:'还不确定有没有定稿成功'}).waitFor();
   expect(await dialog.isVisible()).toBe(true);
   await page.unroute('**/api/trpc/opc.saveContentManual*');
-  await dialog.getByRole('button',{name:'恢复草稿同步',exact:true}).click();
+  await dialog.getByRole('button',{name:'恢复原定稿',exact:true}).click();
   await dialog.waitFor({state:'hidden'});
   await page.getByText('正文稿件已定稿',{exact:true}).waitFor();
   await card.getByRole('button').first().click();
