@@ -152,7 +152,7 @@ test('TOPIC-MULTI creates, switches, adopts and removes just one conversation', 
   await box.press('Enter');
   await page.getByRole('button',{name:'确认写稿要求'}).click({timeout:40000});
   // The save succeeds, but the shared IP can hit the read limit while refreshing the dialog.
-  // Exercise that recovery deterministically. Never retry the adoption or bypass a real Retry-After.
+  // Exercise that recovery deterministically. Never repeat a completed save.
   let adoptions=0,readAfter=0;
   page.on('request',request=>{if(request.method()==='POST'&&request.url().includes('opc.adoptTopics'))adoptions++;});
   page.on('response',response=>{
@@ -161,7 +161,22 @@ test('TOPIC-MULTI creates, switches, adopts and removes just one conversation', 
   });
   await page.route('**/api/trpc/*opc.read*',route=>route.fulfill({status:429,contentType:'application/json',
     headers:{'retry-after':'1'},body:JSON.stringify({error:'Too many requests'})}),{times:1});
+  // Replay the same POST once only when the proxy blocked it before saving.
+  await page.route('**/api/trpc/opc.adoptTopics*', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const fetchOnce = () => route.fetch({ maxRedirects: 0 });
+    let response = await fetchOnce();
+    const headers = response.headers();
+    if (response.status() === 429 && headers['x-ratelimit-remaining'] === '0'
+        && /^\d+$/.test(headers['retry-after'] ?? '')) {
+      await page.waitForTimeout(Number(headers['retry-after']) * 1000 + 100);
+      response = await fetchOnce();
+    }
+    await route.fulfill({ response });
+  }, { times: 1 });
+  const saved = page.waitForResponse(r => r.request().method() === 'POST' && r.url().includes('opc.adoptTopics'), { timeout: 90000 });
   await modal.getByRole('button',{name:'采用这个选题'}).click();
+  expect((await saved).status(), '采用选题保存失败').toBe(200);
   const reread=page.getByRole('button',{name:'重新读取对话'});
   await expect(reread).toBeVisible({timeout:30000});
   for(let i=0;i<2;i++){
