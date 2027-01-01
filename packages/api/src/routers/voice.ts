@@ -2,6 +2,7 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { protectedProcedure, router } from '../trpc';
+import { readWorkspaceV3Access } from '../services/workspaceV3/access';
 import { workVersionsOn } from '../services/firstLoopAccess';
 import { previewInput, selectionInput, selectionService } from '../services/voice/selection';
 import { generateVoiceProfile } from '../services/voice/generation';
@@ -20,7 +21,13 @@ export const voiceRouter = router({
   selectionPreview: procedure.input(previewInput).mutation(({ctx,input}) => ctx.selection.preview(input)),
   selectionReceipt: procedure.input(selectionInput).mutation(({ctx,input}) => ctx.selection.lookup(input)),
   selectionApply: procedure.input(selectionInput).mutation(({ctx,input}) => ctx.selection.apply(input)),
-  state: procedure.query(async ({ ctx }) => ({...await ctx.voice.state(),selectionEnabled:workVersionsOn()})),
+  state: procedure.query(async ({ ctx }) => {
+    const state = await ctx.voice.state();
+    // A list outage hides article selection without disabling the rest of the voice page.
+    const selectionEnabled = workVersionsOn() && await readWorkspaceV3Access(ctx.supabaseAdmin, ctx.profileId)
+      .then(access => access.enabled, () => false);
+    return { ...state, selectionEnabled };
+  }),
   generate: procedure.input(generateInput).mutation(({ ctx, input }) =>
     generateVoiceProfile({ admin: ctx.supabaseAdmin, actorId: ctx.profileId }, input.requestId, input.preferred)),
   confirm: procedure.input(confirmInput).mutation(({ ctx, input }) => ctx.voice.confirm(input)),

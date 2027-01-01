@@ -5,6 +5,8 @@ vi.mock('../services/membershipEntitlements', async original => ({ ...await orig
 import { appRouter } from '../root';
 import { logger } from '../lib/logger';
 import { GROWTH_ERRORS } from '../shared/growth/contract';
+import { positionsOn, workVersionsOn, scheduleDraftsOn, scheduleSimulationOn, planChangesOn,
+  dayTasksOn, reviewOn } from '../services/firstLoopAccess';
 import { growthRouter } from './growth';
 
 const id = (n: number) => `41000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -51,19 +53,55 @@ const accept = (positioningVersionId: string | null, businessId = id(2)) => ({ r
   goals: [{ platform: 'x' as const, weeks: [1, 1, 1, 1], expectedVersion: 0, source: 'suggested' as const, positioningVersionId }] });
 beforeEach(() => { mocks.member.mockReset().mockResolvedValue({ level: 'pro' }); });
 
+const staging = {
+  VERCEL: '1', VERCEL_ENV: 'production', VERCEL_GIT_COMMIT_REF: 'staging',
+  VERCEL_PROJECT_PRODUCTION_URL: 'auth-staging.graylum.com', NEXT_PUBLIC_APP_URL: 'https://auth-staging.graylum.com',
+  VERCEL_GIT_REPO_OWNER: 'Crnobog9527', VERCEL_GIT_REPO_SLUG: 'GraylumAI_vercel',
+  VERCEL_PROJECT_ID: 'prj_N9BO48YSAYBQ5Nrvzd3WA9wrQEpC', V3_RUNTIME_STAGING_PROJECT_ID: 'prj_N9BO48YSAYBQ5Nrvzd3WA9wrQEpC',
+  V3_RUNTIME_STAGING_DATABASE_HOST: 'gvcpmcunmfrbxuwimxfa.supabase.co',
+  NEXT_PUBLIC_SUPABASE_URL: 'https://gvcpmcunmfrbxuwimxfa.supabase.co',
+  WORKSPACE_PLATFORM_POSITION: '1',
+};
+function onStaging() {
+  for (const [key, value] of Object.entries(staging)) vi.stubEnv(key, value);
+}
+
+const gates = { WORKSPACE_PLATFORM_POSITION: positionsOn, WORKSPACE_WORK_VERSIONS: workVersionsOn,
+  WORKSPACE_SCHEDULE_DRAFTS: scheduleDraftsOn, WORKSPACE_SCHEDULE_SIMULATION: scheduleSimulationOn,
+  WORKSPACE_PLAN_CHANGES: planChangesOn, WORKSPACE_DAY_TASKS: dayTasksOn, review: reviewOn };
+const flags = Object.keys(gates).filter(key => key !== 'review');
+function enabled(changes: Record<string, string | undefined>) {
+  const env = { ...staging, ...Object.fromEntries(flags.map(key => [key, '1'])), ...changes };
+  return Object.entries(gates).filter(([, check]) => check(env)).map(([key]) => key);
+}
+it('opens all seven capabilities on the designated deployment', () => {
+  expect(enabled({})).toEqual(Object.keys(gates));
+});
+it.each([
+  { VERCEL_ENV: 'preview' }, { VERCEL_ENV: 'custom' }, { VERCEL_ENV: undefined },
+  { VERCEL_PROJECT_ID: 'other' }, { VERCEL_GIT_REPO_OWNER: 'other' }, { VERCEL_GIT_REPO_SLUG: 'other' },
+  { VERCEL_GIT_COMMIT_REF: 'main' }, { VERCEL_PROJECT_PRODUCTION_URL: 'other.example' },
+  { NEXT_PUBLIC_SUPABASE_URL: 'https://other.supabase.co' },
+  { V3_RUNTIME_STAGING_DATABASE_HOST: 'other.supabase.co', NEXT_PUBLIC_SUPABASE_URL: 'https://other.supabase.co' },
+  { NEXT_PUBLIC_APP_URL: staging.NEXT_PUBLIC_APP_URL + '/' }, { NEXT_PUBLIC_APP_URL: 'https://other.example' },
+  { V3_RUNTIME_PRODUCTION_PROJECT_ID: 'other' }, { V3_RUNTIME_PRODUCTION_DATABASE_HOST: 'other.supabase.co' },
+  { VERCEL: '', NODE_ENV: 'development', SIM_KEEP_COMPILED: '1', SIM_ORIGIN: 'http://127.0.0.1:3000',
+    NEXT_PUBLIC_APP_URL: 'http://127.0.0.1:3000', V3_RUNTIME_STAGING_DATABASE_HOST: '', V3_RUNTIME_STAGING_PROJECT_ID: '' },
+])('denies all capabilities for %j', changes => {
+  expect(enabled(changes)).toEqual([]);
+});
+it.each(flags)('only closes %s and its dependents when absent or disabled', flag => {
+  const expected = flag === 'WORKSPACE_PLATFORM_POSITION' ? [] : Object.keys(gates).filter(key =>
+    key !== flag && !(flag === 'WORKSPACE_SCHEDULE_DRAFTS' && key === 'WORKSPACE_SCHEDULE_SIMULATION'));
+  for (const value of [undefined, '0']) expect(enabled({ [flag]: value })).toEqual(expected);
+});
+
 describe('growth router', () => {
   it('only attests a listed staging user on the bound host and keeps existing slots writable after intake closes', async () => {
-    const host = 'gvcpmcunmfrbxuwimxfa.supabase.co';
     const input = { ...write, previewHash: 'a'.repeat(64), change: { action: 'enable' as const } };
     const record = { requestId: write.requestId, brandId: id(20), applied: 1, currentCount: 1, previousCount: 0 };
     try {
-      for (const [key, value] of Object.entries({
-        VERCEL: '1', VERCEL_ENV: 'production', VERCEL_GIT_COMMIT_REF: 'staging', WORKSPACE_PLATFORM_POSITION: '1',
-        VERCEL_PROJECT_PRODUCTION_URL: 'auth-staging.graylum.com', NEXT_PUBLIC_APP_URL: 'https://auth-staging.graylum.com',
-        VERCEL_GIT_REPO_OWNER: 'Crnobog9527', VERCEL_GIT_REPO_SLUG: 'GraylumAI_vercel',
-        VERCEL_PROJECT_ID: 'staging', V3_RUNTIME_STAGING_PROJECT_ID: 'staging',
-        V3_RUNTIME_STAGING_DATABASE_HOST: host, NEXT_PUBLIC_SUPABASE_URL: 'https://' + host,
-      })) vi.stubEnv(key, value);
+      onStaging();
       const f = fixture({ reply: { data: record, error: null } });
       await expect(f.caller.positionConfirm({ ...input, simulationActor: id(1) } as never)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
       for (const blocked of [fixture({ listed: false }), fixture({ intake: false }), fixture({ signedIn: false })]) {
@@ -319,14 +357,20 @@ describe('first loop writes', () => {
     await expect(f.caller.simulatePublication({ ...send, text: 'unsaved' } as typeof send)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     expect(f.growthCalls()).toEqual([{ client: 'admin', name: 'growth_start_work', args: { a: id(1), p: start } }]);
   });
-  it('limits single publication results to listed users in the isolated local runner', async () => {
+  it('gates listed review results on staging and preserves local access', async () => {
     const key = { businessId: id(2), publicationIds: [id(3)] };
     const f = fixture({ reply: { data: [], error: null } });
     try {
-      vi.stubEnv('VERCEL', '1');
+      onStaging();
+      vi.stubEnv('WORKSPACE_PLATFORM_POSITION', undefined);
       expect(await f.caller.reviewResults(key)).toBeNull();
       expect(await fixture().caller.summary({ businessId: id(2) })).not.toHaveProperty('reviewAvailable');
       expect(f.growthCalls()).toEqual([]);
+      vi.stubEnv('WORKSPACE_PLATFORM_POSITION', '1');
+      expect(await fixture().caller.summary({ businessId: id(2) })).toMatchObject({ reviewAvailable: true });
+      expect(await fixture({ reply: { data: [], error: null } }).caller.reviewResults(key)).toEqual([]);
+      await expect(fixture({ listed: false }).caller.reviewResults(key)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      vi.unstubAllEnvs();
       vi.stubEnv('VERCEL', '');
       vi.stubEnv('NODE_ENV', 'development');
       vi.stubEnv('SIM_KEEP_COMPILED', '1');
@@ -573,18 +617,15 @@ it('exposes canvas and simulated outcomes only to the isolated workspace, with s
     for (const [k, v] of Object.entries(local)) vi.stubEnv(k, v);
     await denied();
     vi.stubEnv('WORKSPACE_WORK_VERSIONS', '1');
-    const hosted = { VERCEL: '1', VERCEL_PROJECT_PRODUCTION_URL: 'auth-staging.graylum.com', VERCEL_PROJECT_ID: 'test',
-      V3_RUNTIME_STAGING_PROJECT_ID: 'test', VERCEL_GIT_REPO_OWNER: 'Crnobog9527', VERCEL_GIT_REPO_SLUG: 'GraylumAI_vercel',
-      V3_RUNTIME_STAGING_DATABASE_HOST: 'test.supabase.co', NEXT_PUBLIC_SUPABASE_URL: 'https://test.supabase.co' };
-    for (const [k,v] of Object.entries(hosted)) vi.stubEnv(k,v);
-    const { firstLoopHost } = await import('../services/firstLoopAccess');
-    for (const branch of ['main','staging']) {
-      vi.stubEnv('VERCEL_GIT_COMMIT_REF', branch);
-      expect(firstLoopHost()).toBe(branch === 'staging' ? 'staging' : null);
-      await denied();
-      const hidden = fixture({reply:{data:{...summary, independentWorks:[]},error:null}});
-      expect(await hidden.caller.summary({businessId:key.businessId})).not.toHaveProperty('independentWorks');
-    }
+    onStaging();
+    vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'main');
+    await denied();
+    const hidden = fixture({reply:{data:{...summary, independentWorks:[]},error:null}});
+    expect(await hidden.caller.summary({businessId:key.businessId})).not.toHaveProperty('independentWorks');
+    vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'staging');
+    const shown = fixture({ reply: { data: { ...summary, independentWorks: [] }, error: null } });
+    expect(await shown.caller.summary({ businessId: key.businessId })).toHaveProperty('independentWorks');
+    await expect(fixture({ reply: { data: ack, error: null } }).caller.resolveAttempt(input)).resolves.toEqual(ack);
     vi.unstubAllEnvs();
     for (const [k, v] of Object.entries(local)) vi.stubEnv(k, v);
     vi.stubEnv('WORKSPACE_WORK_VERSIONS','1');
@@ -605,7 +646,7 @@ it('exposes canvas and simulated outcomes only to the isolated workspace, with s
   } finally { vi.unstubAllEnvs(); }
 });
 
-it('keeps day tasks local, authenticates reads and restricts both writes to members', async () => {
+it('gates day tasks by deployment, authenticates reads and restricts both writes to members', async () => {
   const key = { businessId: id(2) };
   const sync = { ...write, op: 'sync' as const, day: '2026-12-29', zone: 'UTC' };
   const edit = { ...sync, op: 'priority' as const, revision: 1, level: 'P1' as const, taskKey: 'draft' };
@@ -627,14 +668,11 @@ it('keeps day tasks local, authenticates reads and restricts both writes to memb
     for (const [k, v] of Object.entries(local)) vi.stubEnv(k, v);
     await denied();
     vi.stubEnv('WORKSPACE_DAY_TASKS', '1');
-    const hosted = { VERCEL: '1', VERCEL_PROJECT_PRODUCTION_URL: 'auth-staging.graylum.com', VERCEL_PROJECT_ID: 'test',
-      V3_RUNTIME_STAGING_PROJECT_ID: 'test', VERCEL_GIT_REPO_OWNER: 'Crnobog9527', VERCEL_GIT_REPO_SLUG: 'GraylumAI_vercel',
-      V3_RUNTIME_STAGING_DATABASE_HOST: 'test.supabase.co', NEXT_PUBLIC_SUPABASE_URL: 'https://test.supabase.co' };
-    for (const [k, v] of Object.entries(hosted)) vi.stubEnv(k, v);
-    for (const branch of ['main', 'staging']) {
-      vi.stubEnv('VERCEL_GIT_COMMIT_REF', branch);
-      await denied();
-    }
+    onStaging();
+    vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'main');
+    await denied();
+    vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'staging');
+    expect(await info.caller.summary(key)).toHaveProperty('dayActorId', id(1));
     vi.unstubAllEnvs();
     for (const [k, v] of Object.entries(local)) vi.stubEnv(k, v);
     vi.stubEnv('WORKSPACE_DAY_TASKS', '1');

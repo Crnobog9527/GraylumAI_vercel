@@ -32,6 +32,16 @@ describe('validateEnv', () => {
     process.env = { ...ORIGINAL_ENV };
   });
 
+  it.each(['WORKSPACE_PLATFORM_POSITION', 'WORKSPACE_WORK_VERSIONS', 'WORKSPACE_PLAN_CHANGES',
+    'WORKSPACE_DAY_TASKS', 'WORKSPACE_SCHEDULE_DRAFTS', 'WORKSPACE_SCHEDULE_SIMULATION'])('checks %s', key => {
+    for (const value of ['0', '1']) {
+      process.env[key] = value;
+      expect(validateEnv().valid).toBe(true);
+    }
+    process.env[key] = 'true';
+    expect(validateEnv().errors.some(error => error.startsWith(key))).toBe(true);
+  });
+
   it('accepts correctly formatted DATABASE_URL and SENTRY_AUTH_TOKEN values', () => {
     const result = validateEnv();
 

@@ -18,7 +18,7 @@ import { dayInput, dayLookup, dayCommand } from '../shared/growth/dayTasks';
 import { applyDay, readDayReceipt, readToday } from '../services/growth/store';
 import { planKey, planIntent, planConfirmation, planLookup } from '../shared/growth/planChanges';
 import { readPlan, previewPlan, confirmPlan, readPlanReceipt } from '../services/growth/store';
-import { intakeAllowed, platformAccess, simulationAccountHost, planChangesOn, dayTasksOn, workVersionsOn, positionsOn,
+import { intakeAllowed, reviewOn, platformAccess, simulationAccountHost, planChangesOn, dayTasksOn, workVersionsOn, positionsOn,
   scheduleDraftsOn, scheduleSimulationOn } from '../services/firstLoopAccess';
 import { readReviewResults, reviewResultsInput } from '../services/growth/reviewResults';
 import { firstLoopHost } from './firstLoop';
@@ -261,13 +261,13 @@ export const growthRouter = router({
       const facts = await guarded(readGrowthSummary(ctx.supabaseAdmin, ctx.profileId, input));
       if (planChangesOn() && facts.bindings) facts.planActorId = ctx.profileId;
       if (dayTasksOn() && facts.bindings) facts.dayActorId = ctx.profileId;
-      // Stage transitions are still local-only. The position editor checks its own intake on read.
+      // The position editor also checks its own intake on read.
       const summary = platformAccess() ? { ...facts, positionAvailable: true,
         intakeClosed: !positionsOn() || !await intakeAllowed(ctx.supabaseAdmin, ctx.profileId) } : facts;
-      return firstLoopHost() === 'local' ? { ...summary, reviewAvailable: true } : summary;
+      return reviewOn() ? { ...summary, reviewAvailable: true } : summary;
     }),
   reviewResults: growthProcedure.input(reviewResultsInput).query(({ ctx, input }) =>
-    firstLoopHost() === 'local' ? guarded(readReviewResults(ctx.supabaseAdmin, ctx.profileId, input)) : null),
+    reviewOn() ? guarded(readReviewResults(ctx.supabaseAdmin, ctx.profileId, input)) : null),
   publications: growthProcedure.input(publicationsPageInput)
     .query(({ ctx, input }) => guarded(readGrowthPublications(ctx.supabaseAdmin, ctx.profileId, input))),
   acceptGoals: memberProcedure.input(goalsAcceptInput)
