@@ -158,4 +158,25 @@ it('keeps scheduled detail alongside long platform exchanges, trials and lessons
   expect(data.plan.slots.length).toBeGreaterThan(0);
   expect(data.plan.slots.length+data.omitted.slots).toBe(12);
   expect(data.lessons.length).toBeGreaterThan(0);
+  const tight = goalMaterial(facts, memory, 9216);
+  expect(Buffer.byteLength(tight)).toBeLessThanOrEqual(9216);
+  const small = JSON.parse(tight.split('\n')[1]!);
+  for (const list of [small.plan.slots, small.lessons, small.tries]) expect(list.length).toBeGreaterThan(0);
+  expect(small.platformDiscussions).toHaveLength(4);
+});
+
+it.each([[1,700],[4,400]])('keeps complete exchanges for %i platforms with %i-character replies when there is room', (count,length) => {
+  const memory = platforms.slice(0,count).map(platform=>({platform,recent:[exchange('怎么做？','细'.repeat(length))]}));
+  expect(inPrompt(memory).platformDiscussions).toEqual(memory);
+});
+
+it('shares spare space among long replies without discarding an original interruption flag', () => {
+  const memory = platforms.map(platform=>({platform,recent:[exchange('进度？','长'.repeat(700))]}));
+  const data = inPrompt(memory);
+  for (const {recent} of data.platformDiscussions) {
+    expect(recent[0].answer.length).toBeGreaterThan(550);
+    expect(recent[0].excerpt).toBe(true);
+  }
+  memory[0]!.recent[0]!.excerpt = true;
+  expect(inPrompt(memory.slice(0,1)).platformDiscussions).toEqual(memory.slice(0,1));
 });

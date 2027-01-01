@@ -55,6 +55,7 @@ function fitExchange(pair: Exchange, budget: number) {
 // One exchange per active platform per pass. Short threads release their space to the remaining platforms.
 function platformContext(context: unknown, budget: number) {
   const rows = discussions.parse(context);
+  if (rows.length && bytes({ platformDiscussions: rows }) <= budget) return { platformDiscussions: rows };
   const platformDiscussions = rows.map(({ platform }) => ({ platform, recent: [] as Exchange[] }));
   const result = { platformDiscussions };
   let remaining = budget - bytes(result);
@@ -74,6 +75,23 @@ function platformContext(context: unknown, budget: number) {
     }
     if (!added) break;
   }
+  // Restore recent excerpts first. Shorter replies finish first so the others can share any unused bytes.
+  for (let i = 0; remaining > 0; i++) {
+    const pending = platformDiscussions.flatMap(({ recent }, index) => {
+      const pair = rows[index]!.recent[i]!, kept = recent[i];
+      if (!kept || pair === kept) return [];
+      const used = bytes(kept);
+      return [{ recent, pair, used, need: bytes(pair) - used }];
+    }).sort((a, b) => a.need - b.need);
+    if (!pending.length && platformDiscussions.every(row => row.recent.length <= i)) break;
+    for (const [index, { recent, pair, used }] of pending.entries()) {
+      const extra = Math.floor(remaining / (pending.length - index));
+      const fit = fitExchange(pair, used + extra);
+      if (!fit) continue;
+      remaining -= bytes(fit) - used;
+      recent[i] = fit;
+    }
+  }
   return platformDiscussions.some(row => row.recent.length) ? result : {};
 }
 
@@ -85,7 +103,9 @@ export function goalMaterial(facts: CoachFacts, context?: unknown, limit = 16 * 
   if (facts.scope === 'all' && context != null) {
     const fixed = { ...data, tries: [], lessons: [], plan: { ...data.plan, slots: [] } };
     const room = limit - Buffer.byteLength(JSON.stringify(fixed)) - 128;
-    Object.assign(data, platformContext(context, Math.min(8192, room)));
+    const details = [facts.tries[0], facts.lessons[0], facts.plan.slots[0]].filter(Boolean);
+    const reserve = Math.min(bytes(details), Math.floor(room / 2));
+    Object.assign(data, platformContext(context, Math.min(8192, room - reserve)));
   }
   if (size() <= limit) return render();
   const { slots } = data.plan;
