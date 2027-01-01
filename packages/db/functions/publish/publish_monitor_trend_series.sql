@@ -26,6 +26,8 @@ BEGIN
     'posts',(SELECT coalesce(jsonb_agg(jsonb_build_object('postedAt',x.posted_at,'day7',x.day7) ORDER BY x.posted_at),'[]')
      FROM (SELECT sp.posted_at,f.day7 FROM social_posts sp LEFT JOIN social_post_facts f ON f.post_id=sp.id AND f.actor_id=a
       WHERE sp.connection_id=c.id AND sp.actor_id=a AND sp.posted_at IS NOT NULL AND sp.posted_at>=since
+       AND NOT sp.work_erased
+       AND NOT EXISTS (SELECT FROM growth_publications gp WHERE gp.actor_id=a AND gp.post_id=sp.id AND gp.simulated)
       ORDER BY sp.posted_at DESC LIMIT 1000) x)) ORDER BY c.created_at,c.id)
    FROM social_connections c LEFT JOIN opc_businesses b ON b.id=c.business_id AND b.actor_id=a
    WHERE c.actor_id=a AND c.role='own' AND c.status NOT IN ('deleting','pending_selection')),'[]'::jsonb));

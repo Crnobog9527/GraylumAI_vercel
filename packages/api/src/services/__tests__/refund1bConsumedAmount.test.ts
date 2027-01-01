@@ -1064,6 +1064,7 @@ describe('REFUND-1B refund reconciliation integration', () => {
     expect(supabase.tables.subscription_credit_grants[0].status).toBe('granted');
     expect(supabase.tables.user_subscriptions[0].credit_release_terminated_at).toBe('2026-01-20T00:00:00.000Z');
     expect(shouldReleaseAnnualSubscriptionCredits({
+      now: new Date('2026-09-01T00:00:00.000Z'),
       billingCycle: 'yearly',
       status: 'active',
       currentPeriodEnd: '2027-01-01T00:00:00.000Z',
@@ -1172,11 +1173,13 @@ describe('REFUND-1B refund reconciliation integration', () => {
 
   it('stops future annual releases once termination is written', () => {
     expect(shouldReleaseAnnualSubscriptionCredits({
+      now: new Date('2026-09-01T00:00:00.000Z'),
       billingCycle: 'yearly',
       status: 'active',
       currentPeriodEnd: '2027-01-01T00:00:00.000Z',
     })).toBe(true);
     expect(shouldReleaseAnnualSubscriptionCredits({
+      now: new Date('2026-09-01T00:00:00.000Z'),
       billingCycle: 'yearly',
       status: 'active',
       currentPeriodEnd: '2027-01-01T00:00:00.000Z',

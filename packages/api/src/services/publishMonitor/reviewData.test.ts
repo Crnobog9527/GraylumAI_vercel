@@ -18,7 +18,7 @@ it('aligns exact post age, separates manual data, excludes missing and too-new p
  expect(out.rows.find(r=>r.postId==='younger'&&r.ageDays===3)).toMatchObject({status:'insufficient_samples',metrics:{},comparisons:{}});
  expect(out.rows.find(r=>r.postId==='new'&&r.ageDays===1)?.status).toBe('too_new');
  expect(out.rows.find(r=>r.postId==='manual'&&r.ageDays===1)?.comparisons).toEqual({});
- expect(out.rankings['c:postforme:7:views']).toEqual([{postId:'older',value:100},{postId:'younger',value:40}]);
+ expect(out.rankings['c:postforme:7:views']).toEqual([{postId:'older',businessId:null,value:100},{postId:'younger',businessId:null,value:40}]);
  expect(out.weekly[0]?.status).toBe('data_accumulating');
 });
 it('does not use a nearby daily snapshot as day 1; weekly differences need both endpoints',()=>{
