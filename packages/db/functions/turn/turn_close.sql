@@ -11,7 +11,7 @@ AS $function$
 DECLARE
   t turns; s runtime_sessions; q numeric; n_total numeric; pending_upper numeric; credits integer; charge integer; h integer;
   v_kind text := p_close_kind; tomb jsonb; next_seq integer; msg jsonb; pending boolean; user_pending boolean;
-  marker timestamptz; kind_result jsonb; voice_only boolean;
+  apply_research boolean := false; marker timestamptz; kind_result jsonb; voice_only boolean;
 BEGIN
   IF p_close_kind NOT IN ('completed','stopped','failed','interrupted','expired','erased') THEN
     RAISE EXCEPTION 'TURN_CLOSE_INVALID' USING ERRCODE='22023';
@@ -87,10 +87,17 @@ BEGIN
   -- close, by that kind's own function (e.g. turn_mentor_apply(t, v_kind, p_kind_result)), one branch per kind:
   --   IF t.kind = '<kind>' THEN PERFORM public.turn_<kind>_apply(...); ELSE ... END IF;
   -- A kind without a branch has its result refused rather than dropped.
+  IF t.kind = 'mentor' AND v_kind<>'erased' AND NOT (tomb->>'accountErasing')::boolean
+     AND NOT (tomb->>'sessionTombstoned')::boolean THEN
+    IF v_kind='completed' AND p_delivered THEN
+      apply_research := p_kind_result ? 'research';
+    ELSE
+      -- Capture attempts before the hidden pause envelope is consumed.
+      PERFORM public.research_turn_apply(p_actor_id,t,jsonb_build_object('privateOnly',p_kind_result->'research'));
+    END IF;
+  END IF;
   IF p_kind_result IS NOT NULL THEN
     IF t.kind = 'mentor' THEN
-      -- V2-5c: what this turn's research made, on any close that saves anything (paid lookups stay paid when the reply failed).
-      IF v_kind <> 'erased' AND p_kind_result ? 'research' THEN PERFORM public.research_turn_apply(p_actor_id, t, p_kind_result->'research'); END IF;
       -- V2-5: the organizer's checklist patches; only a delivered completed turn applies them (an erased one saves nothing).
       IF v_kind = 'completed' AND p_delivered AND p_kind_result ? 'organizerInput' THEN kind_result := public.turn_mentor_apply(p_actor_id, p_turn_id, p_kind_result); END IF;
       -- TURN-STEPS: the steps the reply showed (the step's method read, a source read, a search), kept for a delivered completed turn so a
@@ -212,6 +219,11 @@ BEGIN
       INSERT INTO session_messages (session_id, seq, role, turn_id, content, content_hash)
         VALUES (t.session_id, next_seq, msg->>'role', p_turn_id, msg->>'content', encode(sha256(convert_to(msg->>'content', 'UTF8')), 'hex'));
     END LOOP;
+  END IF;
+
+  -- The assistant message must exist before attaching a validated operation. Still one close transaction.
+  IF apply_research THEN
+    PERFORM public.research_turn_apply(p_actor_id,t,(p_kind_result->'research') - 'privateOnly');
   END IF;
 
   -- updated_at marks this settlement pass (see the closed branch above); a full refund still owed is kept with the turn.

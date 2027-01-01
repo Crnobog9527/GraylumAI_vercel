@@ -45,7 +45,7 @@ function Load(props: Open) {
   const options = trpc.opc.manuscriptOptions.useQuery(undefined, fresh);
   const data = options.data;
   return <>
-    <header><h3>多版对比 <small>模拟练习</small></h3>
+    <header><h3>多版对比 <small>模拟</small></h3>
       <button aria-label="退出对比" disabled={props.disabled} onClick={props.close}><X size={16} /></button>
     </header>
     {options.isError ? <p role="alert">无法核对可用模型和权限。<button onClick={() => void options.refetch()}>重试</button></p>
@@ -158,7 +158,7 @@ function Picker({ options, manuscript, copy, businessId, workItemId, close, savi
           onClick={() => choose(models.includes(m.id) ? models.filter(id => id !== m.id) : [...models, m.id])}>{m.name}</button>)}
       </fieldset>
     </> : <>
-      {rows ? <p>标黄的是新增内容。本次为模拟练习，不扣积分。</p> : <>
+      {rows ? <p>标黄的是新增内容。本次不扣积分。</p> : <>
       <p>{quick === 'question' ? '用提问引导' : '给一个行动建议'} · 引用正文、标题{include && '和简介'}</p>
       <div className={c.cost}>{quote.columns.map(column =>
         <p key={column.modelId}>{column.name}<b>最多 {column.credits} 积分</b></p>)}</div>

@@ -78,6 +78,10 @@ it('rejects forged and omitted scope, resume and disabled access before any turn
   const coach = {draftId:randomUUID(),businessId:randomUUID(),projectId:randomUUID(),roundId:randomUUID(),version:0};
   expect((await post(randomUUID(),{...body,coach})).status).toBe(403);
   expect((await post(actor,body)).status).toBe(403);
+  const report = { kind:'report', moduleId, projectId:coach.projectId, roundId:coach.roundId, acceptedCredits:100 };
+  expect((await post(actor,report)).status).toBe(403);
+  expect((await post(randomUUID(),{...report,coach})).status).toBe(403);
+  expect((await post(actor,{...body,coach:{...coach,phase:'strategy'}})).status).toBe(400);
   expect((await post(actor,{kind:'resume',resumeOf:1})).status).toBe(403);
   mocks.setting.mockResolvedValue({data:{value:{enabled:false,actor,moduleId}}});
   expect((await post(actor,{...body,coach})).status).toBe(403);
@@ -109,4 +113,119 @@ it('workspace options replace only the platform question and saved answers win o
   expect(coachNotes({...output,withdrawals},stepId)).toMatchObject({withdrawals});
   expect(coachNotes({...output,withdrawals},stepId,answer)).toMatchObject({withdrawals:[]});
   expect(coachNotes(null,stepId,answer)).toBeNull();
+});
+
+it('orders only compatible workflows by dependencies and stable field identities, never by display order', async () => {
+  const {coachSteps} = await import('./coachAccess');
+  const second = {id:'diagnose',dependsOn:[stepId],information:[{id:'benchmark_findings'}]};
+  const third = {id:'strategy',dependsOn:['diagnose'],information:[{id:'positioning'}]};
+  const flow = {id:'mentor',reportGeneration:{},steps:[third,...workflow.steps,second]};
+  expect(coachSteps(flow)).toEqual([stepId,'diagnose','strategy']);
+  expect(coachSteps({...flow,reportGeneration:null})).toBeNull();
+  expect(coachSteps({...flow,steps:[third,...workflow.steps,{...second,dependsOn:['strategy']}]})).toBeNull();
+  expect(coachSteps({...flow,steps:[...workflow.steps,second,{...third,information:[{id:'other'}]}]})).toBeNull();
+});
+
+it('binds subsequent mentor and report requests to the current draft, confirmations, session and version', async () => {
+  const {admitCoachReport, currentCoach} = await import('./coachAccess');
+  local();
+  const admin = {} as never;
+  const scope = { draftId:randomUUID(), businessId:randomUUID(), projectId:randomUUID(), roundId:randomUUID(), version:2 };
+  const binding = {...scope,sessionId:randomUUID()};
+  const flow = {id:'three', reportGeneration:{minQualifiedBenchmarks:4},steps:[...workflow.steps,
+    {id:'d',dependsOn:[stepId],information:[{id:'benchmark_findings'}]},
+    {id:'s',dependsOn:['d'],information:[{id:'positioning'}]}]};
+  const registration = {...row,workflow:flow,revisionId:randomUUID(),packageHash:'a'.repeat(64),skillId:randomUUID()};
+  mocks.allowed.mockResolvedValue(true);
+  mocks.catalog.mockImplementation(async (_,raw) => {raw([registration]);return [registration]});
+  mocks.list.mockResolvedValue([{businessId:scope.businessId,drafts:[binding]}]);
+  const prepare = (count:number) => {
+    const map = (read:(index:number)=>unknown) => Object.fromEntries(flow.steps.map((s,i)=>[s.id,read(i)]));
+    mocks.read.mockResolvedValue({...binding,mode:'mentor',moduleId,information:map(i=>({schema:flow.steps[i]!.information})),
+      stepConfirmation:map(i=>({stepConfirmed:i<count})),
+      snapshot:{...registration,...scope,state:'draft',steps:map(i=>({valid:i<count,version:2}))}});
+  };
+  const input = { ...binding, coach:scope, moduleId, stepId:'d', text:'公开账号',requestId:randomUUID() };
+  const report = (patch={}) => admitCoachReport(admin,admin,actor,{...input,...patch});
+  prepare(0);
+  expect(await admitCoach(admin,admin,actor,input)).toBeNull();
+  prepare(1);
+  const admission = await admitCoach(admin,admin,actor,input);
+  expect(admission).toMatchObject({phase:'diagnosis',upstream:[stepId]});
+  expect((await coachAccess(admin,admin,actor,scope))?.minimum).toBe(4);
+  const ctx = {...scope,mode:'mentor',work:{steps:{[stepId]:{valid:false},d:{version:2,valid:false}}}};
+  expect(currentCoach(ctx as never,'d',admission!)).toBe(false);
+  expect(await report()).toBe(false);
+  prepare(2);
+  expect(await admitCoach(admin,admin,actor,input)).toBeNull();
+  expect(await admitCoach(admin,admin,actor,{...input,stepId:'s'})).toMatchObject({phase:'strategy',upstream:[stepId,'d']});
+  expect(await report()).toBe(false);
+  prepare(3);
+  expect(await report()).toBe(true);
+  for (const patch of [{sessionId:randomUUID()},{projectId:randomUUID()},{roundId:randomUUID()},{moduleId:randomUUID()},
+    {coach:undefined},{coach:{...scope,version:1}},{coach:{...scope,businessId:randomUUID()}}]) expect(await report(patch)).toBe(false);
+  mocks.allowed.mockResolvedValue(false);
+  expect(await report()).toBe(false);
+});
+
+it('keeps only corrections to admitted upstream steps and this step',()=>{
+  const patches=['about','diagnosis','strategy'].map(stepId=>({stepId, fieldId:'resources', value:'两小时'}));
+  const withdrawals=patches.map(({stepId,fieldId})=>({stepId,fieldId}));
+  expect(coachNotes({patches,withdrawals},'diagnosis',undefined,['about'])).toEqual({
+    patches:patches.slice(0,2), withdrawals:withdrawals.slice(0,2),
+  });
+});
+
+it('resumes only the admitted coach pause with its stored scope, input and receipts', async () => {
+  local();
+  const sessionId = randomUUID(), requestId = randomUUID(), original = randomUUID();
+  const scope = { draftId: randomUUID(), businessId: randomUUID(), projectId: randomUUID(), roundId: randomUUID(), version: 4 };
+  const coach = { ...scope, stepId, moduleId };
+  const body = { kind: 'resume', resumeOf: 8, sessionId, requestId, coach };
+  const saved = { kind: 'mentor', text: '原始内容', moduleId, stepId, organizeAfter: true, coach: scope, requestId: original };
+  const read = { kind: 'mentor', decided: false, input: saved, calls: [], limits: { model: 1, paidTools: 0, freeTools: 0, decisions: 0 } };
+  mocks.allowed.mockResolvedValue(true);
+  mocks.catalog.mockImplementation(async (_, raw) => {raw([row]);return [row];});
+  const binding = { ...scope, sessionId };
+  mocks.list.mockResolvedValue([{ businessId: scope.businessId, drafts: [binding] }]);
+  const draft = { ...binding, mode:'mentor', moduleId, snapshot: { ...scope, workflow, state:'draft', steps: { [stepId]:{valid:false,version:4} } },
+    information:{[stepId]:{schema}}, stepConfirmation:{[stepId]:{stepConfirmed:false}} };
+  mocks.read.mockResolvedValue(draft);
+  const rpc = vi.fn().mockImplementation(async (name, args) => {
+    expect(name).toBe('turn_resume_read');
+    return args.p_actor_id === actor && args.p_turn_id === 8 && args.p_session_id === sessionId
+      ? {data:read} : {error:{message:'TURN_RESUME_DENIED'}};
+  });
+  const run = vi.spyOn(await import('./turn/mentor'),'runMentorTurn').mockResolvedValue(undefined);
+  const post = async (changes: object, id = actor) => {
+    const response = await handleTurnRequest(new Request('http://localhost/api/turn', {
+      method:'POST',body:JSON.stringify({...body,...changes}),
+    }), { authenticate:async()=>id,rateLimited:async()=>false,chat:{clients:{read:{rpc}}},userClient:()=>({}),
+      databaseHost:{declared:'local',actual:'local'} } as unknown as TurnHttpDeps);
+    await response.text();
+    return response.status;
+  };
+  try {
+    for (const k of Object.keys(coach)) expect(await post({coach:{...coach,[k]:k==='version'?5:randomUUID()}}), k).toBe(403);
+    for (const changes of [{sessionId:randomUUID()},{resumeOf:9},{coach:undefined}]) expect(await post(changes)).toBe(403);
+    expect(await post({},randomUUID())).toBe(403);
+    for (const extra of [{text:'替换'},{continueOf:1},{answer:{}},{images:[]}]) expect(await post(extra)).toBe(400);
+    for (const extra of [{coach:undefined},{coach:{...scope,version:3}},{stepId:'other'},{kind:'chat'},{organizeAfter:false},
+      {researchRefreshId:randomUUID()},{continueOf:12}]) {
+      rpc.mockResolvedValueOnce({data:{...read,input:{...saved,...extra}}});
+      expect(await post({})).toBe(403);
+    }
+    rpc.mockResolvedValueOnce({data:{...read,input:{...saved,revision:{reviewVersion:1,upstream:{}}}}});
+    expect(await post({})).toBe(403);
+    rpc.mockResolvedValueOnce({data:{...read,input:{...saved,revision:{reviewVersion:0,upstream:{other:1}}}}});
+    expect(await post({})).toBe(403);
+    draft.snapshot.steps[stepId]!.version++;
+    expect(await post({})).toBe(403);
+    draft.snapshot.steps[stepId]!.version--;
+    expect(run).not.toHaveBeenCalled();
+    expect(await post({})).toBe(200);
+    expect(run).toHaveBeenCalledExactlyOnceWith(expect.anything(),expect.objectContaining({
+      coach:{...scope,revision:{reviewVersion:0,upstream:{}}},actorId:actor,sessionId,requestId,stepId,moduleId,text:saved.text,organizeAfter:true,resume:{of:8,read,originalId:original},
+    }),expect.any(Function));
+  } finally { run.mockRestore(); }
 });
