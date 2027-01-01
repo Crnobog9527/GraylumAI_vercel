@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { positionAndWorkSql } from '../schedule-drafts/replay.mjs';
+import { OPENED } from '../open-grants/list.mjs';
 import { read } from '../runtime-view-perf/local-db.mjs';
 
 export const growthMigration = () => `packages/db/migrations/${readdirSync(resolve(import.meta.dirname, '../../migrations'))
@@ -24,7 +25,8 @@ export const ENTRY = ['growth_review_results(uuid,uuid,uuid[])', 'growth_positio
   'growth_work_copy(uuid,uuid,uuid,bigint)', 'growth_save_copy(uuid,jsonb)',
   'growth_accept_goals(uuid,jsonb)', 'growth_save_slots(uuid,jsonb)', 'growth_take_slot(uuid,jsonb)', 'growth_record_publication(uuid,jsonb)',
   'growth_attach_post(uuid,jsonb)', 'growth_decide_review(uuid,jsonb)', 'growth_settle_try(uuid,jsonb)', 'growth_save_lesson(uuid,jsonb)',
-  'growth_summary(uuid,uuid,date)', 'growth_publications_page(uuid,uuid,uuid,integer)'];
+  'growth_summary(uuid,uuid,date)', 'growth_publications_page(uuid,uuid,uuid,integer)',
+  ...OPENED.filter(signature => signature.startsWith('growth_'))];
 
 const accountSql = `CREATE SCHEMA IF NOT EXISTS growth_test;
 CREATE OR REPLACE FUNCTION growth_test.account(a uuid,src uuid,plat text) RETURNS uuid LANGUAGE plpgsql AS $$

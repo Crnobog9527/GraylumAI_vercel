@@ -6,6 +6,7 @@ import { rpc } from '../erasure-b2a/cases.mjs';
 import { erase } from '../content-erasure/cases.mjs';
 import { dedupeHandoffResults } from '../../../api/src/services/opc/handoff-view.ts';
 import { v2 } from './recovery-fixture.mjs';
+import { checkAccess } from '../open-grants/list.mjs';
 
 export async function run(db) {
   await db.query(read('packages/db/tests/erasure-b2a/fixture.sql'));
@@ -25,11 +26,7 @@ export async function run(db) {
   for (const args of [[randomUUID(), b, w], [a, randomUUID(), w], [a, b, randomUUID()]]) {
     await assert.rejects(rpc(db, 'growth_work_canvas', ...args), /GROWTH_NOT_FOUND/);
   }
-  for (const role of ['anon', 'authenticated', 'service_role']) {
-    const { n } = await f.one(`select count(*)::int n from pg_proc where proname in
-      ('growth_review_fields','growth_edit_shared','growth_work_canvas') and has_function_privilege($1,oid,'execute')`, role);
-    assert.equal(n, 0);
-  }
+  await checkAccess(db, ['growth_review_fields', 'growth_edit_shared', 'growth_work_canvas']);
   await edit({ title: '开头', description: '手册', body: '共用一' });
   await assert.rejects(edit({ title: '迟到' }, first), /GROWTH_VERSION_CONFLICT/);
   assert.equal((await canvas()).shared.body, '共用一');

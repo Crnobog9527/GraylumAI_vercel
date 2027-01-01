@@ -6,6 +6,7 @@ import {localDb,read} from '../runtime-view-perf/local-db.mjs';
 import {rpc,closeAccount} from '../erasure-b2a/cases.mjs';
 import {erase} from '../content-erasure/cases.mjs';
 import {v2} from '../work-versions/recovery-fixture.mjs';
+import {checkAccess} from '../open-grants/list.mjs';
 
 export async function run(db,address) {
   await db.query(read('packages/db/tests/erasure-b2a/fixture.sql'));
@@ -29,11 +30,15 @@ export async function run(db,address) {
   const count=async()=>Number((await one('select count(*) n from growth_schedule_drafts')).n);
   for(const role of ['anon','authenticated','service_role']){
     await db.query('set role '+role);
-    for(const op of ['save','preview','read','receipt','result'])await assert.rejects(call(op,window),/permission denied/);
-    await assert.rejects(rpc(db,'growth_schedule_summary',a,b,null),/permission denied/);
+    if(role==='service_role')assert.equal((await load()).rows.length,4);
+    else {
+      for(const op of ['save','preview','read','receipt','result'])await assert.rejects(call(op,window),/permission denied/);
+      await assert.rejects(rpc(db,'growth_schedule_summary',a,b,null),/permission denied/);
+    }
     await assert.rejects(db.query('select * from growth_schedule_drafts'),/permission denied/);
     await db.query('reset role');
   }
+  await checkAccess(db,(await db.query("select proname from pg_proc where starts_with(proname,'growth_schedule_')")).rows.map(r=>r.proname));
   await assert.rejects(call('read',window,db,randomUUID()),/GROWTH_NOT_FOUND/);
   await assert.rejects(call('read',{...window,businessId:randomUUID()}),/GROWTH_NOT_FOUND/);
   const initial=await load();
