@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { positionAndWorkSql } from '../schedule-drafts/replay.mjs';
+import { replay } from '../platform-position/replay.mjs';
 import { OPENED } from '../open-grants/list.mjs';
 import { read } from '../runtime-view-perf/local-db.mjs';
 
@@ -17,9 +18,10 @@ export const growthSql = () => read(growthMigration()) + '\n' + read('packages/d
   // 0579 revokes every growth_* grant. Always finish with the current binding gates and grants.
   + '\n' + positionAndWorkSql()
   + '\n' + read('packages/db/migrations/' + readdirSync(resolve(import.meta.dirname, '../../migrations'))
-    .find(file => /^\d{4}_growth_review_results\.sql$/.test(file)));
+    .find(file => /^\d{4}_growth_review_results\.sql$/.test(file))) + '\n' + replay(['growth_review_advice']);
 export const PLATFORMS = ['instagram', 'tiktok', 'youtube', 'x'];
-export const ENTRY = ['growth_review_results(uuid,uuid,uuid[])', 'growth_position_preview(uuid,jsonb)', 'growth_position_confirm(uuid,jsonb)',
+export const ENTRY = ['growth_review_results(uuid,uuid,uuid[],boolean)', 'growth_decide_review(uuid,jsonb,jsonb)',
+  'growth_review_results(uuid,uuid,uuid[])', 'growth_position_preview(uuid,jsonb)', 'growth_position_confirm(uuid,jsonb)',
   'growth_position_receipt(uuid,uuid,uuid)', 'growth_summary(uuid,uuid,date,boolean)', 'growth_simulate_script(uuid,jsonb)',
   'growth_simulation_receipt(uuid,uuid,uuid)', 'growth_start_work(uuid,jsonb)', 'growth_simulate_publication(uuid,jsonb)',
   'growth_work_copy(uuid,uuid,uuid,bigint)', 'growth_save_copy(uuid,jsonb)',

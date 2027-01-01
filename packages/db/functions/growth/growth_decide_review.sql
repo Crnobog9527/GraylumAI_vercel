@@ -102,3 +102,123 @@ BEGIN
  VALUES(a,b,g.platform,g.id,p->>'variable',p->>'change',p->>'metric',p->'basis',p->>'decision',sl.id,w,l) RETURNING * INTO t;
  RETURN growth_done(a,p,'decide_review',jsonb_build_object('tryId',t.id,'revision',t.revision,'lessonId',l,'targetSlotId',sl.id,'targetWorkItemId',w));
 END $function$;
+
+-- growth_decide_review(uuid,jsonb,jsonb)
+CREATE OR REPLACE FUNCTION public.growth_decide_review(a uuid, p jsonb, p_server jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE choice jsonb:=p; live jsonb; done jsonb; b uuid:=(p->>'businessId')::uuid; g growth_publications; sl growth_plan_slots; w uuid; l uuid;
+ accepted boolean:=p->>'decision'='accepted'; said text; t growth_tries; target uuid:=(p#>>'{target,id}')::uuid;
+ locked_work uuid; body_id uuid; copy_id uuid;
+BEGIN
+ -- A receipt-only probe never recomputes the advice or creates a new request.
+ IF p_server IS NULL THEN RETURN growth_begin(a,choice,'decide_review'); END IF;
+ -- Match manual saves, copy saves and publication: lock the target work before the actor.
+ -- If an open slot gains a work in between, reject rather than use an unlocked snapshot.
+ IF accepted AND p#>>'{target,kind}'='slot' THEN
+  SELECT i.work_item_id INTO locked_work FROM growth_plan_slots s JOIN opc_items i ON i.work_item_id=s.work_item_id
+   WHERE s.id=target AND s.actor_id=a AND s.business_id=b FOR NO KEY UPDATE OF i;
+ END IF;
+ IF accepted AND p#>>'{target,kind}'='work' THEN
+  SELECT i.work_item_id INTO locked_work FROM opc_items i JOIN opc_accounts ac ON ac.project_id=i.account_project_id
+   WHERE i.work_item_id=target AND ac.actor_id=a AND ac.business_id=b FOR NO KEY UPDATE OF i;
+ END IF;
+ IF accepted AND EXISTS(SELECT FROM opc_businesses WHERE actor_id=a AND id=b AND strategy_version=1) THEN
+  PERFORM growth_position_lock(a,b);
+ END IF;
+ done:=growth_begin(a,p,'decide_review');
+ IF done IS NOT NULL THEN RETURN done; END IF;
+ IF accepted AND EXISTS(SELECT FROM opc_businesses WHERE actor_id=a AND id=b AND strategy_version=1) THEN
+  PERFORM report_membership_check(a);
+ END IF;
+ IF accepted IS NULL OR accepted<>(target IS NOT NULL) OR (NOT accepted AND p->>'lessonId' IS NOT NULL)
+  THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
+ SELECT * INTO g FROM growth_publications WHERE id=(p->>'publicationId')::uuid AND business_id=b FOR UPDATE;
+ -- Legacy first-loop simulations can still seed a rehearsal. New snapshots cannot seed evidence.
+ IF g.id IS NULL OR g.simulation_batch IS NOT NULL OR EXISTS(
+   SELECT FROM opc_work_ui WHERE actor_id=a AND work_item_id=g.work_item_id AND deleted) THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+ IF g.state<>'published' THEN PERFORM growth_refuse('GROWTH_NOT_PUBLISHED'); END IF;
+ IF g.revision IS DISTINCT FROM (p->>'expectedPublicationRevision')::int THEN
+  PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+ IF g.simulated THEN
+  IF choice?'adviceKey' THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
+  p:=p||jsonb_build_object('lessonId',null,'basis',jsonb_build_object('watchedVideo',false,'simulated',true,
+     'asOf',now(),'facts','[]'::jsonb,'comparedPosts',0));
+ ELSE
+  live:=growth_review_results(a,b,ARRAY[g.id],true)->0;
+  IF live IS NULL OR live->>'snapshot' IS DISTINCT FROM p_server->>'snapshot'
+   THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+  IF choice?'adviceKey' AND accepted AND (p#>>'{target,kind}' IS DISTINCT FROM 'slot' OR locked_work IS NOT NULL
+     OR (p_server->>'variable'='direction' AND target IS DISTINCT FROM (live#>>'{next,id}')::uuid))
+   THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+  p:=p||jsonb_build_object('variable',p_server->'variable','change',p_server->'change','metric',p_server->'metric',
+     'basis',p_server->'basis','lessonId',p_server->'lessonId');
+ END IF;
+ -- No provider watch receipt exists yet. Observations belong in erasable basis, not permanent text.
+ IF p#>'{basis,watchedVideo}' IS DISTINCT FROM 'false'::jsonb OR growth_has_figures(p->>'change')
+    OR growth_has_figures(p->>'metric') THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
+ -- The advice outlives the work, so it must not carry the work's title.
+ IF EXISTS(SELECT 1 FROM (SELECT title FROM opc_item_edits WHERE work_item_id=g.work_item_id UNION SELECT work_title FROM artifact_projects
+  WHERE id=g.work_item_id
+   UNION SELECT title FROM growth_platform_versions WHERE work_item_id=g.work_item_id
+   UNION SELECT title FROM opc_content_versions WHERE work_item_id=g.work_item_id
+   UNION SELECT original_title FROM growth_work_origins WHERE work_item_id=g.work_item_id
+   UNION SELECT title FROM growth_plan_slots WHERE work_item_id=g.work_item_id) x WHERE char_length(title)>=4 AND position(title IN p->>'change')>0) THEN
+  PERFORM growth_refuse('GROWTH_TEXT_NAMES_WORK'); END IF;
+ IF accepted THEN
+  IF p#>>'{target,kind}'='slot' THEN
+   SELECT * INTO sl FROM growth_plan_slots WHERE id=target AND business_id=b FOR UPDATE;
+   IF sl.id IS NULL THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+   IF sl.state NOT IN ('open','taken')
+    OR sl.revision IS DISTINCT FROM (p#>>'{target,expectedRevision}')::int THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+   IF NOT EXISTS(SELECT FROM growth_work_origins WHERE work_item_id=sl.work_item_id) AND g.platform<>ALL(sl.platforms) THEN PERFORM growth_refuse('GROWTH_PLATFORM_MISMATCH'); END IF;
+   w:=sl.work_item_id;
+  ELSIF p#>>'{target,kind}'='work' THEN
+   w:=growth_work(a,b,target);
+   SELECT * INTO sl FROM growth_plan_slots WHERE work_item_id=w FOR UPDATE;
+  ELSE PERFORM growth_refuse('GROWTH_INPUT_INVALID');
+  END IF;
+  IF w IS DISTINCT FROM locked_work THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+  IF w IS NOT NULL AND EXISTS(SELECT FROM opc_work_ui WHERE actor_id=a AND work_item_id=w AND (deleted OR archived))
+   THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+  IF EXISTS(SELECT FROM growth_work_origins o WHERE o.work_item_id=w) THEN
+   PERFORM growth_review_target(a,b,w,g.platform,p#>'{target,proof}');
+  ELSE
+   -- Both direct work and slot adoption need the exact versions shown. Missing is not null.
+   IF w IS NOT NULL THEN
+    PERFORM growth_copy_access(a,b,w);
+    SELECT id INTO body_id FROM opc_content_versions WHERE actor_id=a AND work_item_id=w
+     AND kind=CASE WHEN opc_item_content_type(w)='video' THEN 'script' ELSE 'brief' END ORDER BY version DESC LIMIT 1;
+    SELECT id INTO copy_id FROM opc_content_versions WHERE actor_id=a AND work_item_id=w AND kind='copy' ORDER BY version DESC LIMIT 1;
+   END IF;
+   IF NOT ((p->'target') ?& ARRAY['contentVersionId','copyVersionId'])
+    OR body_id IS DISTINCT FROM (p#>>'{target,contentVersionId}')::uuid
+    OR copy_id IS DISTINCT FROM (p#>>'{target,copyVersionId}')::uuid THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+  END IF;
+  IF w=g.work_item_id THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;
+  -- Advice can only be carried out by something that is not out yet.
+  IF w IS NOT NULL AND NOT EXISTS(SELECT FROM growth_work_origins WHERE work_item_id=w) AND growth_target_locked(w,g.platform)
+   THEN PERFORM growth_refuse('GROWTH_TARGET_PUBLISHED'); END IF;
+  IF EXISTS(SELECT 1 FROM growth_tries WHERE state='accepted' AND (target_slot_id=sl.id OR target_work_item_id=w
+    OR (publication_id=g.id AND variable=p->>'variable'))) THEN PERFORM growth_refuse('GROWTH_TARGET_TAKEN'); END IF;
+  l:=(p->>'lessonId')::uuid;
+  IF g.simulated OR p->>'variable'='direction' THEN
+   l:=NULL;
+  ELSIF l IS NULL THEN
+   INSERT INTO growth_lessons(id,actor_id,business_id,platform,statement,origin) VALUES(gen_random_uuid(),a,b,g.platform,p->>'change',
+    'review') RETURNING id INTO l;
+  ELSE
+   SELECT statement INTO said FROM growth_lessons WHERE id=l AND business_id=b AND (platform IS NULL OR platform=g.platform);
+   IF NOT FOUND THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
+   -- A lesson is only tested again by the very same change; anything else is another lesson.
+   IF said IS DISTINCT FROM p->>'change' OR EXISTS(SELECT 1 FROM growth_tries WHERE lesson_id=l AND variable IS DISTINCT FROM p->>'variable') THEN
+    PERFORM growth_refuse('GROWTH_LESSON_DIFFERS'); END IF;
+  END IF;
+ END IF;
+ INSERT INTO growth_tries(actor_id,business_id,platform,publication_id,variable,change,metric,basis,state,target_slot_id,target_work_item_id,lesson_id)
+ VALUES(a,b,g.platform,g.id,p->>'variable',p->>'change',p->>'metric',p->'basis',p->>'decision',sl.id,w,l) RETURNING * INTO t;
+ RETURN growth_done(a,choice,'decide_review',jsonb_build_object('tryId',t.id,'revision',t.revision,'lessonId',l,'targetSlotId',sl.id,'targetWorkItemId',w));
+END $function$;

@@ -13,6 +13,11 @@ try {
   const pub = await manual(m, target, 'instagram', { publishedAt: at.toISOString() });
   const src = await manual(m, await work(m), 'instagram');
   const [empty] = await read([pub.id]);
+  const detailed = (ids, enabled = true) => svc('SELECT growth_review_results($1,$2,$3,$4) v', [m.a, m.business, ids, enabled]);
+  assert.deepEqual(await detailed([pub.id], false), [empty]);
+  assert.equal('snapshot' in empty, false);
+  assert.deepEqual((await detailed([pub.id]))[0].dayFacts, []);
+  await refused(svc('SELECT growth_review_results($1,$2,$3,true) v',[other.a,m.business,[pub.id]]),'GROWTH_NOT_FOUND');
   assert.deepEqual(empty.metrics, {});
   assert.equal(empty.place, null);
   assert.equal(empty.attempt, null);
@@ -62,6 +67,31 @@ try {
   assert.equal(ranked.place, 2);
   await c.query("UPDATE social_posts SET work_erased=true WHERE id=$1", [attached]);
   assert.deepEqual((await read([pub.id]))[0].metrics, {});
+  assert.deepEqual((await detailed([pub.id]))[0].dayFacts, []);
+  await c.query("UPDATE social_posts SET work_erased=false WHERE id=$1", [attached]);
+  const earlier = new Date(at.getTime() - 86400000);
+  const counts = { views: 100, likes: 10, shares: 1, comments: 1 };
+  for (let i = 0; i < 6; i++) {
+    const peer = await post(m, 'instagram', { at: earlier, metrics: i === 5 ? counts : { ...counts, saves: 2 } });
+    await c.query('UPDATE social_metric_snapshots SET captured_on=current_date-34 WHERE post_id=$1', [peer]);
+  }
+  await settle();
+  await c.query('UPDATE social_post_facts SET day7=$2 WHERE post_id=$1', [canonical, { ...counts, saves: 0 }]);
+  const [data] = await detailed([pub.id]);
+  const fact = name => data.dayFacts.find(f => f.name === name);
+  assert.equal(fact('engage_rate').count, 5);
+  assert.equal(fact('engage_rate').median, 0.14);
+  assert.equal(fact('views').count, 6);
+  assert.equal(fact('save_rate').value, 0);
+  assert.equal((await detailed([x.id]))[0].dayFacts[0].name, 'impressions');
+  await c.query(`INSERT INTO social_post_diagnostics(actor_id,business_id,post_id,platform,source,rates,captured_on,confirmed_at)
+    VALUES($1,$2,$3,'instagram','screenshot','{"complete_rate":0.2}',current_date,now())`,[m.a,m.business,canonical]);
+  const [updated] = await detailed([pub.id]);
+  assert.equal(updated.shot.rates.complete_rate, 0.2);
+  assert.notEqual(updated.snapshot, data.snapshot);
+  await refused(svc('SELECT growth_decide_review($1,$2,$3) v',[m.a, {
+    businessId:m.business,requestId:crypto.randomUUID(),decision:'rejected',publicationId:pub.id,expectedPublicationRevision:updated.revision,
+    adviceKey:'opening-0',digest:'a'.repeat(64),target:null }, {snapshot:data.snapshot}]),'GROWTH_VERSION_CONFLICT');
   await c.query(`UPDATE growth_tries SET state='settled',carried_out=false,outcome='insufficient',
     result_publication_id=$2 WHERE publication_id=$1`, [src.id, pub.id]);
   assert.equal((await read([pub.id]))[0].attempt, null);

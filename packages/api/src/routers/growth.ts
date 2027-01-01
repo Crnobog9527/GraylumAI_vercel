@@ -20,7 +20,7 @@ import { planKey, planIntent, planConfirmation, planLookup } from '../shared/gro
 import { readPlan, previewPlan, confirmPlan, readPlanReceipt } from '../services/growth/store';
 import { intakeAllowed, reviewOn, platformAccess, simulationAccountHost, planChangesOn, dayTasksOn, workVersionsOn, positionsOn,
   scheduleDraftsOn, scheduleSimulationOn } from '../services/firstLoopAccess';
-import { readReviewResults, reviewResultsInput } from '../services/growth/reviewResults';
+import { decideReview, reviewCommand, readReviewResults, reviewResultsInput } from '../services/growth/reviewResults';
 import { firstLoopHost } from './firstLoop';
 import { startWorkInput, simulatePublicationInput, simulationReceiptInput, simulateScriptInput } from '../shared/growth/contract';
 import { protectedProcedure, router } from '../trpc';
@@ -30,7 +30,7 @@ import { requireCurrentPositioning, requireGrowthMember } from '../services/grow
 import { readWorkspaceV3Access } from '../services/workspaceV3/access';
 import { saveCopyInput, workCopyInput } from '../shared/growth/workCopy';
 import { goalsAcceptInput, growthSummaryInput, lessonSaveInput, publicationAttachInput, publicationRecordInput, publicationsPageInput,
-  reviewDecideInput, slotsSaveInput, slotTakeInput, trySettleInput, type GrowthError } from '../shared/growth/contract';
+  slotsSaveInput, slotTakeInput, trySettleInput, type GrowthError } from '../shared/growth/contract';
 
 /**
  * GROWTH-LOOP (unfinished): goals, plan slots, publications, review decisions and lessons for the new workspace. Off for everyone who is
@@ -77,6 +77,7 @@ const positionMember = memberProcedure.use(async ({ ctx, next }) => {
   return next();
 });
 // These two finalize existing work with its pinned inputs. Neither accepts account edits.
+const adviceOn = () => reviewOn() && process.env.WORKSPACE_REVIEW_ADVICE === '1';
 const existingDraft = (action: string) => action === 'review' || action === 'workflow';
 function requireCalendar() {
   if (!scheduleDraftsOn()) throw toTrpc(new GrowthRefused('GROWTH_OFF'));
@@ -267,7 +268,7 @@ export const growthRouter = router({
       return reviewOn() ? { ...summary, reviewAvailable: true } : summary;
     }),
   reviewResults: growthProcedure.input(reviewResultsInput).query(({ ctx, input }) =>
-    reviewOn() ? guarded(readReviewResults(ctx.supabaseAdmin, ctx.profileId, input)) : null),
+    reviewOn() ? guarded(readReviewResults(ctx.supabaseAdmin, ctx.profileId, input, adviceOn())) : null),
   publications: growthProcedure.input(publicationsPageInput)
     .query(({ ctx, input }) => guarded(readGrowthPublications(ctx.supabaseAdmin, ctx.profileId, input))),
   acceptGoals: memberProcedure.input(goalsAcceptInput)
@@ -286,8 +287,8 @@ export const growthRouter = router({
     .mutation(({ ctx, input }) => guarded(writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_record_publication', input))),
   attachPost: growthProcedure.input(publicationAttachInput)
     .mutation(({ ctx, input }) => guarded(writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_attach_post', input))),
-  decideReview: memberProcedure.input(reviewDecideInput)
-    .mutation(({ ctx, input }) => guarded(writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_decide_review', input))),
+  decideReview: memberProcedure.input(reviewCommand)
+    .mutation(({ ctx, input }) => guarded(decideReview(ctx.supabaseAdmin, ctx.profileId, input, adviceOn()))),
   settleTry: growthProcedure.input(trySettleInput)
     .mutation(({ ctx, input }) => guarded(writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_settle_try', input))),
   stageList: growthProcedure.input(historyListInput)

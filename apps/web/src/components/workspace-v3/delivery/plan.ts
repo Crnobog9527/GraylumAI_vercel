@@ -156,3 +156,13 @@ export function calendarEntries(facts: GrowthSummary, scope: PlatformScope, week
   }
   return entries.sort((a,b) => a.date.localeCompare(b.date) || a.clock.localeCompare(b.clock));
 }
+
+export function adviceDecision(facts: GrowthSummary, pub: GrowthPublication, slot: Slot | null, adviceKey: string, digest: string) {
+  if (pub.simulated || priorDecision(facts, pub)?.state === 'accepted' || (slot && !nextSlots(facts, pub)
+    .some(s => s.id === slot.id && s.revision === slot.revision && s.state === 'open' && !s.workItemId))) throw new Error('PLAN_CHANGED');
+  return {
+    businessId: facts.businessId, publicationId: pub.id, expectedPublicationRevision: pub.revision, requestId: crypto.randomUUID(),
+    adviceKey, digest, decision: slot ? 'accepted' as const : 'rejected' as const,
+    target: slot ? { kind: 'slot' as const, id: slot.id, expectedRevision: slot.revision, contentVersionId: null, copyVersionId: null } : null,
+  };
+}

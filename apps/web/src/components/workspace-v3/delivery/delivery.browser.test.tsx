@@ -35,6 +35,22 @@ const fixture = `
       samples: absent ? 0 : single ? 1 : 6,
       place: single || absent ? null : last ? 6 : 1, suggestion: 'opening',
       attempt: single ? null : { variable: 'opening', metric: x ? 'impressions' : last ? 'comments' : 'views', adopted: 2 } };
+    if (args.has('advice')) {
+      original.digest = 'a'.repeat(64);
+      if (args.has('wait')) Object.assign(original, { day7: null, samples: 0, place: null });
+      original.advice = [
+        args.has('wait') ? { key:'wait', variable:null, reason:'还不到 7 天，数据稳定后再判断', facts:[] }
+          : { key:'format-0', variable:'format', reason:'第七天的数据低于平时，可以先试', change:'改用前后对比来说明做法',
+              metric:'views', hint:true, facts:[{name:'engage_rate',value:0.02,median:0.05,count:5,source:'computed'}] },
+        { key:'length-0', variable:'length', change:'缩短铺垫，把重点往前放', metric:'views', reason:'只是猜想', facts:[] }
+      ];
+    }
+    if (args.has('direction')) {
+      original.directionSlot = '${id(7)}';
+      original.advice.unshift({ key:'direction-0', variable:'direction', change:'按计划换方向，先不改拍法',
+        metric:'views', reason:'下一条还在试方向', facts:[] });
+    }
+    if (args.has('exhausted')) original.advice = [{ key:'wait', variable:null, reason:'能试的几处都试过了，可以和教练商量换个方向', facts:[] }];
     const latest = { ...original, id: '${id(30)}', revision: 1, reach: 246, comments: 1, shares: 0,
       interactions: 12, rate: 12 / 246, day7: null, place: null, attempt: null };
     return { refetch: async () => log.push('refetch'), ...answer(both ? [latest, original] : [original]) };
@@ -102,6 +118,12 @@ const fixture = `
     }
     if (args.has('commit')) {
       const state = cmd.result?.kind || cmd.decision;
+      if (args.has('advice')) {
+        const variable = cmd.adviceKey.split('-')[0];
+        const change = { direction:'按计划换方向，先不改拍法', length:'缩短铺垫，把重点往前放', format:'改用前后对比来说明做法' }[variable];
+        tries = [{ ...attempt, ...cmd, variable, change, state }];
+        return { tryId:attempt.id };
+      }
       tries = [{ ...attempt, ...cmd, state }];
     }
     throw new Error('response lost');
@@ -847,3 +869,45 @@ it('returns from a preview to both publications without adopting or mixing their
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 20000);
+
+it('desktop advice shows evidence, withholds wait-only adoption and retries only the original choice', async () => {
+  const { page, close, errors } = await openTab(browser, html, { width: 1440, height: 900, summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(5000);
+    const url = ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&real&scenario=full&advice&slot=' + id(5);
+    const dialog = page.getByRole('dialog');
+    const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+    await page.goto(url + '&exhausted');
+    await browserExpect(dialog).toContainText('能试的几处都试过了');
+    expect(await button('换一处试').count()).toBe(0);
+    expect(await button('下一条就试它').count()).toBe(0);
+    await page.goto(url + '&direction&commit');
+    await button('下一条就试它').click();
+    await browserExpect(dialog).not.toContainText('记为待验证的经验');
+    await button('确认采纳').click();
+    await browserExpect(dialog).toContainText('已采纳');
+    await page.goto(url + '&wait');
+    await browserExpect(dialog).toContainText('还不到 7 天');
+    expect(await button('下一条就试它').count()).toBe(0);
+    await button('换一处试').click();
+    await button('就试这一处').click();
+    await browserExpect(dialog).toContainText('缩短铺垫');
+    await page.goto(url);
+    await browserExpect(dialog).toContainText('互动率 2%，以往 5 条的中位数 5%');
+    await browserExpect(dialog).toContainText('补一张后台截图');
+    await button('下一条就试它').click();
+    await button('确认采纳').click();
+    await button('重试同一决定').click();
+    const saves = await page.evaluate<unknown[]>('window.deliveryLog.filter(x=>typeof x==="object")');
+    expect(saves).toHaveLength(2);
+    expect(saves[1]).toEqual(saves[0]);
+    expect(saves[0]).toMatchObject({ adviceKey: 'format-0', digest: 'a'.repeat(64), target: { id: id(7) } });
+    expect(saves[0]).not.toHaveProperty('basis');
+    await page.goto(url + '&refuse');
+    await button('下一条就试它').click();
+    await button('确认采纳').click();
+    await browserExpect(dialog).toContainText('重新查看建议');
+    expect(await button('确认采纳').count()).toBe(0);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);

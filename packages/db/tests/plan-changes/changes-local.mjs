@@ -18,7 +18,7 @@ const query=(sql,args=[])=>c.query(sql,args);
 const scalar=async(sql,args=[])=>Object.values((await query(sql,args)).rows[0])[0];
 const day=n=>scalar("select ((now() at time zone 'UTC')::date+$1::int)::text",[n]);
 try {
-  const sql=read('packages/db/migrations/0599_plan_changes.sql')+'\n'+reviewGuards()+'\n'+replay(['open_workspace_grants']);
+  const sql=read('packages/db/migrations/0599_plan_changes.sql')+'\n'+reviewGuards()+'\n'+replay(['open_workspace_grants','growth_review_advice']);
   const catalog=()=>scalar(`select jsonb_object_agg(p.oid::regprocedure::text,pg_get_functiondef(p.oid))
     from pg_proc p where p.pronamespace='public'::regnamespace and starts_with(p.proname,'growth_')`);
   await query(sql);
@@ -307,6 +307,44 @@ try {
   const {workItemId,slot:taken}=await makeWork();
   const pub=await scalar(`insert into growth_publications(actor_id,business_id,work_item_id,platform,source,state,published_at)
      values($1,$2,$3,'youtube','manual','published',now()) returning id`,[a,businessId,workItemId]);
+  // An accepted direction needs no lesson. Keep the old trial snapshot byte-for-byte for undo.
+  await scenario(async()=>{
+    await query('update growth_plan_slots set planned_on=$2 where id=$1',[taken,await day(0)]);
+    await query('update growth_plan_slots set planned_on=$2 where id=$1',[slotId,await day(1)]);
+    const count=()=>scalar('select count(*) from growth_lessons where business_id=$1',[businessId]);
+    const before=await count();
+    const snapshot=()=>scalar('select growth_review_results($1,$2,$3,true)->0',[a,businessId,[pub]]);
+    const command=async slot=>({businessId,requestId:id(),publicationId:pub,expectedPublicationRevision:1,
+      adviceKey:'direction-0',digest:'d'.repeat(64),decision:'accepted',
+      target:{kind:'slot',id:slot,expectedRevision:await slotRev(slot),contentVersionId:null,copyVersionId:null}});
+    const write=(p,server)=>scalar('select growth_decide_review($1,$2,$3)',[a,p,server]);
+    const p=await command(slotId);
+    const server={variable:'direction',change:'按计划换方向，先不改拍法',metric:'views',snapshot:(await snapshot()).snapshot,
+      basis:{watchedVideo:false,comparedPosts:0,asOf:new Date().toISOString(),facts:[]}};
+    assert.equal(await write(p,null),null);
+    const result=await write(p,server);
+    assert.equal(result.lessonId,null);
+    assert.equal(await count(),before);
+    await query('update growth_publications set revision=revision+1 where id=$1',[pub]);
+    assert.deepEqual(await write(p,null),result);
+    assert.deepEqual(await write(p,server),result);
+    await query('update growth_publications set revision=revision-1 where id=$1',[pub]);
+    const skipped=await save(await advance([await skip(slotId)]));
+    await save(undo(skipped));
+    assert.equal(await scalar('select state from growth_tries where id=$1',[result.tryId]),'accepted');
+    let lessonId=null;
+    for(let i=0;i<3;i++){
+      const slot=id();
+      await save(await advance([add(slot)]));
+      const cmd={...await command(slot),adviceKey:i?'continue':'opening-0'};
+      const saved=await write(cmd,{...server,snapshot:(await snapshot()).snapshot,variable:'opening',change:'缩短开头',lessonId});
+      if(i) assert.equal(saved.lessonId,lessonId);
+      lessonId=saved.lessonId;
+      await call('settle_try',{businessId,requestId:id(),tryId:saved.tryId,expectedRevision:1,result:{kind:'withdrawn'}});
+    }
+    assert.equal(Number(await count()),Number(before)+1);
+    await assert.rejects(write({...p,adviceKey:'other'},null),/REQUEST_REUSED/);
+  });
   const accept=async slot=>call('decide_review',{businessId,requestId:id(),publicationId:pub,expectedPublicationRevision:1,variable:'opening',decision:'accepted',
     target:{kind:'slot',id:slot,expectedRevision:await slotRev(slot),contentVersionId:null,copyVersionId:null},
     change:'缩短开头',metric:'views',basis:{watchedVideo:false,comparedPosts:1,asOf:new Date().toISOString(),facts:[]}});
