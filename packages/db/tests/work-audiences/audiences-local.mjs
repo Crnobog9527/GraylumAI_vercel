@@ -7,6 +7,7 @@ import {rpc,closeAccount} from '../erasure-b2a/cases.mjs';
 import {erase} from '../content-erasure/cases.mjs';
 import {conversationDeletion,replayRaces} from './replays.mjs';
 import {brand} from '../platform-position/delivery.mjs';
+import {checkAccess} from '../open-grants/list.mjs';
 
 export async function run(db) {
   await db.query(read('packages/db/tests/erasure-b2a/fixture.sql'));
@@ -45,10 +46,12 @@ export async function run(db) {
   for(const role of ['anon','authenticated','service_role']){
     await db.query('set role '+role);
     try {
-      await assert.rejects(open(stale),/permission denied/);
+      // The server is allowed: creating here would use up this request, so only the exact grant is checked below.
+      if(role!=='service_role') await assert.rejects(open(stale),/permission denied/);
       for(const table of ['growth_work_origins','growth_work_targets']) await assert.rejects(db.query('select * from '+table),/permission denied/);
     } finally { await db.query('reset role'); }
   }
+  await checkAccess(db,['growth_work_create','growth_work_preview']);
   await confirm({action:'profile',accountId:tt,profile:{assignment:'primary',name:'测试',bio:'简介',directions:[]}});
   await assert.rejects(open(stale),/GROWTH_VERSION_CONFLICT/);
   await assert.rejects(prepare({...input,primary:'instagram'}),/GROWTH_PLATFORM_MISMATCH/);
