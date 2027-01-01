@@ -161,16 +161,30 @@ test('TOPIC-MULTI creates, switches, adopts and removes just one conversation', 
   });
   await page.route('**/api/trpc/*opc.read*',route=>route.fulfill({status:429,contentType:'application/json',
     headers:{'retry-after':'1'},body:JSON.stringify({error:'Too many requests'})}),{times:1});
-  // Replay the same POST once only when the proxy blocked it before saving.
+  // Replay the same POST once if the proxy or per-user API limit blocked it before saving.
   await page.route('**/api/trpc/opc.adoptTopics*', async route => {
     if (route.request().method() !== 'POST') return route.fallback();
     const fetchOnce = () => route.fetch({ maxRedirects: 0 });
     let response = await fetchOnce();
-    const headers = response.headers();
-    if (response.status() === 429 && headers['x-ratelimit-remaining'] === '0'
-        && /^\d+$/.test(headers['retry-after'] ?? '')) {
-      await page.waitForTimeout(Number(headers['retry-after']) * 1000 + 100);
-      response = await fetchOnce();
+    if (response.status() === 429) {
+      const headers = response.headers();
+      let seconds;
+      if (headers['x-ratelimit-remaining'] === '0' && /^\d+$/.test(headers['retry-after'] ?? '')) {
+        seconds = Number(headers['retry-after']);
+      } else {
+        const body = await response.json().catch(() => null);
+        // This POST contains only the adoption. Never replay a batch with other results.
+        const result = Array.isArray(body) && body.length === 1 ? body[0] : body;
+        const data = result?.error?.data;
+        if (data?.code === 'TOO_MANY_REQUESTS' && Number.isSafeInteger(data.retryAfter) && data.retryAfter > 0) {
+          seconds = data.retryAfter;
+        }
+      }
+      if (seconds !== undefined) {
+        // Leave room for concurrent page reads as the sliding window reopens.
+        await page.waitForTimeout(seconds * 1000 + 1000);
+        response = await fetchOnce();
+      }
     }
     await route.fulfill({ response });
   }, { times: 1 });
