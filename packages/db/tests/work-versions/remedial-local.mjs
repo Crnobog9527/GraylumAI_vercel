@@ -7,6 +7,7 @@ import {erase,preview as impact} from '../content-erasure/cases.mjs';
 import {seed} from '../report-finalization/cases.mjs';
 import {hash,original} from '../platform-position/delivery.mjs';
 import {v2} from './recovery-fixture.mjs';
+import {checkAccess} from '../open-grants/list.mjs';
 
 export async function run(db){
   await db.query(read('packages/db/tests/erasure-b2a/fixture.sql'));
@@ -294,10 +295,7 @@ export async function run(db){
     await f.delChat(await f.sess(w,'x'));
     assert.equal((await read()).content,null);
     assert.equal((await view()).targets.find(r=>r.platform==='x').reason,'pending');
-    for(const role of ['anon','authenticated','service_role']){
-      const row=await one("select has_function_privilege($1,'public.growth_platform_history(uuid,jsonb)','EXECUTE') ok",role);
-      assert.equal(row.ok,false);
-    }
+    await checkAccess(db,['growth_platform_history']);
   });
   await scenario('pending attempt remains locked',async()=>{
     await act(w,'x','final');

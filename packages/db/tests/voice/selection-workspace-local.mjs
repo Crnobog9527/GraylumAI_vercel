@@ -4,6 +4,7 @@ import { randomUUID as id } from 'node:crypto';
 import { localDb, read } from '../runtime-view-perf/local-db.mjs';
 import { rpc } from '../erasure-b2a/cases.mjs';
 import { v2 } from '../work-versions/recovery-fixture.mjs';
+import { checkAccess } from '../open-grants/list.mjs';
 
 const env = await localDb();
 const db = env.client;
@@ -14,12 +15,7 @@ try {
   await db.query(read('packages/db/tests/voice/fixture.sql'));
   const {a,b,one} = await v2(db);
   const cmds = ['voice_selection_workspace','voice_selection_apply'];
-  for(const name of cmds) {
-    for(const role of ['anon','authenticated','service_role']) {
-      assert.equal((await one(`select has_function_privilege($1,$2,'execute') ok`,role,name+'(uuid,jsonb)')).ok,false);
-    }
-    await db.query('grant execute on function '+name+'(uuid,jsonb) to service_role');
-  }
+  await checkAccess(db,[...cmds,'voice_personal_session','voice_selection_material','voice_selection_preview','voice_selection_simulate']);
   async function service(index,p={}) {
     await db.query('set role service_role');
     try { return await rpc(db,cmds[index],a,p); } finally { await db.query('reset role'); }

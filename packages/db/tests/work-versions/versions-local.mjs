@@ -9,6 +9,8 @@ import {erase} from '../content-erasure/cases.mjs';
 import {conversationDeletion,replayRaces} from '../work-audiences/replays.mjs';
 import {admission} from './admission.mjs';
 import {brand} from '../platform-position/delivery.mjs';
+import {checkAccess} from '../open-grants/list.mjs';
+import {replay} from '../platform-position/replay.mjs';
 
 export async function run(db) {
   await db.query(read('packages/db/tests/erasure-b2a/fixture.sql'));
@@ -86,7 +88,8 @@ export async function run(db) {
   for(const role of ['anon','authenticated','service_role']){
     await db.query('set role '+role);
     try {
-      await assert.rejects(open(stale),/permission denied/);
+      // The server is allowed: creating here would use up this request, so only the exact grant is checked below.
+      if(role!=='service_role') await assert.rejects(open(stale),/permission denied/);
       for(const table of ['growth_work_origins','growth_work_targets']) await assert.rejects(db.query('select * from '+table),/permission denied/);
     } finally { await db.query('reset role'); }
   }
@@ -141,12 +144,9 @@ export async function run(db) {
       })(),/GROWTH_SESSION_MISMATCH/);
     }finally{await db.query('rollback');}
   }
+  await checkAccess(db,['growth_work_create','growth_check_session_owner','growth_preserve_session_owner','growth_target_change','growth_reopen_session','growth_share_save',
+    'growth_platform_save','growth_target_receipt','growth_confirm_target','growth_resolve_target','growth_plan_direct','growth_sync_versions']);
   for(const role of ['anon','authenticated','service_role']){
-    const {ok}=await one(`select not exists(
-     select from pg_proc where pronamespace='public'::regnamespace and proname=any($1::text[]) and has_function_privilege($2,oid,'EXECUTE')
-    ) as ok`,['growth_check_session_owner','growth_preserve_session_owner','growth_target_change','growth_reopen_session','growth_share_save',
-      'growth_platform_save','growth_target_receipt','growth_confirm_target','growth_resolve_target','growth_plan_direct','growth_sync_versions'],role);
-    assert.ok(ok);
     for(const table of ['growth_target_snapshots','growth_platform_versions']){
       const grant=await one("select relrowsecurity, has_table_privilege($1,oid,'select,insert,update,delete') as granted from pg_class where oid=$2::regclass",role,table);
       assert.deepEqual(grant,{relrowsecurity:true,granted:false});
@@ -607,17 +607,13 @@ export async function run(db) {
   const beforeMigration=await directory();
   const [migration]=globSync('packages/db/migrations/*_workspace_results.sql',{cwd:repoRoot});
   await db.query(read(migration));
+  await db.query(replay(['open_workspace_grants'])); // the older file revokes these again
   const afterMigration=await directory();
   assert.deepEqual(afterMigration.independentWorks,beforeMigration.independentWorks);
   assert.deepEqual(afterMigration.slots,beforeMigration.slots);
   assert.equal(afterMigration.calendarReady,true);
   assert.ok(!(await rpc(db,'growth_summary',a,businessId,null,true)).independentWorks);
-  for(const role of ['anon','authenticated','service_role']){
-    const {n}=await one(`select count(*)::int n from pg_proc where proname in
-      ('growth_work_summary','growth_work_source','growth_schedule_summary','growth_work_canvas','growth_resolve_target')
-      and has_function_privilege($1,oid,'execute')`,role);
-    assert.equal(n,0);
-  }
+  await checkAccess(db,['growth_work_summary','growth_work_source','growth_schedule_summary','growth_work_canvas','growth_resolve_target']);
   await assert.rejects(directory(randomUUID()),/GROWTH_NOT_FOUND/);
   await assert.rejects(directory(a,randomUUID()),/GROWTH_NOT_FOUND/);
   let retainedCommand;
