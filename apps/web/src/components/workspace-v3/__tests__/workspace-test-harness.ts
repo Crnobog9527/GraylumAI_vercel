@@ -54,7 +54,9 @@ const STUBS: Record<string, string> = {
       style: { padding: '4px 8px', fontSize: 12 } }, '简');`,
 };
 
-export async function buildWorkspacePage(extraClient = "", realClientEntry?: string, scheduleDrafts = false, topicPreview = false): Promise<string> {
+export async function buildWorkspacePage(extraClient = "", realClientEntry?: string, scheduleDrafts = false, topicPreview = false,
+  overrides: Record<string, string> = {}): Promise<string> {
+  const stubs = { ...STUBS, ...overrides };
   const require = createRequire(import.meta.url);
   const { build } = await import(pathToFileURL(createRequire(require.resolve('vitest/package.json')).resolve('vite')).href);
   const bundle = await build({
@@ -65,8 +67,8 @@ export async function buildWorkspacePage(extraClient = "", realClientEntry?: str
     oxc: { jsx: { runtime: 'automatic' } }, css: { postcss: { plugins: [tailwind({ base: src })] } }, resolve: { alias: { '@': src } },
     plugins: [{ name: 'workspace-v3-fixture', enforce: 'pre', resolveId(id: string) {
       if (id === entry) return id;
-      if (realClientEntry && id.includes("trpc/client")) return null;
-      const key = Object.keys(STUBS).find(name => name === id || (name.startsWith('@/') && id.replace(/\.(tsx?)$/, '').endsWith(name.slice(1))));
+      if (realClientEntry && (id.includes("trpc/client") || id.includes("hooks/use-credits"))) return null;
+      const key = Object.keys(stubs).find(name => name === id || (name.startsWith('@/') && id.replace(/\.(tsx?)$/, '').endsWith(name.slice(1))));
       return key ? `\0stub:${key}` : undefined;
     }, load(id: string) {
       if (id === '\0stub:@/trpc/client') return STUBS['@/trpc/client'] + `
@@ -76,7 +78,7 @@ export async function buildWorkspacePage(extraClient = "", realClientEntry?: str
         trpc.useUtils = () => ({});
         trpc.opc = { read: { useQuery: () => answer(null) }, library: { useQuery: () => answer({ businesses: [] }) }, catalog: { useQuery: () => answer([]) }, start: { useMutation: () => ({}) }, businesses: { useQuery: () => ({ isFetchedAfterMount: true, data: [] }) } };
       ` + extraClient;
-      if (id.startsWith('\0stub:')) return STUBS[id.slice(6)];
+      if (id.startsWith('\0stub:')) return stubs[id.slice(6)];
       if (id !== entry) return undefined;
       if (realClientEntry) return realClientEntry;
       return `import { Component, createElement } from 'react'; import { createRoot } from 'react-dom/client';

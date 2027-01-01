@@ -25,7 +25,7 @@ const STUBS: Record<string, string> = {
       getSession: async () => ({ data: { session }, error: null }),
       getUser: async () => ({ data: { user: session ? session.user : null }, error: null }),
       refreshSession: async () => ({ data: { session }, error: null }),
-      onAuthStateChange(listener) { listeners.add(listener); return { data: { subscription: { unsubscribe() { listeners.delete(listener); } } } }; },
+      onAuthStateChange(listener) { listeners.add(listener); listener("INITIAL_SESSION", session); return { data: { subscription: { unsubscribe() { listeners.delete(listener); } } } }; },
       async signOut() {
         window.__signOuts = (window.__signOuts || 0) + 1;
         await new Promise(resolve => setTimeout(resolve, 30));
@@ -139,8 +139,11 @@ for (const path of ['/app/profile', '/app/positioning/draft-1', '/app']) {
 it('the home page answering first: the home page as well', async () => {
   const { page, moves } = await open('/app/profile', { home: 0, refusal: 400 });
   try {
+    const key = 'graylum:workspace-default:11111111-1111-4111-8111-111111111111';
+    await page.evaluate(k => localStorage.setItem(k, '30000000-0000-4000-a000-000000000000'), key);
     await page.getByRole('button', { name: '退出登录' }).click();
     expect(await rest(page)).toBe('/');
+    expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
     expect(moves).toEqual(['/']);
   } finally { await page.close(); }
 }, 30000);

@@ -18,7 +18,8 @@ beforeAll(async () => {
       return { ...answer(fn(input)), refetch: async () => refresh(n => n + 1) };
     } });
     const mutation = mutateAsync => ({ useMutation: () => ({ mutateAsync }) });
-    trpc.growth.summary = query(({businessId}) => ({
+    let refreshPlan;
+    const plan = query(({businessId}) => ({
       businessId, today: '2026-12-26', stage: { number: 1, startsOn: '2026-12-26' },
       goals: [{platform, positioningVersionId: 'version', weeks: [100, 200, 300, 400]}],
       lessons: [], connections: [], days: [], undated: [], waiting: [], daysFrom: '2026-12-26',
@@ -28,7 +29,15 @@ beforeAll(async () => {
         { id: 'first', title:sessionStorage.topic || '如何种好薄荷', platforms:[platform], plannedOn:'2026-12-26',
         state: sessionStorage.work ? 'taken' : 'open', workItemId: sessionStorage.work || null, revision: 1 }],
     }));
-    trpc.useUtils = () => ({growth: {summary: {invalidate: async () => {}}}});
+    trpc.growth.summary = { useQuery(input) {
+      const result = plan.useQuery(input);
+      refreshPlan = result.refetch;
+      return result;
+    } };
+    trpc.useUtils = () => ({
+      opc: { library: { cancel: async () => {} } },
+      growth: { summary: { invalidate: () => refreshPlan() } },
+    });
     trpc.growth.simulationReceipt = query(() => ({ contentVersion: 4, copyVersion: 3 }));
     trpc.growth.decideReview = mutation(async () => { throw Error(); });
     trpc.growth.settleTry = mutation(async () => { throw Error(); });
@@ -195,7 +204,8 @@ it('creates a YouTube video and blocks both missing first scripts and incompatib
     await page.getByLabel('标题', { exact: true }).fill('先写标题');
     await button('保存标题和简介').click();
     await check(page.getByText('标题和简介已存为第 1 版。')).toBeVisible();
-    await check(button('下一步：模拟发布')).toBeDisabled();
+    await check(button('下一步：模拟发布')).toHaveCount(0);
+    await check(page.getByText('还缺口播首稿', { exact: true })).toBeVisible();
     await page.evaluate(() => { sessionStorage.wrongFormat = '1'; });
     await page.reload();
     await check(page.getByText(/当前作品格式不符/)).toBeVisible();
@@ -240,11 +250,13 @@ it.each([false, true])('re-reads the first script and preserves the actual sourc
     await check(page.getByText(/用模板模拟一版口播稿.*不扣积分/)).toBeVisible();
     await page.getByLabel('标题', { exact: true }).fill('薄荷养护');
     await page.getByLabel('简介', { exact: true }).fill('第一课');
+    await check(button('下一步：模拟发布')).toHaveCount(0);
+    await check(page.getByText('还缺口播首稿', { exact: true })).toBeVisible();
     await button('生成模拟口播首稿').evaluate((el: HTMLButtonElement) => { el.click(); el.click(); });
     await check(body).toHaveValue(concurrent ? '其他窗口保存的口播稿' : '【模拟脚本】\n先从养薄荷讲起。');
     await check(page.getByLabel('标题', { exact: true })).toHaveValue('薄荷养护');
     await check(button('生成模拟口播首稿')).toHaveCount(0);
-    await check(button('下一步：模拟发布')).toBeDisabled();
+    await check(button('下一步：模拟发布')).toHaveCount(0);
     await button('保存标题和简介').click();
     await check(page.getByText('标题和简介已存为第 1 版。')).toBeVisible();
     await body.fill('养薄荷，先从选盆讲起。');

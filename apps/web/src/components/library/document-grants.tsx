@@ -47,6 +47,9 @@ function GrantRow({ item, brands, reload }: {item:GrantItem; brands:GrantPage['b
   const name = item.filename || (item.kind === 'video' ? '成片' : item.kind === 'image' ? '图片' : '文章') + ' ' + item.id.slice(0,6);
   const current = brands.find(b => b.id === item.businessId);
   const impact = '涉及 ' + item.drafts + ' 份当前平台稿、' + item.voices + ' 版文风。更改权限会让原素材引用失效，日历草案需要重新核对。';
+  const unchanged = !item.archived && item.businessId === businessId && item.mode === mode &&
+    (mode !== 'targets' || JSON.stringify(Object.keys(targets).sort()) === JSON.stringify(Object.keys(item.targets).sort()));
+  const renew = unchanged && item.kind === 'document' && !item.reference && mode !== 'private';
   async function submit(operation?: 'detach' | 'archive') {
     if (busy) return;
     const edit: ScopeEdit = pending ?? {
@@ -70,7 +73,10 @@ function GrantRow({ item, brands, reload }: {item:GrantItem; brands:GrantPage['b
     } catch (error) {
       if (error instanceof Error && /^GROWTH_(?!UNAVAILABLE)/.test(error.message)) {
         keep(undefined);
-        tell('资料或权限已变化，请刷新后核对。');
+        if (error.message === 'GROWTH_VERSION_CONFLICT') {
+          tell('资料或权限已变化，正在重新读取。请核对后再次确认。');
+          reload();
+        } else tell('资料或权限已变化，请刷新后核对。');
       } else {
         keep(edit);
         tell('还没确认是否保存成功。重试时会先核对上一次的结果。');
@@ -98,10 +104,9 @@ function GrantRow({ item, brands, reload }: {item:GrantItem; brands:GrantPage['b
           select(next);
         }}/> {platformName(ac.platform)} · {ac.name}
       </label>)}
-      <button disabled={!business || (mode === 'targets' && !Object.keys(targets).length) ||
-        (!item.archived && item.businessId === businessId && item.mode === mode && (mode !== 'targets' ||
-          JSON.stringify(Object.keys(targets).sort()) === JSON.stringify(Object.keys(item.targets).sort())))}
-        onClick={() => void submit()}>{item.archived ? '恢复并确认授权' : '确认授权'}</button>
+      {renew && <p>当前内容版本：{item.version}。如果文章有更新，请在文字识别完成后重新确认授权。</p>}
+      <button disabled={!business || (mode === 'targets' && !Object.keys(targets).length) || (unchanged && !renew)}
+        onClick={() => void submit()}>{item.archived ? '恢复并确认授权' : renew ? '按原范围重新确认授权' : '确认授权'}</button>
       </fieldset>
       {item.businessId && !item.archived && <button onClick={() => void submit('archive')}>归档</button>}
       {item.businessId && <button onClick={() => void submit('detach')}>撤回授权</button>}

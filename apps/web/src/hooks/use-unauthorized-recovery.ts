@@ -47,6 +47,13 @@ export function useUnauthorizedRecovery(
       case 'refresh':
         sessionRefreshUsedRef.current = true;
         await supabase.auth.refreshSession().catch(() => undefined);
+        // A workspace plan can be refused before the opening batch (or vice versa).
+        // Invalidation alone reuses unfinished first reads, including their old credentials.
+        if (window.location.pathname === '/app/workspace') {
+          await queryClient.cancelQueries({
+            type: 'active', fetchStatus: 'fetching', predicate: query => query.state.data === undefined,
+          });
+        }
         lockedRef.current = false;
         await queryClient.invalidateQueries({ refetchType: 'active' });
         return;

@@ -34,6 +34,10 @@ describe('选择文风演示', () => {
     const ready = render({ latest: draft, confirmed: { ...draft, id: 'old', status: 'confirmed' } });
     for (const word of ['同一句话', '主账号', '替换本人当前文风', '确认使用', '不用这一版']) expect(ready).toContain(word);
     expect(render({ latest: { ...draft, status: 'stale' } })).not.toContain('确认使用');
-    expect(render({ enabled: false, needsUpdate: true })).toContain('当前文风需要更新');
+    expect(render({ enabled: false, needsUpdate: true, confirmed: { ...draft, status: 'confirmed' } })).toContain('当前文风需要更新');
+    const empty = render({ needsUpdate: true });
+    expect(empty).not.toContain('当前文风需要更新');
+    expect(empty).toContain('写稿时不会使用文风');
+    expect(empty).toContain('确认文风后用于写稿');
   });
 });

@@ -97,7 +97,7 @@ export const REPORT_DATA_FIELDS = {
     cadence: text('更新频率'),
   }),
   topics: list('选题清单', object('选题', {
-    title: text('选题'), forWhom: text('给谁看'), pain: text('戳中什么'), howToShoot: text('怎么拍'),
+    title: text('选题'), pillar: optionalText('内容方向'), forWhom: text('给谁看'), pain: text('戳中什么'), howToShoot: text('怎么拍'),
     tests: text('测什么'), watch: text('看什么数据'),
   }), 1, 12),
   roadmap: list('起号路线图', object('阶段', {

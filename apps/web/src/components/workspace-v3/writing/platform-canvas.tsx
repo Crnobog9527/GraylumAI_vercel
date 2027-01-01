@@ -14,7 +14,7 @@ import { Node } from './canvas-parts';
 import { titleIdeas } from './model';
 import { reopenNotice, WorkBasis } from './work-basis';
 import { Platforms, Promote, Sync } from './platform-sync';
-import { MediaPicker, prepareMedia } from './platform-media';
+import { MediaPicker, MediaPreview, prepareMedia } from './platform-media';
 import { Derive, Media, Receipts, Submit } from './platform-tools';
 import { command, keyOf, ref, editPatch, formats, labels, type Asset, type CanvasIO, type Field, type TextFields } from './platform-data';
 import c from './canvas.module.css';
@@ -384,8 +384,14 @@ function Editor({ day, initial, focus, io, readOnly, back, open, schedule }: Pro
             <h3>{name}预览<small>{draft ? '含未保存修改' : '已存内容'}{badge}</small></h3>
             {reopen ? <p className={w.note}>{reopen}</p> : <article className={s.text}>
               <b>{text('title') || data.title}</b><p>{text('description')}</p>
-              <p>{text('body') || hiddenDraft || '还没有稿件'}</p>{assets.map(v => <p key={v.id}>{v.order}. {
-                v.label || d.media.find(m => m.asset.id === v.id)?.name || '素材'}</p>)}</article>}
+              <p>{text('body') || hiddenDraft || '还没有稿件'}</p>
+              {assets.map(v => {
+                const label = v.label || d.media.find(m => m.asset.id === v.id)?.name || '素材';
+                return <div key={id + ':' + v.id + ':' + v.version}>
+                  {io.media && !obsolete && <MediaPreview io={io.media} id={v.id} video={video} name={label} />}
+                  <p>{v.order}. {label}</p>
+                </div>;
+              })}</article>}
             {!t && shared && <p>正文 · {shared.bodyVersion ?? 0} 版　包装 · {shared.copyVersion ?? 0} 版</p>}
             {!!d?.content?.manual.length && <p>保留手改 · {d.content.manual.map(f => labels[f]).join('、')}</p>}
             {d?.content && !draft && !readOnly && !blocked && <div key={generation + id} className={s.list}>

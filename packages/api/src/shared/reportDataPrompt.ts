@@ -31,6 +31,8 @@ export function reportDataInstructions(maxCharacters: number): string {
       + 'text: the text gives the conclusion, one sentence that sums up each list, and the reasons.',
     'All values are plain text (no Markdown, links or HTML), lengths in characters; "?" marks an optional key. Fields:',
     ...REPORT_DATA_FIELD_NAMES.map(field => `${field}: ${specShape(REPORT_DATA_FIELDS[field] as Spec)}`),
+    'For the main platform give at least six distinct, concrete topics. For each topic copy pillar exactly from content.pillars. '
+      + 'Cycle through all pillars in order before repeating any, using a different example each time. Keep tests and watch specific to each topic.',
     'benchmarks.accounts: only accounts from the host benchmark table, platform and account copied exactly; never write numbers, '
       + 'the host adds them. Without a qualified benchmark, leave accounts empty and fill todo.',
     'Never put follower, revenue or timing promises in the data.',
