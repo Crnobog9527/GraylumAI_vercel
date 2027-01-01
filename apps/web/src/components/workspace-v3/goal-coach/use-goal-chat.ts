@@ -169,8 +169,8 @@ export function useGoalChat(goal: GoalView, draft: Draft, revoke: () => void) {
       void utils.credits.getBalance.invalidate();
       announceTurnClosed();
     } catch (error) {
-      if (draft.active && error instanceof AccessLost) revoke();
-      else if (mounted.current) refuse(error);
+      if (mounted.current) refuse(error);
+      else if (error instanceof AccessLost) draft.text = '';
     } finally {
       clearTimeout(timeout);
       sending.current = false;

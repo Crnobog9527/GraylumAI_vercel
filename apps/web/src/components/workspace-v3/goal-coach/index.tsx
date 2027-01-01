@@ -17,23 +17,26 @@ import styles from './goal-coach.module.css';
 
 type Props = { businessId: string; platform: PlatformScope };
 
-export function GoalCoach(props: Props) {
-  const [drafts] = useState<Record<PlatformScope, Draft>>(() => ({
+function newDrafts(): Record<PlatformScope, Draft> {
+  return {
     all: { text: '' }, youtube: { text: '' }, instagram: { text: '' }, x: { text: '' }, tiktok: { text: '' },
-  }));
-  const [lost, setLost] = useState(false);
+  };
+}
+
+export function GoalCoach(props: Props) {
+  const [drafts, setDrafts] = useState(newDrafts);
+  const [lost, setLost] = useState<PlatformScope>();
   useLayoutEffect(() => {
     for (const draft of Object.values(drafts)) draft.active = true;
     return () => { for (const draft of Object.values(drafts)) draft.active = false; };
   }, [drafts]);
   const revoke = useCallback(() => {
-    for (const draft of Object.values(drafts)) {
-      draft.text = '';
-      draft.active = false;
-    }
-    setLost(true);
-  }, [drafts]);
-  if (lost) return null;
+    // Discard all drafts on denial. A different scope must authorize from scratch.
+    setDrafts(newDrafts());
+    setLost(props.platform);
+  }, [props.platform]);
+  if (lost === props.platform) return null;
+  if (lost) setLost(undefined);
   return <Thread key={props.platform} {...props} draft={drafts[props.platform]} revoke={revoke} />;
 }
 

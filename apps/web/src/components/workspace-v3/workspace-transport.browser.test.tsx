@@ -295,6 +295,13 @@ for (const width of [1440, 1280, 390]) it('isolates goal drafts, delayed answers
     denied = true;
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await ui(panel).toHaveCount(0);
+    denied = false;
+    await pick('all');
+    await ui(input).toHaveValue('');
+    await ui(panel).not.toContainText('仅限视频平台');
+    await input.fill('换到仍有权限的平台');
+    await ui(send).toBeEnabled();
+    expect(posts).toHaveLength(1);
     expect(errors).toEqual([]);
   } finally { response.resolve(); await close(); }
 }, 25000);
