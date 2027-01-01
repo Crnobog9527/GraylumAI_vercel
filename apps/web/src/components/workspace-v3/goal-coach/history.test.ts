@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { afterEach, expect, it, vi } from 'vitest';
 import type { TurnView } from '@repo/api/src/services/turn/view';
-import { AccessLost, catchUp, mergePages, readPage } from './history';
+import { AccessLost, catchUp, mergePages, readPage, readWindow } from './history';
 
 const goal = { businessId: 'first', view: 'youtube' } as const;
 const page = (start: number, count: number): TurnView => ({
@@ -43,4 +43,26 @@ it('continues past two full pages even with holes and never changes scope or res
 it('treats a denied page as loss of the entire conversation', async () => {
   vi.stubGlobal('fetch', async () => new Response('', { status: 403 }));
   await expect(readPage('session', goal, { beforeSeq: 12 })).rejects.toBeInstanceOf(AccessLost);
+});
+
+it('revalidates the loaded window across gaps using only surviving messages and receipts', async () => {
+  const latest = page(90, 50), previous = page(11, 45);
+  previous.calls = [];
+  const pages = [latest, previous];
+  const get = vi.fn(async (url: string) => {
+    expect(url).not.toContain('afterSeq');
+    return Response.json(pages.shift());
+  });
+  vi.stubGlobal('fetch', get);
+  const result = await readWindow('session', { ...goal, view: 'all' }, 1);
+  expect(result.older).toBe(false);
+  expect(result.view.messages).toEqual([...previous.messages, ...latest.messages]);
+  expect(result.view.calls).toEqual(latest.calls);
+  expect(get.mock.calls.map(([url]) => new URL(url, 'https://workspace.test').searchParams.get('beforeSeq'))).toEqual([null,'90']);
+});
+
+it('clears the entire window and its tool receipts when the server has erased all replies', async () => {
+  vi.stubGlobal('fetch', async () => Response.json({ ...page(1, 0), calls: [] }));
+  const result = await readWindow('session', { ...goal, view: 'all' }, 1);
+  expect(result).toMatchObject({ older: false, view: { messages: [], calls: [] } });
 });

@@ -642,3 +642,18 @@ for (const mode of ['dropped', 'silent', 'failed']) it('distinguishes a resumed 
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 30000);
+
+it('removes erased global replies on focus without clearing the unsent draft or sending a turn', async () => {
+  const { page, panel, input, posts, close } = await coachTab();
+  try {
+    await input.fill('未发送的全局问题');
+    await page.route('**/api/turn?*', route => route.request().method() !== 'GET' ? route.fallback()
+      : route.fulfill({ json: { messages: [], calls: [], activeTurn: null, lastTurn: null } }));
+    const refreshed = page.waitForResponse(r => r.url().includes('/api/turn?'));
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await refreshed;
+    await ui(panel).not.toContainText('旧回答');
+    await ui(input).toHaveValue('未发送的全局问题');
+    expect(posts).toEqual([]);
+  } finally { await close(); }
+}, 20000);

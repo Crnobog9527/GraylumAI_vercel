@@ -39,3 +39,17 @@ export async function catchUp(sessionId: string, goal: GoalView, saved: TurnView
     if (merged.messages.at(-1)!.seq <= afterSeq) throw new Error('TURN_VIEW_UNAVAILABLE');
   }
 }
+
+// Erasing a source can remove replies and their receipts without changing the global session id.
+// Rebuild the visible window from fresh pages only, keeping the latest page's turn state.
+export async function readWindow(sessionId: string, goal: GoalView, oldest?: number) {
+  let page = await readPage(sessionId, goal);
+  let view = page;
+  while (oldest !== undefined && page.messages.length === PAGE && page.messages[0]!.seq > oldest) {
+    const beforeSeq = page.messages[0]!.seq;
+    page = await readPage(sessionId, goal, { beforeSeq });
+    if (page.messages.some(m => m.seq >= beforeSeq)) throw new Error('TURN_VIEW_UNAVAILABLE');
+    view = mergePages(page, view);
+  }
+  return { view, older: page.messages.length === PAGE };
+}

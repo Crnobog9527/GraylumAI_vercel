@@ -8,7 +8,7 @@ import { BALANCE_CUT, CONTINUE_TEXT, unsavedBalanceText } from '@/lib/balance-cu
 import { trimmedToolNotices, turnCodeNotice } from '@/lib/turn-notices';
 import { droppedCode, liveAfter, neverOpened, pauseMark, STALL_MS, withResearchRow, type LiveTurn } from '@/app/(zh-hans)/app/runtime/use-turn-chat';
 import { announceTurnClosed, onTurnClosed } from '@/app/(zh-hans)/app/runtime/turn-closed-channel';
-import { type GoalView, AccessLost, catchUp, PAGE, readPage, mergePages } from './history';
+import { type GoalView, AccessLost, catchUp, PAGE, readPage, readWindow, mergePages } from './history';
 
 type Send = { kind: 'question' } | { kind: 'resume'; turn: number } | { kind: 'cut'; turn: number };
 type Attempt = {
@@ -80,6 +80,7 @@ export function useGoalChat(goal: GoalView, draft: Draft, revoke: () => void) {
   const reads = useRef(0);
   const mounted = useRef(false);
   const reading = useRef(false);
+  const revalidate = useRef(false);
   const invalidateRead = useCallback(() => {
     reads.current++;
     reading.current = false;
@@ -94,7 +95,10 @@ export function useGoalChat(goal: GoalView, draft: Draft, revoke: () => void) {
   }, [draft, revoke]);
 
   const read = useCallback(async (mode: 'open' | 'refresh' | 'older' = 'refresh') => {
-    if (!mounted.current || (reading.current && mode !== 'older')) return;
+    if (!mounted.current || (reading.current && mode === 'refresh')) return;
+    // Keep the replacement pending if a send supersedes this read or the network fails.
+    if (mode === 'open') revalidate.current = true;
+    const replace = revalidate.current;
     const version = ++reads.current;
     reading.current = true;
     const current = () => mounted.current && version === reads.current;
@@ -103,14 +107,18 @@ export function useGoalChat(goal: GoalView, draft: Draft, revoke: () => void) {
       // Block only on initial creation. History can load while the model is still answering.
       if (draft.creating) await draft.creating;
       if (!current()) return;
-      const id = mode === 'open' || !session.current ? (await client.runtime.goalConversation.query(goal)).sessionId : session.current;
+      const id = replace || !session.current ? (await client.runtime.goalConversation.query(goal)).sessionId : session.current;
       if (!current()) return;
       if (draft.attempt?.sessionId && draft.attempt.sessionId !== id) throw new AccessLost();
       const prior = id === session.current ? saved.current : null;
       let data: TurnView | null = null;
       let more: boolean | undefined;
       if (id) {
-        if (mode === 'older' && prior?.messages.length) {
+        if (replace) {
+          const fresh = await readWindow(id, goal, prior?.messages[0]?.seq);
+          data = fresh.view;
+          more = fresh.older;
+        } else if (mode === 'older' && prior?.messages.length) {
           const page = await readPage(id, goal, { beforeSeq: prior.messages[0]!.seq });
           more = page.messages.length === PAGE;
           data = mergePages(prior, page);
@@ -123,6 +131,7 @@ export function useGoalChat(goal: GoalView, draft: Draft, revoke: () => void) {
       const sent = draft.attempt;
       if (data) reconcile(draft, data);
       if ((prior?.activeTurn && !data?.activeTurn) || (sent && !draft.attempt)) void utils.credits.getBalance.invalidate();
+      revalidate.current = false;
       session.current = id;
       saved.current = data;
       setView(data);
