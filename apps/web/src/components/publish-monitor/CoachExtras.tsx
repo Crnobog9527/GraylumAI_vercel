@@ -41,6 +41,7 @@ const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.fi
 export const VERDICT_TEXT: Record<string, string> = { worked: '有效', failed: '没有效果', inconclusive: '还看不出', not_run: '没有执行' };
 export const REASON_TEXT: Record<string, string> = {
   platform_shift: '这段时间平台整体流量变了，不能算成实验的效果',
+  data_unavailable: '数据不足',
   samples_lt_3: '符合条件的作品不到 3 条',
   low_volume: '这段时间发得太少',
   within_noise: '差别在正常波动之内',

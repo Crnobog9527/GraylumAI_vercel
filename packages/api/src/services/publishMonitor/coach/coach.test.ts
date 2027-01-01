@@ -126,6 +126,23 @@ describe('experiment ledger (RC-2): verdicts by code match the designed outcomes
     return { r, fresh, e, facts: fresh.map(d => factFor(d)) };
   };
 
+  it('excludes erased and simulated posts from both rate and day-seven verdicts', () => {
+    const { e, fresh, facts } = basics();
+    const marked = facts.map((f,i) => ({ ...f, workErased:i===0, simulated:i===1 }));
+    expect(conclude(e,marked,fresh)).toMatchObject({ samples:1, verdict:'inconclusive' });
+    expect(conclude({ ...e, metric:'views', layer:null, target_line:{min:50} },marked,[]))
+      .toMatchObject({ samples:1, verdict:'inconclusive', matched_posts:[facts[2]!.postId] });
+  });
+
+  it('distinguishes erased matches from no execution, without counting them', () => {
+    const { e, fresh, facts } = basics();
+    const expected = { samples: 0, matched_posts: [], verdict: 'inconclusive', reason: 'data_unavailable', next_status: 'concluded' };
+    expect(conclude(e, facts.map(f => ({ ...f, workErased: true })), fresh)).toMatchObject(expected);
+    expect(conclude({ ...e, erasedMatch: true }, [], [])).toMatchObject(expected);
+    expect(conclude(e, facts.map(f => ({ ...f, simulated: true })), fresh).verdict).toBe('not_run');
+    expect(conclude(e, [], []).verdict).toBe('not_run');
+  });
+
   it('a basics experiment is settled on confirmed rates against its handbook line', () => {
     const { e, fresh, facts } = basics();
     const result = conclude(e, facts, fresh);
@@ -417,4 +434,14 @@ it('carries both precise endpoints of the eight-week range across midnight', () 
   r.recent = [22, 19, 20, 21].map(day => ({...r.facts[0]!, postId: String(day), postedAt: date(day)}));
   r.facts = [];
   expect(stageSection(r, NOW)).toMatchObject({ posts_8w: 4, first_post_at: date(19), last_post_at: date(22) });
+});
+
+it.each([['A', 3], ['C', 21]] as const)('retains the pre-isolation screenshot index for account %s', (key, min) => {
+  const sample = generateDataset();
+  const now = Date.parse(sample.asOf + 'T00:00:00Z');
+  const rows = packRowsFor(sample, sample.accounts.find(a => a.key === key)!, { now, untagged: 20 });
+  const pack = loose(buildPack({ rows, cadence: 'chat', businessId: simId(key), now, handbooks: new Map() }));
+  expect(pack.business_id).toBe(simId(key));
+  expect(pack.posts_index.length).toBeGreaterThanOrEqual(min);
+  expect(packBytes(pack)).toBeLessThanOrEqual(REVIEW_PACK_RESERVE);
 });

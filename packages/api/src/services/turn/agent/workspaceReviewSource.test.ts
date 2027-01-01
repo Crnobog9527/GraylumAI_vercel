@@ -16,7 +16,7 @@ it.each([['own',8],['benchmark',2],['benchmark',50]] as const)('trims complete %
    connections:[{id:own,platform:'youtube',status:'connected',lastSuccessAt:null,refreshDay:null,refreshState:null,
     refreshError:null,autoTrack:false,delayed:false,manualRefreshAt:null}]}};
   if(name==='publish_monitor_post_history')return {error:null,data:{postId:args!.p_post_id,snapshots}};
-  if(name==='publish_monitor_review_supplement')return {error:null,data:{connections:mode==='benchmark'?[{id:benchmark,platform:'youtube'}]:[],
+  if(name==='publish_monitor_review_supplement')return {error:null,data:{ownPosts:mode==='own'?posts.map(p=>({id:p.id,businessId:null})):[],connections:mode==='benchmark'?[{id:benchmark,platform:'youtube'}]:[],
    posts:mode==='benchmark'?posts:[],histories:mode==='benchmark'?posts.map(p=>({postId:p.id,snapshots})):[],followers:[]}};
   throw new Error('Unexpected RPC or supplier refresh');
  });
@@ -51,7 +51,7 @@ it.each(['2026-10-14',null])('keeps freshness consistent when review enrichment 
  const rpc=vi.fn(async(name:string,args?:Record<string,unknown>)=>{
   if(name==='publish_monitor_data')return {error:null,data:{windowDays:14,connections:[connection],posts}};
   if(name==='publish_monitor_post_history')return {error:null,data:{postId:args!.p_post_id,snapshots:[]}};
-  if(name==='publish_monitor_review_supplement')return {error:null,data:{connections:[],posts:[],histories:[],
+  if(name==='publish_monitor_review_supplement')return {error:null,data:{ownPosts:posts.map(p=>({id:p.id,businessId:null})),connections:[],posts:[],histories:[],
    followers:[]}};
   throw new Error('Unexpected RPC or supplier refresh');
  });
@@ -64,4 +64,66 @@ it.each(['2026-10-14',null])('keeps freshness consistent when review enrichment 
   expect((result as {note:string}).note).toBe(capturedOn?'数据截至 2026-10-14，最近一次快照已超过 3 天。':'还没有取到作品快照，指标未取到。');
   expect(postResultBytes(result)).toBeLessThanOrEqual(11000);
  }finally{clock.mockRestore();}
+});
+
+const brandA='10000000-0000-4000-8000-000000000004',brandB='10000000-0000-4000-8000-000000000005';
+function twoBrands(){
+ const today=new Date().toISOString().slice(0,10);
+ const connections=[own,benchmark].map(id=>({id,platform:'youtube',status:'connected',lastSuccessAt:null,
+  refreshDay:null,refreshState:null,refreshError:null,autoTrack:false,delayed:false,manualRefreshAt:null}));
+ const posts=connections.map(({id},i)=>({id:i?brandB:brandA,connectionId:id,postedAt:today,source:'manual',titleExcerpt:'title',
+  url:null,postedAtSource:'user',firstSeenAt:today,workItemId:null,
+  latest:{capturedOn:today,metrics:{views:i?900:10},missingFields:[],breakdowns:{}}}));
+ return {kind:'posts',data:{windowDays:14,connections,posts},
+  brands:{[own]:{businessId:brandA,name:'山茶'},[benchmark]:{businessId:brandB,name:'玫瑰'}},
+  review:{histories:[],benchmarkHistories:[],connections:[],posts:[],followers:[]}};
+}
+
+it('keeps the deployed posts reader compatible with the new top-level brand map',async()=>{
+ const {dataSchema}=await import('../../publishMonitor/data');
+ const {historiesSchema,supplementSchema}=await import('../../publishMonitor/reviewData');
+ const {z}=await import('zod');
+ const legacy=z.object({kind:z.literal('posts'),data:dataSchema,
+  review:supplementSchema.omit({histories:true}).extend({histories:historiesSchema,benchmarkHistories:historiesSchema}).optional()});
+ const response=twoBrands();
+ const {data,review}=response;
+ expect(legacy.parse(response)).toEqual({kind:'posts',data,review});
+ expect(legacy.parse({...response,review:undefined}).data).toEqual(data);
+ expect(dataSchema.safeParse({...data,posts:[{...data.posts[0],businessId:brandA}]}).success).toBe(false);
+ expect(dataSchema.safeParse({...data,connections:[{...data.connections[0],businessId:brandA}]}).success).toBe(false);
+});
+
+it('keeps two brands on the same platform separate in my_posts and age comparisons',async()=>{
+ const {workspaceTurnReader}=await import('../tools/workspace');
+ const response=twoBrands();
+ const rpc=vi.fn(async()=>({error:null,data:response}));
+ const reader=workspaceTurnReader({rpc} as never,actor,own,{strategy:false,sources:[],posts:{windowDays:14,review:true,benchmarks:false}});
+ const result=JSON.parse((await reader('my_posts')).text);
+ expect(result.posts).toMatchObject([{business_id:brandA},{business_id:brandB}]);
+ expect(result.platform_medians).toEqual({[brandA+':youtube']:{views:{median:10,samples:1}},[brandB+':youtube']:{views:{median:900,samples:1}}});
+ expect(result.brand_names).toEqual({[brandA]:'山茶',[brandB]:'玫瑰'});
+ expect(result.review.rows).toHaveLength(6);
+ for(const row of result.review.rows) expect(row.businessId).toBe(row.postId);
+ expect(result.review.weekly.filter((week:{published:number})=>week.published===1)).toHaveLength(2);
+ expect(result.review.weekly).not.toContainEqual(expect.objectContaining({published:2}));
+});
+
+it('filters the weekly pack before fetching histories or computing medians',async()=>{
+ const today=new Date().toISOString().slice(0,10);
+ const connection={id:own,platform:'youtube',status:'connected',lastSuccessAt:null,refreshDay:null,refreshState:null,
+  refreshError:null,autoTrack:false,delayed:false,manualRefreshAt:null};
+ const posts=[own,benchmark].map((id,i)=>({id,connectionId:own,postedAt:today,source:'manual',titleExcerpt:'post',
+  url:null,postedAtSource:'user',firstSeenAt:today,workItemId:null,
+  latest:{capturedOn:today,metrics:{views:i?1000:10},missingFields:[],breakdowns:{}}}));
+ const rpc=vi.fn(async(name:string,args?:Record<string,unknown>)=>{
+  if(name==='publish_monitor_data')return {error:null,data:{windowDays:90,connections:[connection],posts}};
+  if(name==='publish_monitor_review_supplement')return {error:null,data:{ownPosts:[{id:own,businessId:actor}],
+   connections:[],posts:[],histories:[],followers:[]}};
+  expect(name).toBe('publish_monitor_post_history');
+  expect(args!.p_post_id).toBe(own);
+  return {error:null,data:{postId:own,snapshots:[]}};
+ });
+ const result=await resolvePostSource({rpc},actor,{kind:'workspace_posts_request',entitled:true,windowDays:90,review:true});
+ expect(result).toMatchObject({posts:[{id:own,business_id:actor}],platform_medians:{youtube:{views:{median:10,samples:1}}}});
+ expect(JSON.stringify(result)).not.toContain(benchmark);
 });

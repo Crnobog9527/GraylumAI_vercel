@@ -33,6 +33,7 @@ export const sourceDescription = (library: boolean) => 'Read owned business cont
   + (library ? READ_SOURCE_GUIDE : '');
 
 const postsResult = z.object({ kind: z.literal('posts'), data: dataSchema,
+  brands: z.record(z.string().uuid(), z.object({ businessId: z.string().uuid().nullable(), name: z.string().nullable() })).default({}),
   review: supplementSchema.omit({ histories: true }).extend({ histories: historiesSchema, benchmarkHistories: historiesSchema }).optional() });
 
 async function readPosts(read: TurnClients['read'], actorId: string, sessionId: string, posts: PostsAccess, windowDays: number): Promise<SourceRead> {
@@ -40,12 +41,23 @@ async function readPosts(read: TurnClients['read'], actorId: string, sessionId: 
     p_review: posts.review, p_benchmarks: posts.benchmarks });
   if (error) throw new Error('TURN_SOURCE_UNAVAILABLE');
   if ((data as { kind?: string } | null)?.kind !== 'posts') return { text: JSON.stringify(data) };
-  const parsed = postsResult.parse(data), now = Date.now(), result = ownPostsResult(parsed.data, now);
+  const parsed = postsResult.parse(data), now = Date.now();
+  // The old strict data contract stays intact. Resolve the trusted connection map before any numeric projections.
+  const brand = (connectionId: string) => {
+    const entry = parsed.brands[connectionId];
+    if (!entry) throw new Error('TURN_SOURCE_UNAVAILABLE');
+    return entry.businessId;
+  };
+  const brandNames = Object.fromEntries(Object.values(parsed.brands).flatMap(b => b.businessId && b.name ? [[b.businessId, b.name]] : []));
+  const owned = { ...parsed.data, brandNames, posts: parsed.data.posts.map(p => ({ ...p, businessId: brand(p.connectionId) })) };
+  const result = ownPostsResult(owned, now);
   if (!parsed.review || result.kind !== 'my_posts') return { text: JSON.stringify(result) };
-  const covered = { ...parsed.data, posts: reviewPosts(parsed.data, windowDays, now) };
+  const covered = { ...owned, posts: reviewPosts(owned, windowDays, now) };
   const histories = new Map<string, History>(parsed.review.histories.map(h => [h.postId, h.snapshots]));
-  const review = reviewFrom(covered, histories, { ...parsed.review, histories: parsed.review.benchmarkHistories }, now);
-  return { text: JSON.stringify(fitReview(parsed.data, result, review, now)) };
+  const review = reviewFrom(covered, histories, { ...parsed.review, histories: parsed.review.benchmarkHistories,
+    posts: parsed.review.posts.map(p => ({ ...p, businessId: brand(p.connectionId) })),
+    followers: parsed.review.followers.map(f => ({ ...f, businessId: brand(f.connectionId) })) }, now);
+  return { text: JSON.stringify(fitReview(owned, result, review, now)) };
 }
 
 export function workspaceTurnReader(read: TurnClients['read'], actorId: string, sessionId: string, access: WorkspaceAccess,
