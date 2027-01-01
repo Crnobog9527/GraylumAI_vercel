@@ -3,13 +3,13 @@ import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { firstLoopHost, simulationAllowed } from '../firstLoopAccess';
+import { firstLoopHost, simulationAllowed, workVersionsOn } from '../firstLoopAccess';
 import { readMembershipEntitlements } from '../membershipEntitlements';
 import { assertCompareAllowed } from '../fusion/compareAdmission';
 import { compareModelNames, compareOptions } from '../fusion/compareOptions';
 import { snapshotHash, type CompareParts } from '../fusion/compareSnapshot';
 import { COMPARE_MAX_MODELS, readFusionSettings } from '../fusion/settings';
-import { GrowthRefused, readGrowthPublications, readWorkCopy } from '../growth/store';
+import { changeCanvas, readCanvas, GrowthRefused, readGrowthPublications, readWorkCopy } from '../growth/store';
 import { readAdmissionConfiguration } from '../turn/admission/admissionConfiguration';
 import { readReplyLocale } from '../turn/agent/replyLanguage';
 import { priceCompareColumns } from '../turn/compareQuote';
@@ -25,6 +25,10 @@ const version = z.number().int().positive();
 const receipt = z.string().regex(/^[a-f0-9]{64}$/);
 export const manuscriptInput = z.object({
   businessId: id, workItemId: id, sourceContentId: id, expectedVersion: version, copyVersion: version,
+  canvas: z.union([
+    z.strictObject({ manifestRevision: version, previewHash: receipt }),
+    z.strictObject({ manifestRevision: version, targetId: id, targetRevision: version }),
+  ]).optional(),
   skill: z.enum(['opening', 'ending']), quick: z.enum(['question', 'action']), includeDescription: z.boolean(),
   modelIds: z.array(id).min(1).max(COMPARE_MAX_MODELS),
   step: z.discriminatedUnion('action', [
@@ -68,15 +72,17 @@ export async function manuscriptOptions(admin: SupabaseClient, actor: string) {
 
 async function source(admin: SupabaseClient, actor: string, opc: Opc, input: Input) {
   const { businessId, workItemId } = input;
+  const library: Library = await opc.library({ search: '', from: null, to: null });
+  const item = library.businesses.find(b => b.businessId === businessId)?.accounts
+    .flatMap(a => a.items).find(w => w.workItemId === workItemId);
+  if (!item?.sourceAvailable || item.deleted || item.archived || !item.sessionId) deny();
+  if (input.canvas) return canvasSource(admin, actor, input, input.canvas, item);
+  if (item.publication.status !== 'unpublished') deny();
   const { copy } = await readWorkCopy(admin, actor, { businessId, workItemId }).catch(error => {
     if (error instanceof GrowthRefused && ['GROWTH_NOT_FOUND', 'GROWTH_WORK_DELETED', 'GROWTH_OFF'].includes(error.code)) deny();
     throw error;
   });
   if (!copy?.title || copy.version !== input.copyVersion) stale();
-  const library: Library = await opc.library({ search: '', from: null, to: null });
-  const item = library.businesses.find(b => b.businessId === businessId)?.accounts
-    .flatMap(a => a.items).find(w => w.workItemId === workItemId);
-  if (!item?.sourceAvailable || item.deleted || item.archived || item.publication.status !== 'unpublished') deny();
   const kind = item.contentType === 'video' ? 'script' : 'brief';
   const latest = item.content.filter(row => row.kind === kind).sort((a, b) => b.version - a.version)[0];
   if (!latest?.contentAvailable || latest.version !== input.expectedVersion || latest.id !== input.sourceContentId || !latest.body) stale();
@@ -87,7 +93,43 @@ async function source(admin: SupabaseClient, actor: string, opc: Opc, input: Inp
     if (page.rows.some(row => row.workItemId === workItemId && !['failed', 'cancelled'].includes(row.state))) deny();
     cursor = page.nextCursor;
   } while (cursor);
-  return { copy, item, kind, latest };
+  return { copy, item, kind, latest, apply: undefined };
+}
+
+// Read the exact saved scope again at quote, generation and adoption. The existing
+// canvas RPC performs the final locked version check and idempotent write.
+async function canvasSource(admin: SupabaseClient, actor: string, input: Input, scope: NonNullable<Input['canvas']>, item: Work) {
+  if (!workVersionsOn()) deny();
+  const { businessId, workItemId, expectedVersion, sourceContentId, copyVersion } = input;
+  const data = await readCanvas(admin, actor, { businessId, workItemId });
+  const { manifestRevision } = scope;
+  if (data.view.manifestRevision !== manifestRevision) stale();
+  const key = { businessId, workItemId, manifestRevision };
+  if ('targetId' in scope) {
+    const { targetId, targetRevision } = scope;
+    const target = data.view.targets.find(t => t.targetId === targetId);
+    const detail = data.details.find(d => d.targetId === targetId);
+    if (!target || target.reason || target.basisReview || target.state === 'position' || target.state === 'locked'
+      || target.state === 'unavailable' || !detail?.content || detail.content.outdated.length) deny();
+    if (detail.selectedId !== sourceContentId || detail.targetRevision !== targetRevision ||
+      target.version !== expectedVersion || copyVersion !== expectedVersion) stale();
+    const { title, description, body } = detail.content;
+    return { item, copy: { id: sourceContentId, title, description }, latest: { body }, kind: null,
+      apply: (requestId: string, text: string) => changeCanvas(admin, actor, {
+        ...key, requestId, op: 'save', action: detail.final ? 'fork' : 'edit', targetId, targetRevision,
+        selectedId: sourceContentId, fields: { body: text },
+      }) };
+  }
+  const shared = data.shared;
+  if (!shared?.body || shared.needsRoot) deny();
+  if (shared.previewHash !== scope.previewHash || shared.bodyId !== sourceContentId ||
+    shared.bodyVersion !== expectedVersion || (shared.copyVersion ?? shared.bodyVersion) !== copyVersion) stale();
+  return { item, copy: { id: shared.copyId, title: shared.title ?? data.title, description: shared.description ?? '' },
+    latest: { body: shared.body }, kind: null,
+    apply: (requestId: string, text: string) => changeCanvas(admin, actor, {
+      ...key, requestId, op: 'shared', previewHash: scope.previewHash, fields: { body: text },
+    }) };
+
 }
 
 // Explicitly simulated alternatives. Keep the original text intact and decline a column
@@ -111,7 +153,7 @@ export async function manuscriptCompare(admin: SupabaseClient, actor: string, op
   const options = await manuscriptOptions(admin, actor);
   if (!options.enabled || !options.usable || !modelIds.every(id => options.models.some(m => m.id === id))) deny();
   const settings = await assertCompareAllowed(admin, actor, modelIds);
-  const { copy, item, kind, latest } = await source(admin, actor, opc, input);
+  const { copy, item, kind, latest, apply } = await source(admin, actor, opc, input);
   const admission = await fusionAdmission(turnClients(admin), actor).compare(item.sessionId, 0, [{ sourceVersionId: item.sourceVersionId }]);
   if (!admission.positioned || breakerTripped(admission.breaker, settings.breaker)) deny();
   const configuration = await readAdmissionConfiguration(admin);
@@ -131,7 +173,7 @@ export async function manuscriptCompare(admin: SupabaseClient, actor: string, op
   const columns = priced.columns.map(({ index, modelId, upperCredits }) => ({
     index, modelId, name: options.models.find(m => m.id === modelId)!.name, credits: upperCredits,
   }));
-  const quote = hash([actor, businessId, workItemId, sourceContentId, copy.id, snapshotHash(parts), replyLocale, columns]);
+  const quote = hash([actor, businessId, workItemId, sourceContentId, copy.id, input.canvas, snapshotHash(parts), replyLocale, columns]);
   if (step.action === 'quote') return { state: 'quoted' as const, quote, credits: priced.credits, columns };
   if (step.quote !== quote) stale();
   const results = columns.map(column => {
@@ -141,6 +183,13 @@ export async function manuscriptCompare(admin: SupabaseClient, actor: string, op
   if (step.action === 'compare') return { state: 'compared' as const, results };
   const chosen = results.find(c => c.modelId === step.modelId && c.proposal === step.proposal);
   if (!chosen?.text) stale();
+  if (apply) {
+    await apply(step.requestId, chosen.text).catch(error => {
+      if (error instanceof GrowthRefused && error.code !== 'GROWTH_UNAVAILABLE') stale();
+      throw error;
+    });
+    return { state: 'applied' as const };
+  }
   const saved = await opc.contentManualSave({ workItemId, kind, sourceContentId, expectedVersion, requestId: step.requestId,
     title: copy.title, status: 'final', body: chosen.text });
   const row = z.object({ id, version, title: z.string(), body: z.string(), status: z.literal('final') }).parse(saved);

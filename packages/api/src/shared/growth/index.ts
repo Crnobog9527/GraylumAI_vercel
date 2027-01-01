@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 export * from './planChanges';
+export { workCanvas } from './workCanvas';
 export * from './platforms';
 export * from './calendar';
 export * from './goals';
