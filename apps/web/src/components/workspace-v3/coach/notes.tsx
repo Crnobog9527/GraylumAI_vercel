@@ -7,8 +7,8 @@ import s from './coach.module.css';
 
 const origins = { user: '我改的', capture: '对话记下', proposal: '教练建议', unknown: '待核对' };
 
-export function Notes({ session }: { session: Session }) {
-  const { edit, disabled, done, unsaved, busy, data, modify, send, resolve, confirm, live } = session;
+export function Notes({ session, confirmBlocked, verify }: { session: Session; confirmBlocked?: boolean; verify?: () => Promise<boolean> }) {
+  const { edit, notesDisabled: disabled, done, unsaved, busy, data, modify, send, resolve, confirm, live } = session;
   const { draft, log, stepId } = data!;
   const { info, signal, progress, ready, problems } = review(draft, stepId);
   const missing = progress.missingRequired;
@@ -53,7 +53,7 @@ export function Notes({ session }: { session: Session }) {
               {quotes.map(m => <button key={m.seq} type="button" disabled={locked}
                 onClick={() => start(id, m.text)}>「{m.text}」</button>)}
             </details>}
-            {empty && log.messages.length > 0 && <button type="button" disabled={locked}
+            {empty && log.messages.length > 0 && <button type="button" disabled={locked || !!session.paused}
               onClick={() => {
                 send('请接着问我关于「' + title + '」的问题。', undefined, 'ask');
                 document.getElementById('coach-dialogue')?.scrollIntoView({ block: 'start' });
@@ -62,6 +62,7 @@ export function Notes({ session }: { session: Session }) {
           </div>)}
         {!done && update && <div className={s.update}>
           <p>待核对的新建议</p><p>{update.value}</p>
+          <PauseWarning session={session} />
           <div className={s.links}>
             <button type="button" disabled={locked} onClick={() => resolve(id, update, 'ignore')}>保留原文</button>
             <button type="button" disabled={locked} onClick={() => resolve(id, update, 'accept')}>采用新建议</button>
@@ -71,7 +72,7 @@ export function Notes({ session }: { session: Session }) {
           <button type="button" disabled={locked} onClick={() => resolve(id, withdrawn, 'dismiss')}>知道了</button></div>}
       </article>;
     })}
-    {!live && <div role="status">{busy || session.problem}</div>}
+    {!live && !edit && <div role="status">{busy || session.problem}</div>}
     {done && <div ref={receipt} className={s.update}>
       {unsaved ? <>
         <p role="alert">这一步已经确认，但本页的修改未保存。请复制保留。</p>
@@ -80,15 +81,22 @@ export function Notes({ session }: { session: Session }) {
         </label>
       </> : <p role="status">已确认这一步，笔记已保存。</p>}
     </div>}
-    {ready && !edit && !live && !session.blocked && <div id="coach-confirm" className={s.update}>
-      {session.canConfirm ? <button type="button" disabled={disabled} className={s.primary}
-      onClick={confirm}>核对无误，确认这一步</button>
+    {ready && !edit && (session.paused || (!live && !session.blocked)) && <div id="coach-confirm" className={s.update}>
+      <PauseWarning session={session} />
+      {confirmBlocked ? <p>请先核对对标来源，回到当前步骤后确认。</p> : session.canConfirm ? <button type="button" disabled={disabled} className={s.primary}
+      onClick={() => confirm(verify)}>核对无误，确认这一步</button>
         : <p>七项已齐。确认服务尚未接入，暂不能确认。</p>}</div>}
   </section>;
 }
 
+export function PauseWarning({ session }: { session: Session }) {
+  if (session.changed || session.done) return null;
+  return <p className={s.hint}>{session.paused ? '保存、采用更正或确认后，原回复无法继续。'
+    : '若教练回复刚在其他窗口暂停，此操作会结束该回复。'}已保存的回复按原规则扣积分，没交付的不扣。</p>;
+}
+
 function Editor({ session, edit, title, latest }: { session: Session; edit: Edit; title: string; latest: number }) {
-  const { disabled, modify, save } = session;
+  const { notesDisabled: disabled, modify, save } = session;
   const stale = latest !== edit.version;
   const update = (next: Partial<Edit>) => modify({ ...edit, ...next, requestId: crypto.randomUUID() });
   return <div className={s.editor}>
@@ -98,7 +106,9 @@ function Editor({ session, edit, title, latest }: { session: Session; edit: Edit
     <label><input type="checkbox" checked={edit.defer} disabled={session.busy === '正在保存笔记…'}
       onChange={e => update({ defer: e.target.checked })} />
       暂缓这一项，请在上面说明原因</label>
-    <small>{edit.text.length} / 400 字 · 保存不会发送消息或扣积分</small>
+    <PauseWarning session={session} />
+    {!stale && session.problem ? <small role="alert">{session.problem}</small>
+      : <small>{edit.text.length} / 400 字 · 保存不会发起新对话</small>}
     <div className={s.links}>
       {stale ? <button type="button" disabled={disabled} onClick={() => update({ version: latest })}>对照后保留我的输入</button>
         : <button type="button" className={s.primary} disabled={disabled || !edit.text.trim() || edit.text.length > 400}

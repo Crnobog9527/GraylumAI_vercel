@@ -13,6 +13,48 @@ const deps = (rpc: (...args: never[]) => Promise<unknown> = async () => ({ data:
   clients: { read: { rpc }, write: { rpc: vi.fn() } } as unknown as TurnClients, ...over });
 
 describe('GET /api/turn: the refresh-recovery read (V2-5b, #595)', () => {
+  it('resolves only the authenticated coach session last closed mentor request',async()=>{
+    const lastTurn={kind:'mentor',turnId:8,closeKind:'failed',failureCode:'coach_step_changed',settlement:'done',chargedCredits:0,closedAt:'t'};
+    const closed = {...lastTurn, failureCode:'coach_step_changed:'+SESSION};
+    const rpc=vi.fn(async ()=>({data:{...view,activeTurn:null,lastTurn:closed},error:null}));
+    const normal=await handleTurnView(get('?sessionId='+SESSION),deps(rpc));
+    expect((await normal.json()).lastTurn).toEqual(lastTurn);
+    expect(rpc).toHaveBeenCalledTimes(2);
+    const coach=await handleTurnView(get('?coach=1&sessionId='+SESSION),deps(rpc));
+    expect((await coach.json()).lastTurn).toEqual({...lastTurn,rootRequestId:SESSION});
+    expect(rpc).toHaveBeenCalledTimes(4);
+  });
+  it('keeps an older exact closure separate from current activity and refuses missing coach access', async () => {
+    const scope = { businessId:SESSION, draftId:SESSION, projectId:SESSION, roundId:SESSION,
+      moduleId:SESSION, stepId:'step-1', version:2, knownTurnId:3 };
+    const query = '?coach=1&sessionId='+SESSION+'&match='+encodeURIComponent(JSON.stringify({ ...scope, rootRequestId:SESSION }));
+    const matchedClose = { rootRequestId:SESSION, turnId:5, closeKind:'failed', delivered:false, failureCode:'coach_step_changed' };
+    const rpc = vi.fn(async (name:string) => ({ data:name==='session_view_allowed' ? true : { ...view, matchedClose }, error:null }));
+    const blocked=await handleTurnView(get(query),deps(rpc));
+    expect(blocked.status).toBe(403);
+    const allowed=await handleTurnView(get(query),deps(rpc,{ authorizeCoach:async()=>true }));
+    expect(allowed.status).toBe(200);
+    expect(rpc).toHaveBeenLastCalledWith('turn_coach_session_view',{ p_actor_id:'actor-1',p_session_id:SESSION,
+      p_after_seq:0,p_root_request_id:SESSION,p_coach_scope:scope });
+    expect(await allowed.json()).toEqual({ ...view, matchedClose });
+    expect((await handleTurnView(get(query.replace('coach=1&','')),deps(rpc))).status).toBe(400);
+  });
+  it('derives the opening identity only for the verified draft, round and step', async () => {
+    const { openingRequestId } = await import('../../shared/opcQuestions');
+    const scope = { businessId:SESSION, draftId:SESSION, projectId:SESSION, roundId:SESSION,
+      moduleId:SESSION, stepId:'step-1', version:2, knownTurnId:3 };
+    const rootRequestId = openingRequestId(SESSION,SESSION,scope.stepId,'coach');
+    const rpc = vi.fn(async (name:string) => ({ data:name==='session_view_allowed' ? true : { ...view, matchedClose:null }, error:null }));
+    const read = (patch:object) => handleTurnView(get('?coach=1&sessionId='+SESSION+'&match='+
+      encodeURIComponent(JSON.stringify({ ...scope, rootRequestId, ...patch }))),deps(rpc,{authorizeCoach:async()=>true}));
+    expect((await read({})).status).toBe(200);
+    expect(rpc).toHaveBeenLastCalledWith('turn_coach_session_view',expect.objectContaining({p_coach_scope:{...scope,openingId:rootRequestId}}));
+    for(const patch of [{stepId:'step-2'},{roundId:rootRequestId},{draftId:rootRequestId},{rootRequestId:SESSION},{confirmationId:SESSION}]) {
+      expect((await read(patch)).status).toBe(200);
+      expect(rpc).toHaveBeenLastCalledWith('turn_coach_session_view',expect.objectContaining({p_coach_scope:expect.not.objectContaining({openingId:expect.anything()})}));
+    }
+    expect((await read({rootRequestId:SESSION,openingId:SESSION})).status).toBe(400);
+  });
   it('reads the running turn on the read client for the signed-in account', async () => {
     const rpc = vi.fn(async () => ({ data: view, error: null }));
     const res = await handleTurnView(get(`?sessionId=${SESSION}&afterSeq=4`), deps(rpc));
@@ -70,4 +112,17 @@ describe('handleTurnView scope (V2-5d)', () => {
     expect(res.status).toBe(403);
     expect(rpc).toHaveBeenCalledTimes(1);
   });
+});
+
+it('returns only the visible coach pause preview and binding, never stored prompts or receipts', async () => {
+  const activeTurn = { ...view.activeTurn, state: 'paused', pauseReason: 'waiting_credits' };
+  const input = { kind:'mentor', stepId:'about', requestId:SESSION, coach:{version:3}, preview:'已显示', notes:true, text:'hidden',
+    research:{operations:[{result:'private'}]} };
+  const rpc = vi.fn(async (name: string) => ({data:name==='turn_resume_read'
+    ? {input,calls:[{body:'secret'}]} : {...view,activeTurn},error:null}));
+  const res = await handleTurnView(get('?sessionId='+SESSION+'&coach=1'),deps(rpc as never));
+  expect(await res.json()).toEqual({...view,activeTurn:{...activeTurn,coachPause:{stepId:'about',requestId:SESSION,version:3,preview:'已显示',notes:true}}});
+  rpc.mockClear();
+  expect(await (await handleTurnView(get('?sessionId='+SESSION),deps(rpc as never))).json()).toEqual({...view,activeTurn});
+  expect(rpc).toHaveBeenCalledTimes(2);
 });
