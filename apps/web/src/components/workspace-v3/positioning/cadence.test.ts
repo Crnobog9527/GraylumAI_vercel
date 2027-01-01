@@ -24,6 +24,10 @@ it('preserves direction priority and reconstructs the experiments across all 756
         const reduced = !['three', 'four'].includes(rate);
         const count = reduced ? Math.max(n, early) : early;
         expect(rows.map(r => r.direction)).toEqual(days.map((_, k) => k < count ? names[k % n] : null));
+        const titled = rows.filter(row => row.title);
+        expect(titled.length).toBe(Math.min(days.length, Math.max(1, count)));
+        expect(new Set(titled.map(row => row.title)).size).toBe(titled.length);
+        expect(rows.every((row, k) => k === 0 || Boolean(row.title) === Boolean(row.direction))).toBe(true);
         const expected = days.map((_, k) => k < count ? 0 : k < count + third ? 1 : 2);
         expect(experiments(day, rows, n === 1).kinds).toEqual(expected);
         if (rows[0]?.direction) {

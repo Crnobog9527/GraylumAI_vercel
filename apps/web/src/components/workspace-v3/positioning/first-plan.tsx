@@ -1,8 +1,8 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 "use client";
+import { firstPlanDates, type PlanTopic } from '@repo/api/src/shared/firstPlanDates';
 import { useRef, useState } from 'react';
 import { addDays, localDate, slotsSaveInput, type GrowthPlatform, type GrowthSummary } from '@repo/api/src/shared/growth';
-import { firstPlanDates } from '@repo/api/src/shared/firstPlanDates';
 import { options, schedule } from './cadence';
 import { PlanDialog, type PlanModal } from './plan-dialog';
 import { MonthGrid, planIntro } from './month-grid';
@@ -18,6 +18,7 @@ type Context = {
   subscribed: boolean;
   directions: readonly string[];
   firstTitle: string;
+  topics?: readonly PlanTopic[];
 };
 type Command = ReturnType<typeof slotsSaveInput.parse>;
 type Props = Context & { modal?: PlanModal; save: (input: Command) => Promise<void> };
@@ -31,16 +32,11 @@ export function firstPlan(input: Context) {
   if (!subscribed || summary.businessId !== businessId || !stage || stage.number !== 1 || stage.planRevision !== 0 ||
       slots.length || goals.length !== 1 || !goal || goal.platform !== platform || !goal.weeks.some(n => n > 0) ||
       goal.version !== goalVersion || !positioningVersionId || goal.positioningVersionId !== positioningVersionId ||
-      !directions.length || directions.some(d => d.length > 80) || !firstTitle.trim() || firstTitle.trim().length > 200) return null;
+      !directions.length || directions.some(d => d.length > 80) || !firstTitle.trim() || firstTitle.trim().length > 160) return null;
   const today = localDate(summary.asOf, stage.timeZone);
   const dates = firstPlanDates(stage.startsOn, today);
   if (!dates.length) return null;
-  return dates.map((plannedOn, i) => ({
-    plannedOn,
-    platforms: [platform],
-    title: i === 0 ? firstTitle.trim() : null,
-    direction: plannedOn < addDays(stage.startsOn, 14) ? directions[i % directions.length]! : null,
-  }));
+  return schedule(stage.startsOn, dates, 'three', directions, { platforms: [platform], title: firstTitle.trim() }, input.topics);
 }
 
 export function planCommand(context: Context, uuid = () => crypto.randomUUID(), slots = firstPlan(context)) {
@@ -53,7 +49,7 @@ export function planCommand(context: Context, uuid = () => crypto.randomUUID(), 
 export function FirstPlan(props: Props) {
   const { summary, platform, positioningVersionId, goalVersion, firstTitle, directions } = props;
   const today = summary.stage && localDate(summary.asOf, summary.stage.timeZone);
-  const key = JSON.stringify([summary.businessId, summary.stage, today, platform, positioningVersionId, goalVersion, firstTitle, directions]);
+  const key = JSON.stringify([summary.businessId, summary.stage, today, platform, positioningVersionId, goalVersion, firstTitle, directions, props.topics]);
   return <PlanForm key={key} {...props} />;
 }
 
@@ -70,13 +66,13 @@ function PlanForm(props: Props) {
     return <p role="status">首月计划已确认，请在当前计划中查看。</p>;
   if (matches && localDate(asOf, stage.timeZone) >= addDays(stage.startsOn, 27))
     return <p role="status">首月已没有可安排的日期，请到目标页查看下一阶段。</p>;
-  if (props.firstTitle.trim().length > 200 || props.directions.some(d => d.trim().length > 80))
-    return <p role="status">请将第一条标题缩短到 200 字以内、方向缩短到 80 字以内，再预览计划。</p>;
+  if (props.firstTitle.trim().length > 160 || props.directions.some(d => d.trim().length > 80))
+    return <p role="status">请将第一条标题缩短到 160 字以内、方向缩短到 80 字以内，再预览计划。</p>;
   if (!base || !stage) return <p role="status">计划或定位已变化，请刷新后查看当前目标和计划。</p>;
   const today = localDate(asOf, stage.timeZone);
   const directions = [...new Set(props.directions.map(d => d.trim()).filter(Boolean))];
   const rates = options(stage.startsOn, today, props.modal?.rate ?? 'three');
-  const slots = rates.current === 'three' ? base : schedule(stage.startsOn, rates.dates[rates.current], rates.current, directions, base[0]!);
+  const slots = rates.current === 'three' ? base : schedule(stage.startsOn, rates.dates[rates.current], rates.current, directions, base[0]!, props.topics);
   if (state === 'done') return <p role="status">首月计划已确认，第一条是「{slots[0]!.title}」。</p>;
   const confirm = async () => {
     if (busy.current || props.modal?.disabled || (!props.modal && state !== 'asking' && state !== 'retry')) return;
@@ -92,13 +88,13 @@ function PlanForm(props: Props) {
     finally { busy.current = false; }
   };
   if (props.modal) return <PlanDialog modal={props.modal} rates={rates} directions={directions} today={today}
-    base={base} slots={slots} startsOn={stage.startsOn}
+    base={base} slots={slots} topics={props.topics} startsOn={stage.startsOn}
     saving={state === 'saving'} retry={state === 'retry'} confirm={confirm} />;
   return (
     <section data-first-month="" className="mx-auto grid min-w-0 max-w-6xl gap-5 py-4 [overflow-wrap:anywhere]">
       <h3 className="text-xl font-semibold">{PLATFORMS[props.platform].name} · 首月计划</h3>
       <p>{slots.length === 12 ? '每周三条。' : '只安排明天起的剩余日期。'}{planIntro(slots)}</p>
-      <MonthGrid startsOn={stage.startsOn} slots={slots} />
+      <MonthGrid startsOn={stage.startsOn} slots={slots} topics={props.topics} />
       {state === 'preview'
         ? <button onClick={() => setState('asking')} type="button" className="h-9 justify-self-start rounded-lg bg-neutral-900 px-4 text-white">采用这个安排</button>
         : <section className="grid gap-3 rounded-xl bg-neutral-100 p-4">
