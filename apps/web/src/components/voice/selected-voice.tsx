@@ -7,7 +7,7 @@ import { VoiceCoach } from './voice-coach';
 import { VoiceProfileCard } from './voice-profile-card';
 import styles from './my-voice.module.css';
 
-// Selection is opt-in and grouped by brand. Only the local preview can simulate a draft.
+// Selection is opt-in and grouped by brand. Draft generation is simulated.
 type Sample = Grant & { businessId?: string; id: string; filename: string; contentVersion: number; accessRevision: string };
 type Grant = { shared: boolean; targets: Record<string, string> };
 type Version = VoiceVersion & Grant & { businessId?: string | null; mode?: string };
@@ -130,7 +130,7 @@ function Selection({ actor, scopeKey, state, accountNames, preview, submit, comp
         <label className={styles.switch}><input type="checkbox" checked={state.enabled} disabled={locked || !!candidate}
           onChange={event => void send({ kind: 'enable', enabled: event.target.checked })} />{current ? '写稿时使用我的文风' : '确认文风后用于写稿'}</label>
       </div>
-      <p className={styles.hint}>本机模拟生成 · 仅统计所选文章并摘取原句，不扣积分。确认后才会更换当前文风，旧稿不变。</p>
+      <p className={styles.hint}>模拟生成 · 仅统计所选文章并摘取原句，不扣积分。确认后才会更换当前文风，旧稿不变。</p>
       {current && <p>当前文风 · {brandName(current.businessId) ?? '原有文风'}</p>}
       {candidate && <p>预览文风 · {brandName(candidate.businessId) ?? '原有文风'}</p>}
       {reason && <p className={styles.note} role="status">{reason}</p>}

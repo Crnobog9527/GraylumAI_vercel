@@ -35,6 +35,11 @@ beforeAll(async () => {
     }));
     trpc.growth.summary = { useQuery(input) {
       const result = plan.useQuery(input);
+      const [patch, set] = useSummaryState(() => sessionStorage.initialOn
+        ? { calendarReady:true, dayActorId:'u1' } : {});
+      window.refreshCapabilities = set;
+      result.data = { ...result.data, ...patch };
+      result.dataUpdatedAt = patch.stamp || 1;
       refreshPlan = result.refetch;
       return result;
     } };
@@ -63,6 +68,7 @@ beforeAll(async () => {
       sessionStorage.work = 'writing';
       return { workItemId:'writing' };
     });
+    trpc.growth.scheduleRead = query(() => ({events:[]}));
     const copies = () => JSON.parse(sessionStorage.copies || '[]');
     trpc.growth.workCopy = query(({version}) => ({copy: copies().at(version ? version - 1 : -1) || null}));
     trpc.growth.saveCopy = mutation(async patch => {
@@ -326,11 +332,72 @@ it.each(['previous','hidden','outside'])('saves version two in the original canv
     const title = page.getByRole('textbox',{name:'标题',exact:true});
     await check(title).toHaveValue('初稿');
     await title.fill('今日改稿');
+    if (kind === 'outside') {
+      await page.evaluate("window.refreshCapabilities({dayActorId:undefined,stamp:2})");
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await check(title).toHaveValue('今日改稿');
+    }
     await page.getByRole('button',{name:'保存标题和简介'}).click();
     await check(page.getByRole('main')).toContainText('标题和简介已存为第 2 版');
     expect(await page.evaluate(() => JSON.parse(sessionStorage.copies)[1])).toMatchObject({
       workItemId:'writing',version:2,title:'今日改稿',
     });
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it.each([false, true])('keeps the original editor mounted when capabilities change from %s', async on => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  try {
+    await page.addInitScript(value => {
+      sessionStorage.topic = '旧作';
+      sessionStorage.work = 'writing';
+      if (value) sessionStorage.initialOn = sessionStorage.managed = '1';
+    }, on);
+    await page.goto(ORIGIN + '/app/workspace?business=' + account + '&tab=works&platform=instagram&slot=first');
+    const title = page.getByRole('textbox',{name:'标题',exact:true});
+    await title.fill('还没保存');
+    const original = await title.elementHandle();
+    const button = page.getByRole('button',{name:'日历草案'});
+    await check(button).toHaveCount(on ? 1 : 0);
+    const changes = on
+      ? ['calendarReady:true', 'dayActorId:"u1"', 'dayActorId:"u1", calendarReady:true, independentWorks:undefined, slots:[]']
+      : ['dayActorId:"u1"', 'calendarReady:true', 'independentWorks:[]'];
+    for (const change of changes) {
+      await page.evaluate('window.refreshCapabilities({' + change + ', stamp:2})');
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      expect(await original.evaluate(node => node.isConnected)).toBe(true);
+      await check(title).toHaveValue('还没保存');
+      await check(button).toHaveCount(on ? 1 : 0);
+    }
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('keeps a topic through a capability change, then follows the newly created work', async () => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  try {
+    await page.goto(ORIGIN + '/app/workspace?business=' + account + '&tab=topics&platform=instagram&slot=first');
+    const title = page.getByLabel('定下选题');
+    await title.fill('薄荷分盆');
+    await page.evaluate('window.refreshCapabilities({dayActorId:"u1",calendarReady:true,stamp:2})');
+    await check(title).toHaveValue('薄荷分盆');
+    await page.getByRole('button',{name:'就做这条'}).click();
+    await check(page).toHaveURL(/tab=works/);
+    await check(page.getByRole('heading',{name:'薄荷分盆'})).toBeVisible();
+    await check(page.getByRole('button',{name:'日历草案'})).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it.each([undefined, false, true])('only offers drafts with explicit calendar readiness (%s)', async ready => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  try {
+    await page.goto(ORIGIN + '/app/workspace?business=' + account + '&tab=schedule&platform=instagram');
+    await check(page.getByLabel('发布排期表')).toBeVisible();
+    await page.evaluate('window.refreshCapabilities({calendarReady:' + ready + '})');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await check(page.getByRole('button',{name:/ · 选作品$/})).toHaveCount(ready ? 1 : 0);
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);

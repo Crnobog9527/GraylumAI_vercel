@@ -13,15 +13,14 @@ import { PlatformIcon } from '../platform-icon';
 import { monthDay } from '../display-date';
 import { DraftEditor } from './editor';
 import { simulationLabels } from './simulation';
-import { calendarEnabled } from './time';
 import css from './schedule.module.css';
 
 type Base = { businessId: string; day: string; workItemId?: string; readOnly?: boolean };
-type Browse = { ready?: boolean; businessId: string; days: string[]; scope: PlatformScope; children: (events: ScheduleData['events']) => ReactNode };
+type Browse = { ready: boolean; businessId: string; days: string[]; scope: PlatformScope; children: (events: ScheduleData['events']) => ReactNode };
 const fresh = { gcTime: 0, retry: false, refetchOnMount: 'always', refetchOnWindowFocus: 'always' } as const;
 
 export function DraftWindow(props: Browse) {
-  return calendarEnabled && props.ready !== false ? <WindowQuery {...props} /> : props.children([]);
+  return props.ready === true ? <WindowQuery {...props} /> : props.children([]);
 }
 function WindowQuery({ businessId, days, scope, children }: Browse) {
   const { data, isError, error, refetch } = trpc.growth.scheduleRead.useQuery({
@@ -44,10 +43,10 @@ export function DraftCard({ label, event, open }: { label: string; event: DraftE
   </button>;
 }
 
-export function DraftButton({ label, picker, ...props }: Base & { label: string; picker?: RefObject<HTMLButtonElement | null> }) {
+export function DraftButton({ label, picker, ready, ...props }: Base & { ready: boolean; label: string; picker?: RefObject<HTMLButtonElement | null> }) {
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
-  if (!calendarEnabled) return null;
+  if (!ready) return null;
   return <>
     <button type="button" ref={picker ?? opener} className={css.launch} title={label} aria-label={label} data-add={label.startsWith('＋')}
       onClick={() => setOpen(true)}>

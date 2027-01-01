@@ -25,8 +25,7 @@ function Choose({ facts, view, slot, open, readOnly, brief }: Selection) {
   const [revision] = useState(slot.revision);
   const [issue, setIssue] = useState('');
   const [saving, setSaving] = useState(false);
-  const [receipt, setReceipt] = useState<{ workItemId: string; origin: string }>();
-  const plan = useContext(Plan)?.query;
+  const { query: plan, startReceipt: [receipt, setReceipt] } = useContext(Plan)!;
   const start = trpc.growth.startWork.useMutation();
   const utils = trpc.useUtils();
   const busy = useRef(false);
