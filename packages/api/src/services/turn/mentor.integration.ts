@@ -1849,7 +1849,22 @@ async function coachFixture() {
   return {f,read,scope,access,setPilot,request};
 }
 
-it('RUNTIME: interrupted fetch keeps both priced and unusable batches private and never repeats the sixth lookup', async()=>{
+it('RUNTIME: 80 delivered operations do not inflate the private retry index', async()=>{
+  const f=await setup();
+  await researchOn();
+  const t=transport((body,n)=>body.model===ORGANIZER?organized('gen-org-'+n,patch('New information')):prose('gen-reply-'+n,'Checked.'));
+  await turn(f,{transport:t.fn,text:'Check the draft.'});
+  const operations=Array.from({length:80},()=>({id:randomUUID(),identityHash:'a'.repeat(64),quoteUnits:1,
+    state:'succeeded',result:{items:[{title:'x'.repeat(4096)}]}}));
+  await db.query(`select research_turn_apply($1,t,$2) from turns t where t.actor_id=$1 and t.session_id=$3
+    and t.delivered and t.close_kind='completed'`,[f.actor,{operations},f.session]);
+  expect((await db.query('select id from research_plans where session_id=$1',[f.session])).rowCount).toBe(80);
+  const prepared=(await db.query('select mentor_turn_prepare($1,$2,true,null) data',[f.actor,f.session])).rows[0].data;
+  console.log('80 delivered operations, bytes:',Buffer.byteLength(JSON.stringify(prepared.priorOperations)),Buffer.byteLength(JSON.stringify(prepared)));
+  expect(prepared.priorOperations).toEqual({});
+});
+
+it.each(['original','unknown','failed'] as const)('RUNTIME: interrupted fetch keeps both priced and unusable batches private and never repeats the sixth lookup (%s)', async state=>{
   const f=await setup();
   await researchOn();
   const links=['aa_one','bb_two','cc_three'], sent:string[]=[];
@@ -1865,6 +1880,11 @@ it('RUNTIME: interrupted fetch keeps both priced and unusable batches private an
       source:{kind:'user_message',messageId:null}}):prose('gen-reply-'+n,'Checked.'));
   await turn(f,{transport:fresh().fn,text,research,onClose:async(args,send)=>{
     await db.query("update turns set opened_at=now()-interval '26 hours',updated_at=now()-interval '16 minutes' where id=$1",[args.p_turn_id]);
+    // The last paid lookup may have no result object to carry a recovery marker.
+    if(state!=='original') expect((await db.query(`update turn_call_raw r set body=
+      jsonb_set(jsonb_set(r.body::jsonb,'{-1,state}',to_jsonb($2::text)),'{-1,result}','null')::text
+      from turn_calls c where c.turn_id=$1 and r.turn_id=c.turn_id and r.seq=c.seq
+        and c.call_kind='tool' and c.status='unusable'`,[args.p_turn_id,state])).rowCount).toBe(1);
     await db.query("select turn_recover($1,$2,'interrupt')",[f.actor,args.p_turn_id]);
     return send();
   }});
@@ -1873,6 +1893,9 @@ it('RUNTIME: interrupted fetch keeps both priced and unusable batches private an
   expect((await db.query('select close_kind,delivered,charged_credits from turns where actor_id=$1',[f.actor])).rows)
     .toEqual([{close_kind:'interrupted',delivered:false,charged_credits:0}]);
   expect((await db.query('select id from research_plans where session_id=$1',[f.session])).rowCount).toBe(6);
+  const prior=(await db.query("select mentor_turn_prepare($1,$2,true,null)->'priorOperations' data",[f.actor,f.session])).rows[0].data;
+  expect(Object.keys(prior)).toHaveLength(6);
+  if(state!=='original') expect(Object.values(prior)).toContainEqual(expect.objectContaining({state,result:null}));
   const retry=await turn(f,{transport:fresh().fn,text,research});
   expect(retry.events.at(-1)).toMatchObject({type:'result'});
   expect(new Set(sent).size).toBe(6);
