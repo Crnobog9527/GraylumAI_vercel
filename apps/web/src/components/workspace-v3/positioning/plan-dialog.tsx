@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
+import type { PlanTopic } from '@repo/api/src/shared/firstPlanDates';
 import { useRef, useState, useLayoutEffect } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { MonthGrid, directionColor, type PlanRow } from './month-grid';
@@ -24,12 +25,13 @@ type Props = {
   modal: PlanModal;
   startsOn: string;
   slots: PlanRow[];
+  topics?: readonly PlanTopic[];
   saving: boolean;
   retry: boolean;
   confirm: () => Promise<void>;
 };
 
-export function PlanDialog({ rates, directions, today, base, modal, slots, startsOn, saving, retry, confirm }: Props) {
+export function PlanDialog({ rates, directions, today, base, modal, slots, topics, startsOn, saving, retry, confirm }: Props) {
   const title = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const adjust = useRef<HTMLButtonElement>(null);
@@ -97,7 +99,7 @@ export function PlanDialog({ rates, directions, today, base, modal, slots, start
           {partial ? '只安排明天起的剩余日期。' : '这个月是测试期。'}
           {experiments(startsOn, slots, single).intro()}每条只试一处，才知道是哪里起了作用。
         </DialogDescription>
-        <MonthGrid startsOn={startsOn} slots={slots} directionCount={directions.length} compact />
+        <MonthGrid startsOn={startsOn} slots={slots} directionCount={directions.length} topics={topics} compact />
       </div>
       <footer>
         <p className={s.notice}>

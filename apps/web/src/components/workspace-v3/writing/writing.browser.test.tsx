@@ -18,7 +18,8 @@ beforeAll(async () => {
       return { ...answer(fn(input)), refetch: async () => refresh(n => n + 1) };
     } });
     const mutation = mutateAsync => ({ useMutation: () => ({ mutateAsync }) });
-    trpc.growth.summary = query(({businessId}) => ({
+    let refreshPlan;
+    const plan = query(({businessId}) => ({
       businessId, ...(sessionStorage.managed ? {independentWorks: [], bindings: {instagram:'binding'}} : {}),
       today: '2026-12-26', stage: { number: 1, startsOn: '2026-12-26' },
       goals: [{platform, positioningVersionId: 'version', weeks: [100, 200, 300, 400]}],
@@ -29,7 +30,15 @@ beforeAll(async () => {
         { id: 'first', legacy:!!sessionStorage.managed, title:sessionStorage.topic || '如何种好薄荷', platforms:[platform], plannedOn:'2026-12-26',
         state: sessionStorage.work ? 'taken' : 'open', workItemId: sessionStorage.work || null, revision: 1 }],
     }));
-    trpc.useUtils = () => ({growth: {summary: {invalidate: async () => {}}}});
+    trpc.growth.summary = { useQuery(input) {
+      const result = plan.useQuery(input);
+      refreshPlan = result.refetch;
+      return result;
+    } };
+    trpc.useUtils = () => ({
+      opc: { library: { cancel: async () => {} } },
+      growth: { summary: { invalidate: () => refreshPlan() } },
+    });
     trpc.growth.simulationReceipt = query(() => ({ contentVersion: 4, copyVersion: 3 }));
     trpc.growth.decideReview = mutation(async () => { throw Error(); });
     trpc.growth.settleTry = mutation(async () => { throw Error(); });

@@ -17,6 +17,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 
+import { measureRequest } from './coach-measure.mjs';
 import { createStub, ORGANIZER_MARK } from '../loadtest/openrouter-stub.mjs';
 
 const json = (res, status, body, headers = {}) => { res.writeHead(status, { 'content-type': 'application/json', ...headers }); res.end(JSON.stringify(body)); };
@@ -49,7 +50,7 @@ function roleOf(body) {
 export function createSim({ timings = { firstByteMs: 200, intervalMs: 15, chunks: 24, secondChunks: 12, decisionsMs: 50 } } = {}) {
   const stub = createStub(timings);
   const delegate = stub.listeners('request')[0];
-  const faults = [], calls = [], receipts = new Map();
+  const faults = [], calls = [], decisions = [], receipts = new Map();
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://sim.invalid');
     if (url.pathname === '/__sim/fault' && req.method === 'POST') {
@@ -59,9 +60,9 @@ export function createSim({ timings = { firstByteMs: 200, intervalMs: 15, chunks
       faults.push({ target: 'primary', times: 1, receipt: true, ...fault });
       return json(res, 200, { armed: faults.length });
     }
-    if (url.pathname === '/__sim/calls') return json(res, 200, { calls, armed: faults });
+    if (url.pathname === '/__sim/calls') return json(res, 200, { calls, decisions, armed: faults });
     if (url.pathname === '/__sim/reset' && req.method === 'POST') {
-      faults.length = 0; calls.length = 0; server.resets.push(Date.now());
+      faults.length = 0; calls.length = 0; decisions.length = 0; server.resets.push(Date.now());
       return json(res, 200, {});
     }
     // Receipts of generations this wrapper produced itself (cut streams); everything else is the stub's.
@@ -70,14 +71,25 @@ export function createSim({ timings = { firstByteMs: 200, intervalMs: 15, chunks
       // OpenRouter's own "no such generation" shape: the only 404 the recovery job takes as evidence.
       return data ? json(res, 200, { data }) : json(res, 404, { error: { code: 404, message: 'Generation not found' } });
     }
-    if (req.method !== 'POST' || !url.pathname.endsWith('/chat/completions')) return delegate(req, res);
+    const decision = url.pathname.endsWith('/decisions');
+    if (req.method !== 'POST' || (!decision && !url.pathname.endsWith('/chat/completions'))) return delegate(req, res);
     // Read the body once, then hand the stub a replayed request when no fault applies.
     const chunks = []; for await (const part of req) chunks.push(part);
     const raw = Buffer.concat(chunks).toString('utf8');
     let body = {}; try { body = JSON.parse(raw); } catch { /* the stub answers 400 */ }
+    const forward = async () => {
+      const { Readable } = await import('node:stream');
+      const replay = Object.assign(Readable.from([Buffer.from(raw)]), { method: req.method, url: req.url, headers: req.headers });
+      return delegate(replay, res);
+    };
+    // Measurement failures must not change the stub's response. The measurement scenario requires a valid entry.
+    let measurement = null;
+    try { measurement = measureRequest(raw); } catch { /* Invalid or non-canonical payload. */ }
+    if (decision) { decisions.push(measurement); return forward(); }
     const role = roleOf(body);
     const fault = faults.find(f => f.target === 'any' || f.target === role);
-    calls.push({ model: body.model ?? null, role, stream: body.stream === true, fault: fault?.mode ?? null, at: new Date().toISOString() });
+    calls.push({ measurement,
+      model: body.model ?? null, role, stream: body.stream === true, fault: fault?.mode ?? null, at: new Date().toISOString() });
     if (fault && --fault.times <= 0) faults.splice(faults.indexOf(fault), 1);
     const id = `gen-sim-${randomUUID()}`;
     if (fault?.mode === '402') {
@@ -127,7 +139,8 @@ export function createSim({ timings = { firstByteMs: 200, intervalMs: 15, chunks
       return;
     }
     if (fault?.mode === 'tool') {
-      const tool = { index: 0, id: 'call_sim_tool', type: 'function', function: { name: fault.name, arguments: JSON.stringify(fault.arguments ?? {}) } };
+      const tool = { index: 0, id: 'call_sim_'+calls.length, type: 'function',
+        function: { name: fault.name, arguments: JSON.stringify(fault.arguments ?? {}) } };
       const usage = { prompt_tokens: Math.floor(raw.length / 8), completion_tokens: 20, total_tokens: Math.floor(raw.length / 8) + 20, cost: 0 };
       receipts.set(id, { id, model: body.model, total_cost: 0, finish_reason: 'tool_calls', native_tokens_prompt: usage.prompt_tokens,
         native_tokens_completion: 20, native_tokens_reasoning: 0, native_tokens_cached: 0 });
@@ -165,9 +178,7 @@ export function createSim({ timings = { firstByteMs: 200, intervalMs: 15, chunks
       return;
     }
     // No fault: replay the body into the stub.
-    const { Readable } = await import('node:stream');
-    const replay = Object.assign(Readable.from([Buffer.from(raw)]), { method: req.method, url: req.url, headers: req.headers });
-    return delegate(replay, res);
+    return forward();
   });
   // When each test started (every test begins with /__sim/reset): run.mjs ties the server's stalls and compiles to the test that was running.
   server.resets = [];

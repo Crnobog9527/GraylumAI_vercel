@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 "use client";
+import { reportTopics, type PlanTopic } from '@repo/api/src/shared/firstPlanDates';
 import Link from 'next/link';
 import { Plan as PlanReads } from '@/components/workspace-v3/plan-reads';
 import { AccountReads, useDelayedRefresh } from '@/components/workspace-v3/account-reads';
@@ -22,14 +23,16 @@ export function planSource(report: FormalReport) {
   if (!Array.isArray(platforms) || !Array.isArray(topics) || !Array.isArray(content?.pillars)) return null;
   const main = platforms.filter(p => p?.role === 'main');
   const platform = main.length === 1 && typeof main[0]?.platform === 'string' ? reportPlatform({ platforms: main }, PLATFORM_IDS) : null;
-  const directions = content.pillars.filter(d => typeof d === 'string' && d.trim());
-  const title = topics[0]?.title;
-  if (!platform || !isPlatformId(platform) || !directions.length || typeof title !== 'string' || !title.trim()) return null;
-  return { platform, directions, firstTitle: title.trim(), positioningVersionId: report.id };
+  const directions = [...new Set(content.pillars.flatMap(d => typeof d === 'string' && d.trim() ? [d.trim()] : []))];
+  const usable = reportTopics(topics, directions);
+  const first = usable[0];
+  if (!platform || !isPlatformId(platform) || !directions.length || !first) return null;
+  if (first.pillar) directions.unshift(...directions.splice(directions.indexOf(first.pillar), 1));
+  return { platform, directions, firstTitle: first.title, topics: usable, positioningVersionId: report.id };
 }
 
 type Canvas = 'goal' | 'plan';
-type Source = NonNullable<ReturnType<typeof planSource>>;
+type Source = Omit<NonNullable<ReturnType<typeof planSource>>, 'topics'> & { topics?: PlanTopic[] };
 type Brand = { businessId: string; name: string; currentSourceVersionId: string | null; isArchived: boolean; drafts: { draftId: string }[] };
 
 export function currentBrand(brands: Brand[], draftId: string, version: string) {
