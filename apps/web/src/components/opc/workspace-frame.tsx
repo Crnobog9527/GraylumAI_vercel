@@ -151,7 +151,9 @@ export function WorkspaceFrame({children,right,rightOpen=true,onToggleRight,acti
  // The jury's mark on a draft row, asked with the lists above (use-sidebar-review-marks.ts).
  const reviewMarks=useSidebarReviewMarks(),reviewNote=reviewMarks.note;
  // 多模型对比 and 评审团, offered in the message box's "+" menu (gold-tools-context.ts); their dialogs stay with the frame.
- const goldTools=useRailGoldTools({navigate:href=>router.push(href),beforeOpen:()=>setMobileNav(false)});
+ const goldTools=useRailGoldTools({
+  enabled:area!=='library',navigate:href=>router.push(href),beforeOpen:()=>setMobileNav(false),
+ });
  const gold=useMemo(()=>({onCompare:goldTools.onCompare,onJury:goldTools.onJury}),[goldTools.onCompare,goldTools.onJury]);
  const historyRef=useRef<HTMLDivElement>(null);
  const sidebarActor=profile.data?.id;

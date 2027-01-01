@@ -1080,7 +1080,7 @@ async function planBrowser(
   page.setDefaultTimeout(90000);
   const path = "/app/positioning/" + f.d.draftId + "/topics";
   await page.goto(
-    process.env.V3_LOCAL_APP + "/login?redirect=" + encodeURIComponent(path),
+    process.env.V3_LOCAL_APP + "/login?method=email&redirect=" + encodeURIComponent(path),
   );
   await page.getByPlaceholder("name@example.com").fill(f.email);
   await page.getByPlaceholder("输入你的密码").fill(f.password);
@@ -2552,7 +2552,7 @@ it("OPC: U2 browser preserves later edits across unknown saves, conflict and ano
     await expect.poll(()=>received,{timeout:30000}).toBe(true);
     await body.fill('第一版提交后继续写的新内容');
     release();
-    await page.getByRole('status').filter({hasText:'已保存 v1'}).waitFor();
+    await page.getByRole('status').filter({hasText:'正在自动同步草稿…'}).waitFor();
     await page.getByText('账号已保存 v1 · 草稿').waitFor();
     expect(await body.inputValue()).toBe('第一版提交后继续写的新内容');
     await page.unroute('**/api/trpc/opc.saveContentManual*');
@@ -2567,7 +2567,7 @@ it("OPC: U2 browser preserves later edits across unknown saves, conflict and ano
     await body.fill('未知结果后继续写，不能被旧结果覆盖');
     await page.unroute('**/api/trpc/opc.saveContentManual*');
     await page.getByRole('button',{name:'恢复草稿同步',exact:true}).click();
-    await page.getByRole('status').filter({hasText:'已保存 v2'}).waitFor();
+    await page.getByRole('status').filter({hasText:'正在自动同步草稿…'}).waitFor();
     await page.getByText('账号已保存 v2 · 草稿').waitFor();
     expect(await body.inputValue()).toBe('未知结果后继续写，不能被旧结果覆盖');
     const versions=before.content as Array<{id:string;version:number}>;
@@ -2580,13 +2580,15 @@ it("OPC: U2 browser preserves later edits across unknown saves, conflict and ano
     expect(other.version).toBe(3);
 
     await context.clearCookies();
-    await page.goto(process.env.V3_LOCAL_APP+'/login?redirect='+encodeURIComponent('/app/runtime?session='+work.sessionId));
+    await page.goto(process.env.V3_LOCAL_APP+'/login?method=email&redirect='+encodeURIComponent('/app/runtime?session='+work.sessionId));
     await page.getByPlaceholder('name@example.com').fill(outsider.email);
     await page.getByPlaceholder('输入你的密码').fill(outsider.password);
+    // runtime.view hides other users' sessions as NOT_FOUND and returns to the start page.
+    const denied=page.waitForResponse(r=>r.url().includes('runtime.view')&&r.url().includes(work.sessionId));
     await page.getByRole('button',{name:'登录',exact:true}).last().click();
     await page.waitForURL(url=>url.pathname==='/app/runtime');
-    // 0beff6aa: denial is reported through the shared workspace notice.
-    await page.getByRole('alert').filter({hasText:'当前工作：'}).waitFor();
+    expect(await (await denied).text()).toContain('"NOT_FOUND"');
+    await page.waitForURL(url=>url.pathname==='/app/positioning');
     expect(await page.getByText('未知结果后继续写，不能被旧结果覆盖').count()).toBe(0);
     expect(await page.getByLabel('文章正文').count()).toBe(0);
   }finally{await browser.close();}
@@ -3837,10 +3839,10 @@ it("OPC: library finalization closes only on success and account discussion swit
   await dialog.getByRole('button',{name:/选题方向/}).filter({hasText:'改名后的选题方向'}).waitFor();
   await page.route('**/api/trpc/opc.saveContentManual*',route=>route.abort());
   await dialog.getByRole('button',{name:'确认定稿文章',exact:true}).click();
-  await dialog.getByRole('alert').filter({hasText:'还不确定有没有保存成功'}).waitFor();
+  await dialog.getByRole('alert').filter({hasText:'还不确定有没有定稿成功'}).waitFor();
   expect(await dialog.isVisible()).toBe(true);
   await page.unroute('**/api/trpc/opc.saveContentManual*');
-  await dialog.getByRole('button',{name:'恢复草稿同步',exact:true}).click();
+  await dialog.getByRole('button',{name:'恢复原定稿',exact:true}).click();
   await dialog.waitFor({state:'hidden'});
   await page.getByText('正文稿件已定稿',{exact:true}).waitFor();
   await card.getByRole('button').first().click();

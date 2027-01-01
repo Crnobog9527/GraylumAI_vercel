@@ -34,15 +34,19 @@ export function goldToolEntries(
  * with the message box (or the new-conversation page is opened), and the jury asks which report. Pressed by anyone else, the
  * tool's own paywall opens on this page. Which plan a tool needs is the server's answer, never written here.
  */
-export function useRailGoldTools({ navigate, beforeOpen }: { navigate: (href: string) => void; beforeOpen?: () => void }): {
+export function useRailGoldTools({ navigate, beforeOpen, enabled = true }: {
+  navigate: (href: string) => void; beforeOpen?: () => void; enabled?: boolean;
+}): {
   onCompare?: () => void; onJury?: () => void; dialogs: ReactNode;
 } {
+  // The library has no message box or tool entry. Do not fetch its options there.
   // The same reads, with the same options, as the pages that use the tools (ComparePicker.tsx, JuryEntry.tsx): one answer for both.
-  const compare = trpc.fusionCompare.options.useQuery(undefined, { staleTime: 60_000, ...READ_RETRY }).data as CompareOptions | undefined;
-  const jury = trpc.fusionReview.available.useQuery(undefined, { staleTime: 60_000, ...READ_RETRY }).data?.enabled === true;
-  const entitlements = trpc.user.getEntitlements.useQuery(undefined, { enabled: jury, staleTime: 60_000, ...READ_RETRY });
+  const compare = trpc.fusionCompare.options.useQuery(undefined, { enabled, staleTime: 60_000, ...READ_RETRY }).data as CompareOptions | undefined;
+  const jury = trpc.fusionReview.available.useQuery(undefined, { enabled, staleTime: 60_000, ...READ_RETRY }).data?.enabled === true;
+  const entitlements = trpc.user.getEntitlements.useQuery(undefined, { enabled: enabled && jury, staleTime: 60_000, ...READ_RETRY });
   const [dialog, setDialog] = useState<'compare' | 'jury' | 'jury-choose' | null>(null);
   // The plan's answer for the jury: until it is known the entry waits, so nobody is shown a paywall or a tool by guess.
+  if (!enabled) return { dialogs: null };
   const entry = goldToolEntries(compare, jury, entitlements.data ? entitlements.data.allowFusionReview === true : null);
   return {
     onCompare: entry.compare === 'hidden' ? undefined : () => {
