@@ -4,6 +4,17 @@
 
 export type OpcAction = 'topic' | 'draft' | 'finalize' | 'publication' | 'restore';
 
+const refusals = new Set(['OPC_VERSION_CONFLICT', 'OPC_REQUEST_CONFLICT', 'OPC_DENIED', 'OPC_LIBRARY_INVALID',
+  'OPC_CONTENT_DENIED', 'OPC_CONTENT_INVALID', 'OPC_CONTENT_SOURCE', 'OPC_CONTENT_BINDING']);
+
+// A typed refusal belongs to this mutation. A proxy status or lost response alone says nothing about a commit.
+export function workWriteRefusal(cause: unknown) {
+  if (!(cause instanceof Error)) return;
+  const data = (cause as { data?: { code?: string } }).data;
+  if (cause.message === 'OPC_BUSINESS_ARCHIVED' || data?.code === 'FORBIDDEN') return 'OPC_DENIED';
+  return refusals.has(cause.message) ? cause.message : undefined;
+}
+
 const FAILED: Record<OpcAction, string> = {
   topic: '这次没有保存成功',
   draft: '这次没有保存成功',
@@ -33,7 +44,7 @@ const UNCONFIRMED: Record<OpcAction, string> = {
 export function opcRejectedCopy(code: string, action: OpcAction, options: { kept?: boolean } = {}): string {
   const failed = FAILED[action];
   const text = (() => {
-    switch (code) {
+    switch (code === 'OPC_CONTENT_BINDING' && action === 'topic' ? 'OPC_DENIED' : code) {
       case 'OPC_VERSION_CONFLICT':
         return CONFLICT[action];
       case 'OPC_REQUEST_CONFLICT':

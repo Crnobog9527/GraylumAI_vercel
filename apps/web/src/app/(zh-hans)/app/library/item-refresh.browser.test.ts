@@ -22,7 +22,11 @@ beforeAll(async () => {
       import { useState } from 'react';
       const read=data=>({data,isSuccess:true,refetch:async()=>({data})});
       window.writes=[];
-      const write={useMutation:()=>({mutateAsync:async input=>{window.writes.push(input);return {revision:3}}})};
+      const write={useMutation:()=>({mutateAsync:async input=>{window.writes.push(input);
+        const failure=new URLSearchParams(location.search).get('failure');
+        if(failure==='FORBIDDEN')throw Object.assign(new Error('拒绝'),{data:{code:failure,httpStatus:403,path:'opc.editLibrary'}});
+        if(failure)throw new Error(failure);
+        return {revision:3}}})};
       const item={workItemId:'a',revision:1,title:'旧题',brief:'旧简报',day:'2025-02-01',sourceAvailable:true,
         contentType:'article',content:[{kind:'brief',id:'v',version:1,status:'final',body:'正文',contentAvailable:true}]};
       const id='e09b7908-9c3d-4009-a393-cdccf4f31515';
@@ -76,6 +80,67 @@ beforeAll(async () => {
   browser = await chromium.launch();
 },60000);
 afterAll(async()=>{await browser?.close();});
+
+it('explains a save started offline and sends the frozen request only on manual recovery', async () => {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(3500);
+  try {
+    await page.route('**/*', route => route.fulfill({ contentType:'text/html', body:'<div id="root"></div>' }));
+    await page.goto('https://library.test/app/library');
+    await page.addScriptTag({ content:code });
+    const click = (name:string) => page.getByRole('button',{ name, exact:true }).click();
+    await page.locator('#item-a button').first().click();
+    await click('编辑稿件');
+    await page.getByRole('button',{ name:/选题方向/ }).click();
+    const field = page.getByLabel('方向名称',{ exact:true });
+    await field.fill('离线修改');
+    await page.context().setOffline(true);
+    await page.waitForFunction(() => !navigator.onLine);
+    await click('保存选题方向');
+    await ui(page.getByRole('alert')).toContainText('还不确定有没有保存成功',{ timeout:1200 });
+    await ui(field).toHaveValue('离线修改');
+    const frozen = await page.evaluate(() => JSON.parse(localStorage.getItem('opc-library-edit:a')!));
+    expect(frozen.patch.title).toBe('离线修改');
+    await page.context().setOffline(false);
+    await page.waitForFunction(() => navigator.onLine);
+    expect(await page.evaluate('window.writes')).toEqual([]);
+    await click('恢复原保存');
+    await ui(page.getByText('选题方向已保存')).toBeVisible();
+    expect(await page.evaluate('window.writes')).toEqual([frozen]);
+    expect(await page.evaluate(() => localStorage.getItem('opc-library-edit:a'))).toBeNull();
+  } finally { await page.close(); }
+});
+
+it.each(['OPC_CONTENT_BINDING','OPC_BUSINESS_ARCHIVED','FORBIDDEN','offline'])(
+  'keeps the typed title and only freezes an uncertain save (%s)',async failure=>{
+    const page=await browser.newPage();
+    page.setDefaultTimeout(3500);
+    try {
+      await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div>'}));
+      await page.goto('https://library.test/app/library?failure='+failure);
+      await page.addScriptTag({content:code});
+      const button=(name:string)=>page.getByRole('button',{name,exact:true});
+      await page.locator('#item-a button').first().click();
+      await button('编辑稿件').click();
+      await page.getByRole('button',{name:/选题方向/}).click();
+      const field=page.getByLabel('方向名称',{exact:true});
+      await field.fill('修改后的标题');
+      await button('保存选题方向').click();
+      const uncertain=failure==='offline';
+      const alert=page.getByRole('alert');
+      await ui(alert).toContainText(uncertain?'还不确定有没有保存成功':'这次没有保存成功',{timeout:1200});
+      await ui(alert).not.toContainText('上一版内容');
+      await ui(field).toHaveValue('修改后的标题');
+      const key='opc-library-edit:a';
+      expect(await page.evaluate(k=>!!localStorage.getItem(k),key)).toBe(uncertain);
+      await ui(button(uncertain?'恢复原保存':'保存选题方向')).toBeEnabled();
+      if(!uncertain){
+        await ui(button('恢复原保存')).toHaveCount(0);
+        await field.fill('继续改');
+      }
+      expect(await page.evaluate('window.writes.length')).toBe(1);
+    }finally{await page.close();}
+  });
 
 it.each([['publication',false],['topic',false],['publication',true],['topic',true]] as const)(
   'keeps %s fields bound to their own revision on refresh (edited: %s)',async (form,dirty)=>{
