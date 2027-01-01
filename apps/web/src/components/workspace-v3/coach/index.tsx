@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 'use client';
 
+import { CoachFlow } from './flow';
 import { useMemo } from 'react';
 import { trpc } from '@/trpc/client';
 import type { CoachIO, Confirm, Identity, Target } from './model';
@@ -24,7 +25,11 @@ export function MentorStart({ actor, created }: { actor: string; created: (targe
 }
 
 
-export function MentorDraft({ identity, confirm }: { identity: Identity; confirm?: Confirm }) {
+export function MentorDraft({ identity, confirm, initial, stepIds, minimum }: {
+  identity: Identity; confirm?: Confirm; initial: string; stepIds: string[]; minimum: number;
+}) {
   const io = useCoach(confirm);
+  if (stepIds.length === 3) return <CoachFlow key={JSON.stringify(identity)} id={identity} io={io}
+    initial={initial} stepIds={stepIds} minimum={minimum} />;
   return <Interview key={JSON.stringify(identity)} id={identity} io={io} />;
 }

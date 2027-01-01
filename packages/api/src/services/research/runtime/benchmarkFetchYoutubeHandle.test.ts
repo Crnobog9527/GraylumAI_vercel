@@ -154,6 +154,19 @@ describe('a YouTube @handle link in the user\'s message', () => {
     expect(replay.sent()).toEqual([]);
   });
 
+  it('never resends an unknown channel lookup in a later authorized turn without a cache hit', async () => {
+    const first = fixture();
+    first.tikhub.mockRejectedValueOnce(new Error('response lost after dispatch'));
+    await first.run();
+    expect(first.sent()).toEqual(['channel_id:@some-name']);
+    const operations = first.turnStore.journal()!.operations;
+    expect(operations).toMatchObject([{ state: 'unknown' }]);
+    const replay = fixture({ executionId: next, prepared: preparedResearch.parse({ operations }) });
+    const result = await replay.run();
+    expect(replay.sent()).toEqual([]);
+    expect(result.items[0].fields.status).toBe('lookup_unavailable');
+  });
+
   it('a lookup the supplier refuses is not charged, and is not reported as a missing channel', async () => {
     const f = fixture({ lookup: new Response('{"detail":{"message":"bad"}}', { status: 500 }) });
     const result = await f.run();

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { trpc } from '@/trpc/client';
 import { useVerifiedRead } from '../directory-reads';
+import { GoalHandoff, handoffBinding, pendingHandoff } from '../coach/report';
 import { MentorStart, MentorDraft } from '../coach';
 import { useDelayedRefresh, useGoalReads } from '../account-reads';
 import { workspaceHistory } from '../workspace-history';
@@ -94,7 +95,7 @@ function Pilot({ actor, target, created, children }: {
   children: React.ReactNode;
 }) {
   const confirmation = trpc.opc.confirmStep.useMutation({ retry: false });
-  const access = trpc.firstLoop.coachAccess.useQuery(target, { ...fresh, gcTime: 0, refetchOnWindowFocus: false });
+  const access = trpc.firstLoop.coachAccess.useQuery(target, { ...fresh, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false });
   const delayed = useDelayedRefresh(access);
   if (access.isError && !delayed)
     return <button type="button" onClick={() => void access.refetch()}>重新核对访谈权限</button>;
@@ -106,7 +107,8 @@ function Pilot({ actor, target, created, children }: {
   if (!gate.bound || gate.bound.draftId !== target?.draftId || gate.bound.businessId !== target.businessId)
     return <p>这份访谈已不可用。</p>;
   const { businessId, draftId, projectId, sessionId, roundId } = gate.bound;
-  return <MentorDraft confirm={confirmation.mutateAsync} identity={{ actor, businessId, draftId, projectId, sessionId, roundId }} />;
+  return <MentorDraft minimum={gate.minimum} stepIds={gate.stepIds} initial={gate.stepId} confirm={confirmation.mutateAsync}
+    identity={{ actor, businessId, draftId, projectId, sessionId, roundId }} />;
 }
 
 function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof useGoalReads>, 'brands' | 'profile'> }) {
@@ -136,6 +138,16 @@ function Start({ reads, ...props }: StartProps & { reads: Pick<ReturnType<typeof
   if (list.isError && !delayList) return <p role="alert">暂时无法读取定位记录。
     <button onClick={() => void list.refetch()}>重试</button></p>;
   if (!list.isFetchedAfterMount || (key && resume?.key !== key)) return <p role="status">正在查找定位记录…</p>;
+  if (!recovery && typeof window !== 'undefined' && window.location.hostname === '127.0.0.1') {
+    const pendingReport = pendingHandoff(actor);
+    if (pendingReport) for (const brand of list.data ?? []) {
+      if (brand.isArchived || !brand.currentSourceVersionId || (businessId && businessId !== brand.businessId)) continue;
+      for (const draft of brand.drafts) {
+        const id = { ...draft, actor, businessId: brand.businessId };
+        if (pendingReport === handoffBinding(id)) return <GoalHandoff id={id} />;
+      }
+    }
+  }
   const businesses = list.data?.filter(b => !b.isArchived && (businessId ? b.businessId === businessId : !b.currentSourceVersionId)) ?? [];
   const choices = businesses.flatMap(brand => brand.drafts.map((draft, i) => ({
     ...draft, businessId: brand.businessId, name: brand.name + (brand.drafts.length > 1 ? ' · 定位 ' + (i + 1) : ''),

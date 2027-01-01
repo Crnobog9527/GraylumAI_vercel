@@ -150,6 +150,7 @@ export const openCards = (cards: readonly SessionCard[]) => cards.filter(item =>
 
 /** A `research.benchmarks` row (0282 `research_user_benchmarks`): host-computed numbers with their evidence refs. */
 export interface StoredBenchmark {
+  postsAnalyzed?: number;
   displayName?: string;
   platform: string; account: string; followers: number | null; medianViews: number | null; engagementRate: number | null;
   postsPerWeek: number | null; lastPublishedAt: string | null; category: BenchmarkRow["category"]; qualified: boolean;
@@ -173,6 +174,7 @@ export function toBenchmarkRows(items: readonly StoredBenchmark[]): { rows: Benc
     return {
     ...(item.displayName ? { displayName: item.displayName } : {}),
     platform: item.platform as BenchmarkRow["platform"], account: item.account, category: item.category, qualified: item.qualified,
+    ...(Number.isSafeInteger(item.postsAnalyzed) && item.postsAnalyzed! >= 0 ? { postsAnalyzed: item.postsAnalyzed } : {}),
     topicRelevance: item.topicRelevance ?? null,
     metrics: { followers: metric(item.followers, "followers"), medianViews: metric(item.medianViews, "medianViews"),
       engagementRate: metric(item.engagementRate, "engagementRate"), postsPerWeek: metric(item.postsPerWeek, "postsPerWeek"),

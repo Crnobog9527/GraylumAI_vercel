@@ -43,3 +43,12 @@
 .refreshButton:disabled{color:#6b6b6b;cursor:not-allowed}
 .refreshError{color:#9a3b2e;font-size:12px;font-weight:400}
 @media(max-width:480px){.refreshButton{height:32px;padding:0 12px}}
+
+.ref a { display: inline-block; white-space: nowrap; text-decoration: underline; padding: 3px; }
+@media(max-width:640px){
+  .table td:has(.ref a) { align-items: baseline; gap: 6px; }
+  .table td:has(.ref a)::before { flex-shrink: 0; }
+  .table .ref:has(a) { display:flex; flex-wrap:wrap; top:0; margin:0; font-size:12px; line-height:18px; }
+  .ref a { min-width:24px; text-align:center; }
+}
+.sources li:target, .sources li:focus { background: var(--bg-subtle, #fff2cc); outline: 1px solid currentColor; scroll-margin-block: 20vh; }
