@@ -115,7 +115,7 @@ AS $function$
    ELSE growth_simulated_platforms(r.steps) END
  FROM opc_businesses o JOIN artifact_versions v ON v.id=o.current_source_version_id
  JOIN artifact_rounds r ON r.id=v.round_id AND r.project_id=v.project_id
- JOIN opc_drafts d ON d.project_id=v.project_id AND d.round_id=r.id AND d.actor_id=a
+ JOIN opc_drafts d ON d.project_id=v.project_id AND d.actor_id=a
  JOIN opc_draft_businesses m ON m.draft_id=d.draft_id AND m.business_id=o.id
  LEFT JOIN artifact_requests ar ON ar.project_id=v.project_id AND ar.round_id=r.id AND ar.action='publish'
   AND ar.response->>'versionId'=v.id::text
@@ -176,7 +176,7 @@ CREATE OR REPLACE FUNCTION public.growth_save_slots(a uuid, p jsonb)
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 DECLARE b uuid:=(p->>'businessId')::uuid; ids uuid[]; done jsonb; s growth_stages; sl growth_plan_slots;
- x jsonb; f jsonb; op text; platforms_new text[]; selected text[];
+ x jsonb; f jsonb; op text; platforms_new text[]; selected text[]; required_platforms text[];
 BEGIN
  IF NOT EXISTS(SELECT FROM opc_businesses WHERE actor_id=a AND id=b AND erased_at IS NULL)
   THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
@@ -201,15 +201,19 @@ BEGIN
  IF s.plan_revision IS DISTINCT FROM (p->>'expectedPlanRevision')::int THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
  IF (clock_timestamp() AT TIME ZONE s.time_zone)::date>=s.starts_on+28 THEN PERFORM growth_refuse('GROWTH_STAGE_ENDED'); END IF;
  IF s.number=1 AND s.plan_revision=0 THEN
-  SELECT ARRAY(SELECT unnest(f.platforms) ORDER BY 1) INTO selected FROM growth_first_platforms(a,b) f;
-  IF selected IS NOT NULL AND selected IS DISTINCT FROM ARRAY(
+  -- The report stays authoritative even while the draft points to a newer, unpublished round.
+  SELECT f.platforms INTO required_platforms FROM growth_first_platforms(a,b) f;
+  IF required_platforms IS NOT NULL THEN
+   -- A user may have added another platform and goal after accepting the initial goals.
+   selected:=ARRAY(
    SELECT g.platform FROM (SELECT DISTINCT ON (platform) * FROM growth_goals
     WHERE stage_id=s.id AND actor_id=a AND business_id=b ORDER BY platform,version DESC) g
    JOIN opc_businesses o ON o.id=g.business_id AND o.current_source_version_id=g.positioning_version_id
    LEFT JOIN growth_strategy_bindings l ON l.id=g.binding_id AND l.platform=g.platform
    WHERE 0<ANY(g.weeks) AND (o.strategy_version IS NULL OR growth_position_valid(a,b,l.account_project_id,l.id))
-   ORDER BY g.platform)
-  THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
+   ORDER BY g.platform);
+   IF NOT required_platforms <@ selected THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
+  END IF;
  END IF;
  -- growth_plan_lock already holds the work and positioning locks for the whole batch.
  -- Validate all managed works once. Keep the per-item lock, trial and reminder checks below.
@@ -364,4 +368,121 @@ BEGIN
   JOIN artifact_rounds r ON r.id=v.round_id
  ),'[]'::jsonb))) FROM jsonb_array_elements(projection_result->'accounts') account),'[]'::jsonb));
  RETURN projection_result;
+END $function$;
+
+CREATE OR REPLACE FUNCTION public.growth_derive_position(a uuid, b uuid, c uuid, v uuid, patch jsonb, req uuid, preview text)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE ac opc_accounts; p artifact_projects; d opc_drafts; src artifact_versions; r artifact_rounds;
+ pid uuid; rid uuid:=gen_random_uuid(); ticket uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid();
+ edit jsonb; states jsonb; st jsonb; new_scope jsonb; evidence jsonb; k text; step jsonb;
+ did uuid; kind text; pass int; result jsonb; ids jsonb; ctx jsonb; previous uuid; own boolean; publication jsonb; selection jsonb;
+BEGIN
+ IF NOT growth_position_source(a,b,v) THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
+ SELECT * INTO src FROM artifact_versions WHERE id=v;
+ SELECT * INTO p FROM artifact_projects WHERE id=src.project_id AND actor_id=a;
+ SELECT * INTO d FROM opc_drafts WHERE project_id=p.id AND actor_id=a;
+ SELECT * INTO r FROM artifact_rounds WHERE id=src.round_id AND state='published';
+ own:=EXISTS(SELECT FROM opc_account_strategy_drafts q WHERE q.draft_id=d.draft_id AND q.ownership<>'delivery')
+  OR EXISTS(SELECT FROM artifact_requests h WHERE h.project_id=p.id AND h.action='opc_account_inherit');
+ IF (own AND c IS NULL)
+  OR (r.workflow->>'id'='sim-blank-seven' AND
+    (current_setting('graylum.simulation_actor',true) IS DISTINCT FROM a::text OR NOT growth_simulation_scope(a,r.id)))
+  OR src.report_hash IS DISTINCT FROM artifact_hash(src.report)
+ THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
+ PERFORM artifact_validate_workflow(r.workflow,read_skill_package(a,p.module_id,p.skill_id,r.revision_id,r.package_hash,NULL));
+ edit:=growth_project_position(v,patch);states:=edit->'steps';
+ IF c IS NOT NULL THEN
+  kind:='adapt';
+  SELECT * INTO ac FROM opc_accounts WHERE actor_id=a AND business_id=b AND project_id=c AND erased_at IS NULL FOR UPDATE;
+  IF ac.project_id IS NULL OR (NOT own AND v IS DISTINCT FROM (SELECT current_source_version_id FROM opc_businesses WHERE id=b))
+   OR EXISTS(SELECT FROM opc_account_strategy_drafts q JOIN opc_drafts dd USING(draft_id) JOIN artifact_rounds rr ON rr.id=dd.round_id
+    WHERE q.account_project_id=c AND rr.erased_at IS NULL AND (q.ownership='unresolved' OR q.current AND rr.state='draft'))
+  THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+ END IF;
+ IF c IS NOT NULL AND NOT own THEN
+  pid:=gen_random_uuid();
+  new_scope:=runtime_start(a,gen_random_uuid(),jsonb_build_object('scope',jsonb_build_object('kind','positioning_draft')));
+  did:=(new_scope#>>'{scope,draftId}')::uuid;
+  INSERT INTO artifact_projects(id,actor_id,module_id,skill_id,work_kind) VALUES(pid,a,p.module_id,p.skill_id,'positioning');
+  INSERT INTO opc_drafts VALUES(did,a,pid,rid,(new_scope->>'sessionId')::uuid,gen_random_uuid(),d.registration,'mentor');
+  INSERT INTO opc_draft_businesses VALUES(did,b);
+  UPDATE opc_account_strategy_drafts SET current=false WHERE actor_id=a AND account_project_id=c AND current AND ownership='revision';
+  INSERT INTO opc_account_strategy_drafts(account_project_id,draft_id,actor_id,root_source_version_id,base_source_version_id,
+   base_account_revision,ownership,adaptation_basis_version_id) VALUES(c,did,a,v,ac.source_version_id,ac.revision,'revision',v);
+  evidence:=jsonb_build_object('sourceVersionId',v,'sourceRoundId',r.id);
+  INSERT INTO artifact_evidence(id,project_id,kind,payload,content_hash) VALUES(ev,pid,'revision',evidence,artifact_hash(evidence));
+  INSERT INTO artifact_evidence_restrictions(evidence_id) VALUES(ev);
+ ELSE
+  -- Further independent edits are new rounds of the same account project.
+  -- Keep the original cross-project evidence. Never point its root at the preceding edit.
+  kind:='restore';pid:=p.id;did:=d.draft_id;previous:=d.round_id;
+  IF own THEN
+   IF growth_revision_root(a,b,c,ac.source_version_id) IS NULL OR NOT EXISTS(
+    SELECT FROM opc_account_strategy_drafts q WHERE q.actor_id=a AND q.account_project_id=c
+     AND q.current AND q.ownership='revision' AND q.draft_id=did AND q.base_source_version_id=ac.source_version_id
+     AND q.base_account_revision<=ac.revision) OR (v<>ac.source_version_id AND NOT EXISTS(
+      SELECT FROM growth_strategy_bindings cur JOIN growth_strategy_bindings prior ON prior.id=cur.previous_id
+      WHERE cur.actor_id=a AND cur.business_id=b AND cur.account_project_id=c AND cur.current AND cur.draft_id=did
+       AND prior.actor_id=a AND prior.business_id=b AND prior.account_project_id=c AND prior.draft_id=did
+       AND prior.effective_version_id=v AND patch='{}'))
+    THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+   -- Legacy topic handoff advanced the locked account without changing its source.
+   -- Align only its verified current revision before publishing another round.
+   UPDATE opc_account_strategy_drafts q SET base_account_revision=ac.revision
+    WHERE q.actor_id=a AND q.account_project_id=c AND q.current AND q.ownership='revision'
+     AND q.draft_id=did AND q.base_source_version_id=ac.source_version_id AND q.base_account_revision<ac.revision;
+  END IF;
+  IF NOT EXISTS(SELECT FROM artifact_rounds WHERE id=previous AND state='published') THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
+  UPDATE opc_drafts SET round_id=rid WHERE draft_id=did;
+ END IF;
+ FOR k,st IN SELECT * FROM jsonb_each(states) LOOP
+  ids:=CASE WHEN previous IS NOT NULL THEN (SELECT coalesce(jsonb_agg(DISTINCT x),'[]') FROM jsonb_array_elements(
+    coalesce(st->'evidenceIds','[]')||src.evidence_ids) x) ELSE jsonb_build_array(ev) END;
+  states:=jsonb_set(states,ARRAY[k],st||jsonb_build_object('valid',false,'confirmationId',NULL,'version',1,'reviewVersion',1,
+   'evidenceIds',ids,'provenanceIds',ids));
+ END LOOP;
+ INSERT INTO artifact_rounds(id,project_id,revision_id,package_hash,workflow,workflow_hash,template_hash,steps)
+  VALUES(rid,pid,r.revision_id,r.package_hash,r.workflow,r.workflow_hash,r.template_hash,states);
+ IF previous IS NULL THEN
+  INSERT INTO artifact_requests VALUES(pid,gen_random_uuid(),rid,'opc_account_inherit',evidence,jsonb_build_object('evidenceId',ev));
+ ELSE
+  INSERT INTO artifact_requests VALUES(pid,rid,rid,'opc_revision',jsonb_build_object('fromRoundId',previous),jsonb_build_object('roundId',rid));
+ END IF;
+ FOR pass IN 1..jsonb_array_length(r.workflow->'steps') LOOP
+  FOR step IN SELECT * FROM jsonb_array_elements(r.workflow->'steps') LOOP
+   k:=step->>'id';
+   IF (states->k->>'valid')::boolean OR EXISTS(SELECT FROM jsonb_array_elements_text(step->'dependsOn') dep
+    WHERE NOT (states->dep->>'valid')::boolean) THEN CONTINUE; END IF;
+   PERFORM artifact_transition_before_account_strategy(a,p.module_id,p.skill_id,'confirm',pid,rid,gen_random_uuid(),
+    jsonb_build_object('stepId',k,'expectedVersion',1,'expectedReviewVersion',1));
+   SELECT steps INTO states FROM artifact_rounds WHERE id=rid;
+  END LOOP;
+  EXIT WHEN NOT EXISTS(SELECT FROM jsonb_each(states) s WHERE NOT (s.value->>'valid')::boolean);
+ END LOOP;
+ ctx:=jsonb_build_object('actorId',a,'businessId',b,'accountProjectId',c,'accountRevision',ac.revision,'sourceVersionId',v,
+  'sourceHash',src.report_hash,'workflowHash',r.workflow_hash,'stepsHash',artifact_hash(states),'reportHash',artifact_hash(edit->'report'),
+  'kind',kind,'tx',pg_current_xact_id()::text,'requestId',req,'preview',preview,'scopeHash',artifact_hash(patch));
+ INSERT INTO artifact_requests VALUES(pid,ticket,rid,'position_derive',ctx,'{}');
+ PERFORM set_config('graylum.position_ticket',jsonb_build_object('ticket',ticket,'report',edit->'report')::text,true);
+ PERFORM set_config('graylum.position_round',rid::text,true);
+ publication:=jsonb_build_object('positionTicket',ticket);
+ IF c IS NULL AND r.workflow->>'id'='sim-blank-seven' THEN
+  -- Restore from the chosen source, which need not be the most recent round.
+  -- Preserve an unmarked legacy answer unless the platform field itself changed.
+  IF states#>>'{step-1,information,platform,value}' IS DISTINCT FROM r.steps#>>'{step-1,information,platform,value}' THEN
+   selection:=to_jsonb(growth_simulated_platforms(states));
+  ELSE
+   SELECT ar.payload->'simulationPlatforms' INTO selection FROM artifact_requests ar
+    WHERE ar.project_id=src.project_id AND ar.round_id=src.round_id AND ar.action='publish'
+     AND ar.response->>'versionId'=src.id::text;
+  END IF;
+  IF selection IS NOT NULL THEN publication:=publication||jsonb_build_object('simulationPlatforms',selection); END IF;
+ END IF;
+ result:=artifact_transition(a,p.module_id,p.skill_id,'publish',pid,rid,gen_random_uuid(),publication);
+ PERFORM set_config('graylum.position_round','',true);
+ PERFORM set_config('graylum.position_ticket','',true);
+ RETURN (result->>'versionId')::uuid;
 END $function$;

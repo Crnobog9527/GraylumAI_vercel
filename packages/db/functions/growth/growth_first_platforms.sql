@@ -14,7 +14,7 @@ AS $function$
    ELSE growth_simulated_platforms(r.steps) END
  FROM opc_businesses o JOIN artifact_versions v ON v.id=o.current_source_version_id
  JOIN artifact_rounds r ON r.id=v.round_id AND r.project_id=v.project_id
- JOIN opc_drafts d ON d.project_id=v.project_id AND d.round_id=r.id AND d.actor_id=a
+ JOIN opc_drafts d ON d.project_id=v.project_id AND d.actor_id=a
  JOIN opc_draft_businesses m ON m.draft_id=d.draft_id AND m.business_id=o.id
  LEFT JOIN artifact_requests ar ON ar.project_id=v.project_id AND ar.round_id=r.id AND ar.action='publish'
   AND ar.response->>'versionId'=v.id::text

@@ -33,6 +33,10 @@ const client = `
     state,simulated:false,publishedAt:i?null:asOf}));
   let data = {businessId,today:params.has('ended')?'2027-01-22':today,asOf,stage,goals,slots,publications,
     connections:[],daysFrom:stage.startsOn,days:[],tries:[trial(3)],lessons:[],waiting:[],undated:[]};
+  if(params.get('mode')==='partialFirstPlan') {
+    data.stage.planRevision=0;
+    data.slots=[];data.tries=[];data.publications=[];
+  }
   let businesses = [{businessId,drafts:[{draftId:'draft'}],currentSourceVersionId:params.has('old')?id(91):version}];
   let level = params.has('free')?'free':'gold';
   const readers = new Set();
@@ -484,3 +488,15 @@ it('retains the edit through repeated Escape, held Escape and forced native dism
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);
+
+it('keeps manual add unavailable before the shared first plan is confirmed', async () => {
+  const { page, close, errors } = await openTab(browser, html, { width: 1440 });
+  try {
+    await page.goto(ORIGIN + '/app/workspace?mode=partialFirstPlan');
+    await ui(page.locator('body')).toContainText('目标已经确认。再看看第一条选题和每周的安排。',{timeout:1000});
+    await ui(button(page, '看整个月')).toHaveCount(0);
+    await ui(button(page, '加题')).toHaveCount(0);
+    expect(await requests(page)).toHaveLength(0);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+});

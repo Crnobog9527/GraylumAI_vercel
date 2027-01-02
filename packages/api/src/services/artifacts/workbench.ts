@@ -284,6 +284,8 @@ export function workbenchService(
             },
           )
           .abortSignal(AbortSignal.timeout(10000));
+        if (enroll && result.error?.message === "REPORT_MEMBERSHIP_REQUIRED")
+          throw new Error("REPORT_MEMBERSHIP_REQUIRED");
         if (result.error)
           throw new Error(
             result.error.code === "42501"

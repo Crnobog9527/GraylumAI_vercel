@@ -268,6 +268,8 @@ function PlanEditor({ dirty, selection, facts, allowed, back, running, busy, set
           if (unresolved.get(businessId)?.request.requestId === request.requestId) unresolved.delete(businessId);
           const result = await read().catch(() => null);
           if (result?.businessId === businessId) show(result);
+          if (e.message === 'GROWTH_POSITIONING_REQUIRED' && stage?.number === 1 && !stage.planRevision)
+            return back('本次调整未保存。请先核对各平台目标并确认首月计划，再单独加题。', keep);
           return back('本次调整未保存，请核对最新计划和会员资格后再试。', keep);
         }
       }

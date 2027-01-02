@@ -10,7 +10,7 @@ AS $function$
 DECLARE ac opc_accounts; p artifact_projects; d opc_drafts; src artifact_versions; r artifact_rounds;
  pid uuid; rid uuid:=gen_random_uuid(); ticket uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid();
  edit jsonb; states jsonb; st jsonb; new_scope jsonb; evidence jsonb; k text; step jsonb;
- did uuid; kind text; pass int; result jsonb; ids jsonb; ctx jsonb; previous uuid; own boolean;
+ did uuid; kind text; pass int; result jsonb; ids jsonb; ctx jsonb; previous uuid; own boolean; publication jsonb; selection jsonb;
 BEGIN
  IF NOT growth_position_source(a,b,v) THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
  SELECT * INTO src FROM artifact_versions WHERE id=v;
@@ -100,7 +100,20 @@ BEGIN
  INSERT INTO artifact_requests VALUES(pid,ticket,rid,'position_derive',ctx,'{}');
  PERFORM set_config('graylum.position_ticket',jsonb_build_object('ticket',ticket,'report',edit->'report')::text,true);
  PERFORM set_config('graylum.position_round',rid::text,true);
- result:=artifact_transition(a,p.module_id,p.skill_id,'publish',pid,rid,gen_random_uuid(),jsonb_build_object('positionTicket',ticket));
+ publication:=jsonb_build_object('positionTicket',ticket);
+ IF c IS NULL AND r.workflow->>'id'='sim-blank-seven' THEN
+  -- Restore from the chosen source, which need not be the most recent round.
+  -- Preserve an unmarked legacy answer unless the platform field itself changed.
+  IF states#>>'{step-1,information,platform,value}' IS DISTINCT FROM r.steps#>>'{step-1,information,platform,value}' THEN
+   selection:=to_jsonb(growth_simulated_platforms(states));
+  ELSE
+   SELECT ar.payload->'simulationPlatforms' INTO selection FROM artifact_requests ar
+    WHERE ar.project_id=src.project_id AND ar.round_id=src.round_id AND ar.action='publish'
+     AND ar.response->>'versionId'=src.id::text;
+  END IF;
+  IF selection IS NOT NULL THEN publication:=publication||jsonb_build_object('simulationPlatforms',selection); END IF;
+ END IF;
+ result:=artifact_transition(a,p.module_id,p.skill_id,'publish',pid,rid,gen_random_uuid(),publication);
  PERFORM set_config('graylum.position_round','',true);
  PERFORM set_config('graylum.position_ticket','',true);
  RETURN (result->>'versionId')::uuid;

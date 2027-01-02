@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved.
+import { firstPlanRevisions } from './first-plan-revisions.mjs';
 import { firstPlatforms } from './first-platforms.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -62,8 +63,9 @@ export async function simulation(c) {
       enabled=>set('workspace_platform_intake',{...listed,enabled}),data=>growthSummary.parse(data),
       data=>workspaceV3Summary(workspaceV3Rows.parse(data)));
     const newer=await makeDraft('YouTube、X');
-    await call('growth_publish_first_position',moduleId,skillId,newer.projectId,newer.roundId,randomUUID(),newer.expected);
+    const published=await call('growth_publish_first_position',moduleId,skillId,newer.projectId,newer.roundId,randomUUID(),newer.expected);
     assert.deepEqual((await call('opc_query',newer.draftId)).simulationPlatforms,['youtube','x']);
+    await firstPlanRevisions(c,actor,newer,published.versionId,makeDraft);
     const old=await makeDraft('YouTube、X');
     await repairAccount(c,tab,actor,old,enabled=>set('workspace_v3',{...listed,enabled}),attachAccountKey('youtube',old.draftId));
   } finally {await tab.end();}

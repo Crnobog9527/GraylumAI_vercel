@@ -94,6 +94,7 @@ const client = `
   trpc.workbench={execute:{useMutation:()=>({mutateAsync: async input => {
     writes.push(input);
     if (opts.has('hold')) await new Promise(resolve => { window.finishPublish = resolve; });
+    if (opts.has('expiredAtPublish')) throw Error('REPORT_MEMBERSHIP_REQUIRED');
     if (opts.has('retry') && writes.length === 1) throw new Error('unknown');
     sessionStorage.submitted = JSON.stringify(writes);
     draft = {...draft,simulationPlatforms:selection(),snapshot:{...draft.snapshot,state:'published'},report:{available:true,id:'version'}};
@@ -655,6 +656,20 @@ it('uses both platforms for a new YouTube-first selection', async () => {
     await button('确定定稿').click();
     await ui(page.getByLabel('YouTube 四周播放目标')).toBeVisible();
     await ui(page.getByLabel('X 四周展示目标')).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('distinguishes membership refusal during publish from an unknown response', async () => {
+  const { page, close, errors } = await load('expiredAtPublish');
+  try {
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await button('预览定位').click();
+    await nextToReport(page);
+    await button('确认定稿').click();
+    await button('确定定稿').click();
+    await ui(page.getByRole('dialog')).toContainText('本次未定稿。请核对会员资格后再试。');
+    await ui(button('确认目标，预览计划')).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);

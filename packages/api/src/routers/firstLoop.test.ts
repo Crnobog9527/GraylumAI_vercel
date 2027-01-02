@@ -90,11 +90,15 @@ it('re-checks the resolved simulation at finalization, including a retry after r
   for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
   const publish = vi.fn();
   const enroll = vi.fn();
+  let expired = false;
   const workflow = { ...makeWorkflow(3), id: 'sim-blank-seven' };
   const client = {
     rpc(name: string) {
       if (name === 'artifact_publish_current') publish();
-      if (name === 'growth_publish_first_position') enroll();
+      if (name === 'growth_publish_first_position') {
+        enroll();
+        if (expired) return { abortSignal: async () => ({ error: { code: 'P0001', message: 'REPORT_MEMBERSHIP_REQUIRED' } }) };
+      }
       return { abortSignal: async () => ({ data: { moduleId: id, skillId: id, revisionId: id, account: null, workflow } }) };
     },
     from() { return { select: () => ({ eq: () => ({ maybeSingle: setting, eq: () => ({ single: async () => ({ data: { id } }) }) }) }) }; },
@@ -134,10 +138,12 @@ it('re-checks the resolved simulation at finalization, including a retry after r
   await save();
   expect(enroll).toHaveBeenCalledOnce();
   expect(publish).toHaveBeenCalledTimes(2);
+  expired = true;
+  await expect(save()).rejects.toThrow('REPORT_MEMBERSHIP_REQUIRED');
   workflow.id = 'real-positioning';
   await save();
   expect(publish).toHaveBeenCalledTimes(3);
-  expect(enroll).toHaveBeenCalledOnce();
+  expect(enroll).toHaveBeenCalledTimes(2);
 });
 
 it('only permits a new manual brand with the reserved registration', async () => {

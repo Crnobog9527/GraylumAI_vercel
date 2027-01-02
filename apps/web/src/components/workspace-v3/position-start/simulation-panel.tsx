@@ -83,8 +83,12 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
       sent = true;
       await write.mutateAsync({ ...review.command, requestId: attempt.requestId });
       if (isCurrent(attempt)) open(destination);
-    } catch {
+    } catch (error) {
       if (!isCurrent(attempt)) return;
+      if (sent && error instanceof Error && error.message === 'REPORT_MEMBERSHIP_REQUIRED') {
+        notify('本次未定稿。请核对会员资格后再试。');
+        return;
+      }
       if (sent) open(destination, false);
       notify('暂时没确认到结果。再点一次「确定定稿」，不会重复。');
       requestAnimationFrame(() => submit.current?.focus());
