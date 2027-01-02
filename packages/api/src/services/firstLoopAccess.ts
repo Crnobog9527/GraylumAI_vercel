@@ -80,11 +80,14 @@ export function simulationAccountHost(env: Record<string, string | undefined> = 
 // Enrollment additionally requires the separate intake list.
 export const platformAccess = positionsOn;
 
-export async function intakeAllowed(admin: SupabaseClient, actor: string) {
+export async function intakeAllowed(admin: SupabaseClient, actor: string, requireRead = false) {
   try {
     const { data, error } = await readSettingRow(admin, 'workspace_platform_intake');
-    return !error && workspaceV3Allows(data?.value, actor);
+    if (error) throw error;
+    return workspaceV3Allows(data?.value, actor);
   } catch {
+    // Publication must not silently use the legacy path after a transient lookup error.
+    if (requireRead) throw new Error('ARTIFACT_DENIED');
     return false;
   }
 }

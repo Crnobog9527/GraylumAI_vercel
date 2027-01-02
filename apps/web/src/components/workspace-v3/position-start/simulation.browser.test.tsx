@@ -38,8 +38,16 @@ const client = `
   const writes = window.writes = JSON.parse(sessionStorage.submitted || '[]');
   const destination = opts.has('recover') ? 'created' : 'brand';
   const published = {businessId:destination,name:'陶艺账号',drafts:[ids],currentSourceVersionId:'version'};
+  const selection = () => {
+    const raw = (info['step-1'].values.platform?.value || '').trim().toLowerCase();
+    const chosen = raw.split(/[、,，·]/).map(name => name.trim());
+    return chosen.every(id => ['instagram','tiktok','youtube','x'].includes(id)) ? chosen
+      : /^youtube(?![a-z0-9])/.test(raw) ? ['youtube'] : [];
+  };
   const summary = () => ({...window.testSummary, brands:[...window.testSummary.brands,
-    {id:destination, name:'陶艺账号', platforms:[], works:[], asOf:'2026-12-27'}]});
+    {id:destination, name:'陶艺账号', platforms:selection().map(platform => ({
+      platform, name:platform+'-12345678', handle:null, fans:null, weekNewFans:null, readOn:null
+    })), works:[], asOf:'2026-12-27'}]});
   const landing = {
     user:{getUserProfile:{getData:()=>({id:'u1'})}},
     client:{workspaceV3:{summary:{query:async () => {
@@ -86,9 +94,10 @@ const client = `
   trpc.workbench={execute:{useMutation:()=>({mutateAsync: async input => {
     writes.push(input);
     if (opts.has('hold')) await new Promise(resolve => { window.finishPublish = resolve; });
+    if (opts.has('expiredAtPublish')) throw Error('REPORT_MEMBERSHIP_REQUIRED');
     if (opts.has('retry') && writes.length === 1) throw new Error('unknown');
     sessionStorage.submitted = JSON.stringify(writes);
-    draft = {...draft,snapshot:{...draft.snapshot,state:'published'},report:{available:true,id:'version'}};
+    draft = {...draft,simulationPlatforms:selection(),snapshot:{...draft.snapshot,state:'published'},report:{available:true,id:'version'}};
     return {accepted:true};
   }})}};
   if (opts.has('recover') || ['original', 'created'].includes(opts.get('business'))) {
@@ -460,19 +469,19 @@ it('never offers the regular template during a simulation permission retry', asy
   } finally { await close(); }
 }, 15000);
 
-it.each(['TikTok', 'YouTubeKids', 'YouTube2', '主平台 YouTube', '油管'])(
+it.each(['TikTokAds', 'YouTubeKids', 'YouTube2', '主平台 YouTube', '油管'])(
   'keeps %s editable before publishing and accepts a corrected YouTube entry', async platform => {
   const { page, close, errors } = await load('platformText=' + encodeURIComponent(platform));
   try {
     const button = (name: string) => page.getByRole('button', { name, exact: true });
-    await ui(page.getByRole('alert')).toContainText('模拟只安排 YouTube，请先修改「平台」这一项');
+    await ui(page.getByRole('alert')).toContainText('请从 Instagram、TikTok、YouTube 和 X 中重新选择平台');
     await ui(button('预览定位')).toBeDisabled();
     await ui(button('确认定稿')).toHaveCount(0);
     await button('修改平台').click();
     const field = button('平台');
     await ui(field).toContainText(platform);
-    await ui(button('YouTube')).toBeFocused();
-    await page.keyboard.press('Enter');
+    await ui(button('Instagram')).toBeFocused();
+    await button('YouTube').press('Enter');
     await ui(field).toContainText(platform);
     await button('就这些').click();
     await ui(field).toContainText('YouTube');
@@ -530,21 +539,23 @@ it('selects a single platform with the keyboard and saves through the existing v
     const coach = page.getByLabel('定位教练');
     await ui(page.getByRole('textbox', { name: '平台', exact: true })).toHaveCount(0);
     await button('平台').press('Enter');
-    await ui(button('YouTube')).toBeFocused();
-    await ui(coach).toContainText('打算先在哪个平台做？');
-    await ui(coach).not.toContainText('可以多选');
+    await ui(button('Instagram')).toBeFocused();
+    await ui(coach).toContainText('打算先在哪些平台做？');
+    await ui(coach).toContainText('可以多选');
     await ui(coach.getByLabel('回答教练')).toHaveCount(0);
     const choices = coach.getByRole('group');
     await ui(choices.getByRole('button')).toHaveText(['Instagram', 'TikTok', 'YouTube', 'X']);
     for (const name of ['Instagram', 'TikTok', 'X']) {
-      await ui(button(name)).toBeDisabled();
-      await ui(button(name)).toHaveAccessibleDescription('现在先开放 YouTube，其他平台以后开放');
+      await ui(button(name)).toBeEnabled();
+      await ui(button(name)).toHaveAttribute('aria-pressed', 'false');
     }
     await ui(button('就这些')).toBeDisabled();
-    await page.keyboard.press('Space');
+    await button('YouTube').press('Space');
     await ui(button('YouTube')).toHaveAttribute('aria-pressed', 'true');
     await ui(button('平台')).not.toContainText('YouTube');
     await ui(button('保存这一步')).toHaveCount(0);
+    await page.keyboard.press('Tab');
+    await ui(button('X')).toBeFocused();
     await page.keyboard.press('Tab');
     await ui(button('就这些')).toBeFocused();
     await page.keyboard.press('Enter');
@@ -569,8 +580,8 @@ it('keeps the selected style on hover and moves to the next blank after acceptin
   try {
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     await button('TikTok').hover();
-    await ui(button('TikTok')).toHaveCSS('background-color', 'rgb(237, 237, 237)');
-    await ui(page.getByText('现在先开放 YouTube，其他平台以后开放')).toHaveCSS('font-size', '12px');
+    await ui(button('TikTok')).toHaveCSS('border-top-color', 'rgb(141, 136, 128)');
+    await ui(button('TikTok')).toBeEnabled();
     await button('YouTube').click();
     await ui(button('YouTube')).toHaveCSS('border-top-color', 'rgb(199, 163, 87)');
     await ui(button('YouTube')).toHaveCSS('background-color', 'rgb(255, 242, 205)');
@@ -584,7 +595,7 @@ it('keeps the selected style on hover and moves to the next blank after acceptin
   } finally { await close(); }
 }, 15000);
 
-it.each(['TikTok', 'YouTube，主要发教程'])('preserves imported %s until an explicit correction and checks eligibility', async platform => {
+it.each(['TikTok', 'YouTube，主要发教程', '其他平台'])('preserves imported %s until an explicit correction and checks eligibility', async platform => {
   const { page, close, errors } = await load('blank');
   try {
     const button = (name: string) => page.getByRole('button', { name, exact: true });
@@ -595,16 +606,70 @@ it.each(['TikTok', 'YouTube，主要发教程'])('preserves imported %s until an
     await button('确认这一步').click();
     await ui(page.getByText('这一步已确认。')).toBeVisible();
     await ui(button('平台')).toContainText(platform);
-    if (platform === 'TikTok') {
+    if (platform === '其他平台') {
       await ui(button('预览定位')).toBeDisabled();
       await button('修改平台').click();
-      await ui(button('YouTube')).toBeFocused();
+      await ui(button('Instagram')).toBeFocused();
     } else {
       await ui(button('预览定位')).toBeEnabled();
       await button('平台').click();
-      await ui(button('YouTube')).toBeFocused();
+      await ui(button('Instagram')).toBeFocused();
     }
     expect(await writes(page)).toHaveLength(1);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('keeps the selected order through review and opens both goals without a separate enable step', async () => {
+  const { page, close, errors } = await load('blank');
+  try {
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await button('平台').click();
+    await button('X').click();
+    await button('X').click();
+    await ui(button('就这些')).toBeDisabled();
+    for (const name of ['Instagram', 'TikTok', 'X', 'TikTok']) await button(name).click();
+    await ui(button('平台')).not.toContainText('Instagram');
+    await button('就这些').click();
+    await ui(button('平台')).toContainText('Instagram、X');
+    await button('确认这一步').click();
+    await button('预览定位').click();
+    await nextToReport(page);
+    await button('确认定稿').click();
+    await ui(page.getByRole('dialog')).toContainText('第一个月先按 Instagram、X 安排');
+    await button('确定定稿').click();
+    await ui(page.getByLabel('Instagram 四周播放目标')).toHaveValue('6000');
+    await ui(page.getByLabel('X 四周展示目标')).toHaveValue('1800');
+    await ui(button('核对平台定位')).toHaveCount(0);
+    expect(await writes(page)).toMatchObject([{values:{platform:{value:'Instagram、X'}}},{action:'publish'}]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('uses both platforms for a new YouTube-first selection', async () => {
+  const { page, close, errors } = await load('platformText=' + encodeURIComponent('YouTube、X'));
+  try {
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await button('预览定位').click();
+    await nextToReport(page);
+    await button('确认定稿').click();
+    await button('确定定稿').click();
+    await ui(page.getByLabel('YouTube 四周播放目标')).toBeVisible();
+    await ui(page.getByLabel('X 四周展示目标')).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('distinguishes membership refusal during publish from an unknown response', async () => {
+  const { page, close, errors } = await load('expiredAtPublish');
+  try {
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await button('预览定位').click();
+    await nextToReport(page);
+    await button('确认定稿').click();
+    await button('确定定稿').click();
+    await ui(page.getByRole('dialog')).toContainText('本次未定稿。请核对会员资格后再试。');
+    await ui(button('确认目标，预览计划')).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);

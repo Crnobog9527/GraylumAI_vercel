@@ -117,3 +117,32 @@ it('links only current usable report titles to their declared directions and res
   expect(rows.slice(0, 6).every(row => row.title && row.title.length <= 160)).toBe(true);
   expect(new Set(rows.slice(0, 6).map(s => s.title)).size).toBe(6);
 });
+
+it('matches every platform regardless of database order and refuses stale or missing secondary goals', () => {
+  const x = { ...goal, id: crypto.randomUUID(), platform: 'x' as const, version: 2 };
+  const both = { ...context, platforms: [goal.platform,x.platform], summary: { ...summary, goals: [x,goal] } };
+  expect(firstPlan(both)?.[0].platforms).toEqual(['instagram','x']);
+  expect(firstPlan({ ...both, summary })).toBeNull();
+  const bindings = { instagram: crypto.randomUUID(), x: crypto.randomUUID() };
+  const bound = { ...both.summary, bindings, goals: [{ ...x, bindingId: bindings.x }, { ...goal, bindingId: bindings.instagram }] };
+  expect(firstPlan({ ...both, summary: bound })).toHaveLength(12);
+  expect(firstPlan({ ...both, summary: { ...bound, bindings: { ...bindings, x: crypto.randomUUID() } } })).toBeNull();
+  for (const bad of [{ positioningVersionId: crypto.randomUUID() }, { weeks:[0,0,0,0] }])
+    expect(firstPlan({ ...both, summary: { ...summary, goals: [goal, { ...x, ...bad }] } })).toBeNull();
+});
+
+it('includes a later active goal in every first slot without changing the report order or formal reports', () => {
+  const bindings = { instagram: crypto.randomUUID(), x: crypto.randomUUID() };
+  const x = { ...goal, id: crypto.randomUUID(), platform: 'x' as const, bindingId: bindings.x };
+  const added = { ...summary, bindings, goals: [x, { ...goal, bindingId: bindings.instagram }] };
+  const input = { ...context, platforms: [goal.platform], summary: added };
+  const changes = planCommand(input)!.changes;
+  expect(changes).toHaveLength(12);
+  for (const change of changes) expect(change).toMatchObject({ slot: { platforms: ['instagram','x'] } });
+  expect(renderToStaticMarkup(<FirstPlan {...input} save={vi.fn()} />)).toContain('Instagram、X · 首月计划');
+  expect(firstPlan({ ...context, summary: added })).toBeNull();
+  for (const invalid of [{ bindingId: crypto.randomUUID() }, { weeks: [0,0,0,0] }, { positioningVersionId: crypto.randomUUID() }]) {
+    const goals = [{ ...x, ...invalid }, added.goals[1]!];
+    expect(firstPlan({ ...input, summary: { ...added, goals } })?.[0].platforms).toEqual(['instagram']);
+  }
+});

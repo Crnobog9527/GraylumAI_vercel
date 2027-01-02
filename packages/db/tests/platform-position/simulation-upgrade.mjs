@@ -29,7 +29,10 @@ export async function repairAccount(c, tab, actor, draft, listed, expectedKey) {
   const {businessId,projectId,moduleId,skillId,roundId,expected}=draft;
   const call=(fn,...args)=>rpc(c,fn,actor,...args);
   // The pre-upgrade publish completed the artifact transition without attaching an account.
-  const {versionId}=await call('artifact_transition',moduleId,skillId,'publish',projectId,roundId,randomUUID(),{expectedSteps:expected});
+  const request=randomUUID();
+  const {versionId}=await call('artifact_transition',moduleId,skillId,'publish',projectId,roundId,request,{expectedSteps:expected});
+  assert.equal((await call('artifact_publish_current',moduleId,skillId,projectId,roundId,request,expected)).versionId,versionId);
+  assert.equal((await call('opc_query',draft.draftId)).simulationPlatforms,undefined);
   const accounts=async()=> (await c.query(`SELECT account_key FROM opc_accounts
     WHERE actor_id=$1 AND business_id=$2 AND platform='youtube' AND erased_at IS NULL`,[actor,businessId])).rows;
   assert.deepEqual(await accounts(),[]);

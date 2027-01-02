@@ -56,6 +56,7 @@ const procedure = protectedProcedure.use(async ({ ctx, next }) => {
       },
       ARTIFACT_SAVE_ROUND_CLOSED: { code: "CONFLICT", message: saveRoundClosedMessage },
       ARTIFACT_CANDIDATE_INVALIDATED: { code: "CONFLICT", message: candidateInvalidatedMessage },
+      REPORT_MEMBERSHIP_REQUIRED: { code: "FORBIDDEN", message: "REPORT_MEMBERSHIP_REQUIRED" },
       ARTIFACT_REVIEW_REQUIRED: {
         code: "CONFLICT",
         message: "确认状态或依赖已变化，请重新加载并复核。",

@@ -7,7 +7,7 @@ import { AccountReads, useDelayedRefresh } from '@/components/workspace-v3/accou
 import { workspaceHref } from '@/components/workspace-v3/workspace-url';
 import { useContext, useState } from 'react';
 import { trpc } from '@/trpc/client';
-import { localDate } from '@repo/api/src/shared/growth';
+import { localDate, type GrowthPlatform } from '@repo/api/src/shared/growth';
 import { reportPlatform } from './auto-account';
 import { PLATFORM_IDS, isPlatformId } from '@/components/workspace-v3/platforms';
 import { FirstGoal } from '@/components/workspace-v3/positioning/first-goal';
@@ -32,7 +32,7 @@ export function planSource(report: FormalReport) {
 }
 
 type Canvas = 'goal' | 'plan';
-type Source = Omit<NonNullable<ReturnType<typeof planSource>>, 'topics'> & { topics?: PlanTopic[] };
+type Source = Omit<NonNullable<ReturnType<typeof planSource>>, 'topics'> & { topics?: PlanTopic[]; platforms?: GrowthPlatform[] };
 type Brand = { businessId: string; name: string; currentSourceVersionId: string | null; isArchived: boolean; drafts: { draftId: string }[] };
 
 export function currentBrand(brands: Brand[], draftId: string, version: string) {
@@ -47,7 +47,8 @@ export function PublishedGoals({ draftId, report, busy }: { draftId: string; rep
 }
 
 // This value survives a failed read, but is discarded with the report version.
-type Draft = { value: string | undefined; change: (value: string) => void };
+type Amounts = Partial<Record<GrowthPlatform, string>>;
+type Draft = { value: Amounts; change: (value: Amounts) => void };
 const fresh = { refetchOnMount: 'always', retry: false, refetchOnWindowFocus: 'always' } as const;
 export function ConfirmedPlan({ draftId, source, busy, canvas }: {
   draftId: string; source: Source | null; busy: boolean; canvas?: Canvas;
@@ -55,7 +56,7 @@ export function ConfirmedPlan({ draftId, source, busy, canvas }: {
   const access = trpc.workspaceV3.access.useQuery(undefined, { ...fresh, refetchInterval: q => q.state.data?.enabled ? 60_000 : false });
   const enabled = access.isFetchedAfterMount && !access.isError && access.data?.enabled === true;
   const [open, setOpen] = useState(false);
-  const [amount, setAmount] = useState<string>();
+  const [amount, setAmount] = useState<Amounts>({});
   if (!enabled) return null;
   if (!source) return <p>这份定稿暂时无法生成首月计划。需要一个支持的主平台、内容方向和首条选题。</p>;
   return open || canvas
@@ -171,7 +172,7 @@ function Plan({ brand, source, busy, draft, stillCurrent, canvas }: {
   const common = { ...source, businessId, summary: facts, subscribed: true };
   const disabled = busy || summary.isFetching || goal.isPending || slots.isPending;
   const first = <FirstPlan {...common} summary={frozen ? { ...facts, asOf: frozen.asOf } : facts}
-    goalVersion={facts.goals[0]?.version ?? 0}
+    goalVersion={facts.goals.find(g => g.platform === source.platform)?.version ?? 0}
     modal={canvas ? { rate, setRate, open: preview, setOpen: setPreview, disabled, dateChanged } : undefined}
     save={input => save(() => {
       if (frozen && input.requestId !== frozen.requestId) throw new Error('GROWTH_VERSION_CONFLICT');

@@ -273,7 +273,7 @@ export const growthRouter = router({
   acceptGoals: memberProcedure.input(goalsAcceptInput)
     .mutation(({ ctx, input }) => {
       if (input.goals.some(goal => goal.bindingId)) requirePlatformAccess();
-      const command = input.stage.number === 1 && input.goals.some(g => g.platform === 'youtube' && !g.bindingId)
+      const command = input.stage.number === 1 && input.goals.some(g => !g.bindingId)
         && simulationAccountHost() ? { ...input, simulationActor: ctx.profileId } : input;
       return guarded(requireCurrentPositioning(ctx.supabaseAdmin, ctx.profileId, input)
         .then(() => writeGrowth(ctx.supabaseAdmin, ctx.profileId, 'growth_accept_goals', command)));

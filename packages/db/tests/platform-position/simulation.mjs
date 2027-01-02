@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved.
+import { firstPlanRevisions } from './first-plan-revisions.mjs';
+import { firstPlatforms } from './first-platforms.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -11,6 +13,7 @@ api('tsx/cjs');
 const {stagingBlankSql} = api('./src/scripts/stagingBlank.ts');
 const {positionView} = api('./src/shared/growth/position.ts');
 const {growthSummary} = api('./src/shared/growth/contract.ts');
+const {workspaceV3Rows,workspaceV3Summary} = api('./src/shared/workspaceV3.ts');
 const {attachAccountKey} = api('./src/services/opc/draftAttach.ts');
 
 export async function simulation(c) {
@@ -27,11 +30,11 @@ export async function simulation(c) {
   await set('workspace_v3',listed);
   await set('core_path_v2',{enabled:true,stopLoss:{limitUsd:1000,p:8,poolSize:8,uFastUsd:1,uBigUsd:5}});
   const {module_id:moduleId,skill_id:skillId,workflow} = await one("SELECT * FROM artifact_workflows WHERE id='sim-blank-seven'");
-  const makeDraft=async()=>{
+  const makeDraft=async(platform='YouTube')=>{
     const {businessId,draftId,roundId,projectId,sessionId} = await call('opc_start_b1',randomUUID(),workflow.id,'manual',null,null,'gold');
     const expected = {}, upstream = {};
     for (const step of workflow.steps) {
-      const values = Object.fromEntries(step.information.map(({id})=>[id,{value:id==='platform'?'YouTube':'分享陶艺',nature:'fact',status:'confirmed'}]));
+      const values = Object.fromEntries(step.information.map(({id})=>[id,{value:id==='platform'?platform:'分享陶艺',nature:'fact',status:'confirmed'}]));
       const current = await call('opc_query',draftId);
       const st = current.snapshot.steps[step.id];
       const {snapshot} = await call('opc_confirm_step',{draftId,roundId,projectId,sessionId,moduleId,requestId:randomUUID(),
@@ -56,7 +59,14 @@ export async function simulation(c) {
     const [first,second]=await Promise.all([publish(c),publish(tab)]);
     assert.equal(first.versionId,second.versionId);
     assert.equal((await publish(c)).versionId,first.versionId);
-    const old=await makeDraft();
+    await firstPlatforms(c,tab,actor,await makeDraft('X、Instagram'),
+      enabled=>set('workspace_platform_intake',{...listed,enabled}),data=>growthSummary.parse(data),
+      data=>workspaceV3Summary(workspaceV3Rows.parse(data)));
+    const newer=await makeDraft('YouTube、X');
+    const published=await call('growth_publish_first_position',moduleId,skillId,newer.projectId,newer.roundId,randomUUID(),newer.expected);
+    assert.deepEqual((await call('opc_query',newer.draftId)).simulationPlatforms,['youtube','x']);
+    await firstPlanRevisions(c,actor,newer,published.versionId,makeDraft);
+    const old=await makeDraft('YouTube、X');
     await repairAccount(c,tab,actor,old,enabled=>set('workspace_v3',{...listed,enabled}),attachAccountKey('youtube',old.draftId));
   } finally {await tab.end();}
   const accounts=await c.query("select project_id,account_key from opc_accounts where business_id=$1 and platform='youtube'",[businessId]);

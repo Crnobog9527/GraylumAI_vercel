@@ -83,8 +83,12 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
       sent = true;
       await write.mutateAsync({ ...review.command, requestId: attempt.requestId });
       if (isCurrent(attempt)) open(destination);
-    } catch {
+    } catch (error) {
       if (!isCurrent(attempt)) return;
+      if (sent && error instanceof Error && error.message === 'REPORT_MEMBERSHIP_REQUIRED') {
+        notify('本次未定稿。请核对会员资格后再试。');
+        return;
+      }
       if (sent) open(destination, false);
       notify('暂时没确认到结果。再点一次「确定定稿」，不会重复。');
       requestAnimationFrame(() => submit.current?.focus());
@@ -96,7 +100,7 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
   };
   if (!review || editing) return <PositionCanvas current={1} nodes={[form]} coach={coach} simulation actions={!editing && <>
     {unsupported && <>
-      <p role="alert">模拟只安排 YouTube，请先修改「平台」这一项。</p>
+      <p role="alert">请从 Instagram、TikTok、YouTube 和 X 中重新选择平台。</p>
       <button type="button" className={s.modify} onClick={editPlatform}>修改平台</button>
     </>}
     <button type="button" className={s.primary} disabled={!preview || !!unsupported}
@@ -120,7 +124,7 @@ export function SimulationPanel({ actor, businessId, draft, refresh, goToGoals, 
           <DialogDescription asChild className="text-[#404040]">
             <ul className="list-disc pl-[18px] leading-relaxed">
               <li>存进资料库，之后的选题都按它来</li>
-              <li>第一个月先按 YouTube 安排</li>
+              <li>第一个月先按 {review.facts.platform} 安排</li>
             </ul>
           </DialogDescription>
           {message && <p role="alert" className="text-sm">{message}</p>}

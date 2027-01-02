@@ -128,9 +128,12 @@ describe('growth router', () => {
       await expect(fixture({ listed: false }).caller.acceptGoals(youtube)).rejects.toMatchObject({ code: 'FORBIDDEN' });
       await old.caller.acceptGoals(youtube);
       expect(old.growthCalls()[1].args).toEqual({ a: id(1), p: { ...youtube, simulationActor: id(1) } });
+      const multi = { ...goal, goals: ['instagram' as const, 'x' as const].map(platform => ({ ...goal.goals[0], platform })) };
+      await old.caller.acceptGoals(multi);
+      expect(old.growthCalls()[2].args).toEqual({ a: id(1), p: { ...multi, simulationActor: id(1) } });
       vi.stubEnv('V3_RUNTIME_STAGING_DATABASE_HOST', 'other.supabase.co');
       await old.caller.acceptGoals(youtube);
-      expect(old.growthCalls()[2].args).toEqual({ a: id(1), p: youtube });
+      expect(old.growthCalls()[3].args).toEqual({ a: id(1), p: youtube });
     } finally { vi.unstubAllEnvs(); }
   });
 

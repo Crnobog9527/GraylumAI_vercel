@@ -9,7 +9,7 @@ CREATE OR REPLACE FUNCTION public.growth_accept_goals(a uuid, p jsonb)
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 DECLARE done jsonb; managed boolean; b uuid:=(p->>'businessId')::uuid;
- did uuid; rid uuid; host_ok boolean:=coalesce(p->'simulationActor'=to_jsonb(a),false);
+ did uuid; rid uuid; plat text; selected text[]; host_ok boolean:=coalesce(p->'simulationActor'=to_jsonb(a),false);
 BEGIN
  -- The host assertion is never part of the idempotency key or the stored request.
  p:=p-'simulationActor';
@@ -25,22 +25,19 @@ BEGIN
  done:=growth_begin(a,p,'accept_goals');
  IF managed AND done IS NULL THEN PERFORM report_membership_check(a); END IF;
  IF done IS NOT NULL THEN RETURN done; END IF;
- -- Before automatic attachment, a published simulation could have no YouTube account.
- -- Reuse the same actor lock and key on first-month confirmation. A replay has no side effects.
- IF NOT managed AND p#>>'{stage,number}'='1' AND p->'goals' @> '[{"platform":"youtube"}]'::jsonb
-  AND NOT EXISTS(SELECT FROM opc_accounts WHERE business_id=b AND platform='youtube' AND erased_at IS NULL)
- THEN
-  SELECT d.draft_id,r.id INTO did,rid FROM opc_businesses o
-   JOIN artifact_versions v ON v.id=o.current_source_version_id
-   JOIN artifact_rounds r ON r.id=v.round_id AND r.project_id=v.project_id
-   JOIN opc_drafts d ON d.project_id=v.project_id AND d.round_id=r.id AND d.actor_id=a
-   JOIN opc_draft_businesses m ON m.draft_id=d.draft_id AND m.business_id=o.id
-   WHERE o.id=b AND o.actor_id=a AND o.archived_at IS NULL AND o.erased_at IS NULL
-    AND r.workflow->>'id'='sim-blank-seven'
-    AND p->'goals' @> jsonb_build_array(jsonb_build_object('platform','youtube','positioningVersionId',v.id));
-  IF did IS NOT NULL THEN
-   IF NOT host_ok OR NOT growth_simulation_scope(a,rid) THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
-   PERFORM publish_monitor_account_add(a,b,'youtube','youtube-'||left(did::text,8));
+ -- Only stage creation must cover the complete selection. Subsequent edits may target one goal.
+ IF (p#>>'{stage,number}')::int=1 AND NOT EXISTS(SELECT FROM growth_stages WHERE business_id=b AND number=1) THEN
+  SELECT * INTO did,rid,selected FROM growth_first_platforms(a,b);
+  IF selected IS NOT NULL AND ARRAY(SELECT x->>'platform' FROM jsonb_array_elements(p->'goals') x ORDER BY 1)
+    IS DISTINCT FROM ARRAY(SELECT unnest(selected) ORDER BY 1)
+   THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
+  IF NOT managed AND did IS NOT NULL THEN
+   FOREACH plat IN ARRAY selected LOOP
+    IF NOT EXISTS(SELECT FROM opc_accounts WHERE business_id=b AND platform=plat AND erased_at IS NULL) THEN
+     IF NOT host_ok OR NOT growth_simulation_scope(a,rid) THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
+     PERFORM publish_monitor_account_add(a,b,plat,plat||'-'||left(did::text,8));
+    END IF;
+   END LOOP;
   END IF;
  END IF;
  -- The v1 entry still supports the first stage, existing stages and legacy brands.

@@ -93,7 +93,7 @@ export function PositionCanvas({ interview, current, nodes, coach, actions, simu
 
 export type LocalFacts = { goal: string; topic: string; audience: string; platform: string; reference: string; limits: string; resources: string };
 export function localResults(f: LocalFacts, published: boolean) {
-  return [f.topic + ' · ' + f.platform, '主平台 · ' + f.platform, '给' + f.audience + '做「' + f.topic + '」',
+  return [f.topic + ' · ' + f.platform, '平台 · ' + f.platform, '给' + f.audience + '做「' + f.topic + '」',
     published ? '已定稿' : '预览'];
 }
 

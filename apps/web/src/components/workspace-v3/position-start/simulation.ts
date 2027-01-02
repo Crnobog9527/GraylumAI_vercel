@@ -1,9 +1,18 @@
 /* Copyright (c) 2026 Grayscale Luminary LLC. All rights reserved. */
 import { stepBody } from '@/components/opc/capture-state';
 import type { DraftData } from './confirmation';
+import type { PlatformId } from '../workspace-types';
+import { isPlatformId } from '../platforms';
+
+// Keep pick order. Earlier YouTube answers may contain free-form notes after the name.
+export function simulatedPlatforms(value: string): PlatformId[] {
+  const names = value.trim().toLowerCase().split(/\s*[、,，·]\s*/);
+  if (names.every(isPlatformId)) return new Set(names).size === names.length ? names : [];
+  return /^youtube(?![a-z0-9])/i.test(value.trim()) ? ['youtube'] : [];
+}
 
 export function supportsSimulatedPlan(platform: string) {
-  return /^youtube(?![a-z0-9])/i.test(platform.trim());
+  return simulatedPlatforms(platform).length > 0;
 }
 
 const fields = [
@@ -45,7 +54,11 @@ export function localPosition(value: unknown) {
   });
   if (values.length !== 7 || values.some(field => !field)) return null;
   const [goal, topic, audience, platform, reference, limits, resources] = values;
-  return { goal, topic, audience, platform, reference, limits, resources };
+  // Old published YouTube answers were free text, even when they looked like a list.
+  const saved = record(value) ? value.simulationPlatforms : undefined;
+  const platforms: PlatformId[] = Array.isArray(saved) && saved.every(isPlatformId)
+    ? saved : /^youtube(?![a-z0-9])/i.test(platform) ? ['youtube'] : simulatedPlatforms(platform);
+  return { goal, topic, audience, platform, platforms, reference, limits, resources };
 }
 
 type Key = (typeof fields)[number][number][0];
