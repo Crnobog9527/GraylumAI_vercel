@@ -93,6 +93,10 @@ BEGIN
   projection_result:=projection_result||coalesce((SELECT jsonb_build_object('positionBusinessId',o.id)
    FROM opc_draft_businesses m JOIN opc_businesses o ON o.id=m.business_id WHERE m.draft_id=p_draft_id
     AND o.actor_id=p_actor_id AND o.strategy_version=1 AND binding.draft_id IS NULL),'{}');
+  -- Expose only the confirmed selection for this exact publication. Unmarked reports retain legacy semantics.
+  projection_result:=projection_result||coalesce((SELECT jsonb_build_object('simulationPlatforms',ar.payload->'simulationPlatforms')
+   FROM artifact_requests ar WHERE ar.project_id=(projection_result->>'projectId')::uuid
+    AND ar.round_id=(projection_result->>'roundId')::uuid AND ar.action='publish' AND ar.payload?'simulationPlatforms'),'{}');
   RETURN opc_readonly_projection(jsonb_set(projection_result,'{information}',coalesce(information,'{}'::jsonb)));
  END IF;
  projection_result:=jsonb_set(projection_result,'{drafts}',coalesce((SELECT jsonb_agg(entry || jsonb_build_object(

@@ -3,7 +3,7 @@
 
 import type { ReactNode } from 'react';
 import { ConfirmedPlan } from '@/components/opc/positioning-report/published-goals';
-import { simulatedPlatforms, type localPosition } from '../position-start/simulation';
+import type { localPosition } from '../position-start/simulation';
 import { localNodes, localResults, PositionCanvas } from '../position-start/canvas';
 
 export type LocalPosition = NonNullable<ReturnType<typeof localPosition>>;
@@ -14,7 +14,7 @@ const topicPrefix = (topic: string, limit: number) => topic.slice(0, limit).repl
 export function LocalPlan({ draftId, version, position, busy, canPlan, hasGoal, reconfirm }: {
   draftId: string; version: string; position: LocalPosition; busy: boolean; canPlan: boolean; hasGoal: boolean; reconfirm: ReactNode;
 }) {
-  const platforms = simulatedPlatforms(position.platform);
+  const { platforms } = position;
   const source = { platform: platforms[0], platforms, positioningVersionId: version, directions: [topicPrefix(position.topic, 80)],
     firstTitle: topicPrefix(position.topic, 120) };
   return <PositionCanvas current={5} planPending={hasGoal && canPlan && !reconfirm}

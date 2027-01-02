@@ -9,7 +9,7 @@ CREATE OR REPLACE FUNCTION public.growth_save_slots(a uuid, p jsonb)
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 DECLARE b uuid:=(p->>'businessId')::uuid; ids uuid[]; done jsonb; s growth_stages; sl growth_plan_slots;
- x jsonb; f jsonb; op text; platforms_new text[];
+ x jsonb; f jsonb; op text; platforms_new text[]; selected text[];
 BEGIN
  IF NOT EXISTS(SELECT FROM opc_businesses WHERE actor_id=a AND id=b AND erased_at IS NULL)
   THEN PERFORM growth_refuse('GROWTH_NOT_FOUND'); END IF;
@@ -33,6 +33,17 @@ BEGIN
  END IF;
  IF s.plan_revision IS DISTINCT FROM (p->>'expectedPlanRevision')::int THEN PERFORM growth_refuse('GROWTH_VERSION_CONFLICT'); END IF;
  IF (clock_timestamp() AT TIME ZONE s.time_zone)::date>=s.starts_on+28 THEN PERFORM growth_refuse('GROWTH_STAGE_ENDED'); END IF;
+ IF s.number=1 AND s.plan_revision=0 THEN
+  SELECT ARRAY(SELECT unnest(f.platforms) ORDER BY 1) INTO selected FROM growth_first_platforms(a,b) f;
+  IF selected IS NOT NULL AND selected IS DISTINCT FROM ARRAY(
+   SELECT g.platform FROM (SELECT DISTINCT ON (platform) * FROM growth_goals
+    WHERE stage_id=s.id AND actor_id=a AND business_id=b ORDER BY platform,version DESC) g
+   JOIN opc_businesses o ON o.id=g.business_id AND o.current_source_version_id=g.positioning_version_id
+   LEFT JOIN growth_strategy_bindings l ON l.id=g.binding_id AND l.platform=g.platform
+   WHERE 0<ANY(g.weeks) AND (o.strategy_version IS NULL OR growth_position_valid(a,b,l.account_project_id,l.id))
+   ORDER BY g.platform)
+  THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
+ END IF;
  -- growth_plan_lock already holds the work and positioning locks for the whole batch.
  -- Validate all managed works once. Keep the per-item lock, trial and reminder checks below.
  IF EXISTS(SELECT FROM opc_businesses WHERE id=b AND strategy_version=1) AND EXISTS(
@@ -40,6 +51,8 @@ BEGIN
  THEN PERFORM growth_plan_snapshot(a,b,s.id,ids,NULL); END IF;
  FOR x IN SELECT * FROM jsonb_array_elements(p->'changes') ORDER BY value->>'slotId' LOOP
   f:=x->'slot'; op:=x->>'op'; platforms_new:=ARRAY(SELECT jsonb_array_elements_text(f->'platforms') ORDER BY 1);
+  IF selected IS NOT NULL AND (op IS DISTINCT FROM 'add' OR platforms_new IS DISTINCT FROM selected)
+   THEN PERFORM growth_refuse('GROWTH_POSITIONING_REQUIRED'); END IF;
   SELECT * INTO sl FROM growth_plan_slots WHERE id=(x->>'slotId')::uuid AND stage_id=s.id AND actor_id=a FOR UPDATE;
   IF op='add' THEN
    IF sl.id IS NOT NULL THEN PERFORM growth_refuse('GROWTH_INPUT_INVALID'); END IF;

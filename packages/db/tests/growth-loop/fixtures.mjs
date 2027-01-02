@@ -23,6 +23,7 @@ export const ENTRY = ['growth_review_results(uuid,uuid,uuid[])', 'growth_positio
   'growth_position_receipt(uuid,uuid,uuid)', 'growth_summary(uuid,uuid,date,boolean)', 'growth_simulate_script(uuid,jsonb)',
   'growth_simulation_receipt(uuid,uuid,uuid)', 'growth_start_work(uuid,jsonb)', 'growth_simulate_publication(uuid,jsonb)',
   'growth_work_copy(uuid,uuid,uuid,bigint)', 'growth_save_copy(uuid,jsonb)',
+  'growth_publish_first_position(uuid,uuid,uuid,uuid,uuid,uuid,jsonb)',
   'growth_accept_goals(uuid,jsonb)', 'growth_save_slots(uuid,jsonb)', 'growth_take_slot(uuid,jsonb)', 'growth_record_publication(uuid,jsonb)',
   'growth_attach_post(uuid,jsonb)', 'growth_decide_review(uuid,jsonb)', 'growth_settle_try(uuid,jsonb)', 'growth_save_lesson(uuid,jsonb)',
   'growth_summary(uuid,uuid,date)', 'growth_publications_page(uuid,uuid,uuid,integer)',

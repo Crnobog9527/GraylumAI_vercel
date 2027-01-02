@@ -12,6 +12,7 @@ api('tsx/cjs');
 const {stagingBlankSql} = api('./src/scripts/stagingBlank.ts');
 const {positionView} = api('./src/shared/growth/position.ts');
 const {growthSummary} = api('./src/shared/growth/contract.ts');
+const {workspaceV3Rows,workspaceV3Summary} = api('./src/shared/workspaceV3.ts');
 const {attachAccountKey} = api('./src/services/opc/draftAttach.ts');
 
 export async function simulation(c) {
@@ -58,8 +59,12 @@ export async function simulation(c) {
     assert.equal(first.versionId,second.versionId);
     assert.equal((await publish(c)).versionId,first.versionId);
     await firstPlatforms(c,tab,actor,await makeDraft('X、Instagram'),
-      enabled=>set('workspace_platform_intake',{...listed,enabled}),data=>growthSummary.parse(data));
-    const old=await makeDraft();
+      enabled=>set('workspace_platform_intake',{...listed,enabled}),data=>growthSummary.parse(data),
+      data=>workspaceV3Summary(workspaceV3Rows.parse(data)));
+    const newer=await makeDraft('YouTube、X');
+    await call('growth_publish_first_position',moduleId,skillId,newer.projectId,newer.roundId,randomUUID(),newer.expected);
+    assert.deepEqual((await call('opc_query',newer.draftId)).simulationPlatforms,['youtube','x']);
+    const old=await makeDraft('YouTube、X');
     await repairAccount(c,tab,actor,old,enabled=>set('workspace_v3',{...listed,enabled}),attachAccountKey('youtube',old.draftId));
   } finally {await tab.end();}
   const accounts=await c.query("select project_id,account_key from opc_accounts where business_id=$1 and platform='youtube'",[businessId]);

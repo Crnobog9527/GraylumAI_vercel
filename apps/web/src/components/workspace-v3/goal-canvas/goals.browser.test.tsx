@@ -359,6 +359,19 @@ it('retries the temporary error and opens the current report after an earlier 40
   }
 });
 
+it.each(['YouTube · 主要发教程', 'YouTube（教程、访谈）', 'YouTube、X'])(
+  'keeps the old single-platform plan for a previously published %s', async platform => {
+    const { page, close, errors } = await openTab(browser, html, { summary });
+    try {
+      await page.goto(ORIGIN + '/app/workspace?longTopic&platformText=' + encodeURIComponent(platform));
+      await ui(page.getByRole('heading', { name: 'YouTube · 第一个月' })).toBeVisible();
+      await ui(page.getByLabel('X 四周展示目标')).toHaveCount(0);
+      await page.getByRole('button', { name: '确认目标，预览计划' }).click();
+      await ui(page.getByRole('dialog', { name: '第一个月测试计划' })).toContainText('12 条');
+      expect(errors).toEqual([]);
+    } finally { await close(); }
+  });
+
 it.each(['YouTube', 'YouTube，主要发教程', 'YouTube（' + '陶'.repeat(391) + '）'])('accepts a plan from a 400-character simulated topic, case %#', async platform => {
   const { page, close, errors } = await openTab(browser, html, { summary });
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click({ timeout: 4000 });

@@ -88,7 +88,6 @@ function GoalForm(props: Props & Required<Pick<Props, 'draft'>>) {
   const valid = platforms.every(id => validAmount(amounts[id]!));
   const start = localDate(summary.asOf, timeZone);
   const multiple = platforms.length > 1;
-  const date = multiple ? monthDay : displayDate;
   const targets = platforms.map(id => {
     const template = firstWeeks(id);
     const total = amounts[id]!;
@@ -121,7 +120,7 @@ function GoalForm(props: Props & Required<Pick<Props, 'draft'>>) {
                 aria-label={multiple ? PLATFORMS[id].name + ' 四周' + unit + '目标' : undefined}
                 onChange={e => draft.change({ ...draft.value, [id]: e.target.value })} />
             </label>
-            {!weeks && <p role="alert">请输入 10 至 10 亿之间的整数，按 10 取整。</p>}
+            {!weeks && <p role="alert">请输入 10 到 10 亿之间的数，必须是 10 的倍数。</p>}
           </div>)}
       </div>
       <table className="w-full table-fixed text-right tabular-nums">
@@ -131,8 +130,10 @@ function GoalForm(props: Props & Required<Pick<Props, 'draft'>>) {
         </tr></thead>
         <tbody>{[0, 1, 2, 3].map(index =>
           <tr key={index} className="border-t">
-            <th scope="row" className="py-2 text-left font-normal">第 {index + 1} 周
-              <span className="block text-xs text-neutral-600">{date(addDays(start, index * 7))} – {date(addDays(start, index * 7 + 6))}</span>
+            <th scope="row" className="py-2 text-left font-normal">
+              {multiple ? <>第 {index + 1} 周
+                <span className="block text-xs text-neutral-600">{monthDay(addDays(start, index * 7))} – {monthDay(addDays(start, index * 7 + 6))}</span>
+              </> : <>第 {index + 1} 周 · {displayDate(addDays(start, index * 7))} 至 {displayDate(addDays(start, index * 7 + 6))}</>}
             </th>
             {targets.map(({ id, weeks }) => <td key={id} className="font-semibold">{weeks?.[index].toLocaleString('zh-CN') ?? '—'}</td>)}
           </tr>)}</tbody>

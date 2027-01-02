@@ -38,8 +38,16 @@ const client = `
   const writes = window.writes = JSON.parse(sessionStorage.submitted || '[]');
   const destination = opts.has('recover') ? 'created' : 'brand';
   const published = {businessId:destination,name:'陶艺账号',drafts:[ids],currentSourceVersionId:'version'};
+  const selection = () => {
+    const raw = (info['step-1'].values.platform?.value || '').trim().toLowerCase();
+    const chosen = raw.split(/[、,，·]/).map(name => name.trim());
+    return chosen.every(id => ['instagram','tiktok','youtube','x'].includes(id)) ? chosen
+      : /^youtube(?![a-z0-9])/.test(raw) ? ['youtube'] : [];
+  };
   const summary = () => ({...window.testSummary, brands:[...window.testSummary.brands,
-    {id:destination, name:'陶艺账号', platforms:[], works:[], asOf:'2026-12-27'}]});
+    {id:destination, name:'陶艺账号', platforms:selection().map(platform => ({
+      platform, name:platform+'-12345678', handle:null, fans:null, weekNewFans:null, readOn:null
+    })), works:[], asOf:'2026-12-27'}]});
   const landing = {
     user:{getUserProfile:{getData:()=>({id:'u1'})}},
     client:{workspaceV3:{summary:{query:async () => {
@@ -88,7 +96,7 @@ const client = `
     if (opts.has('hold')) await new Promise(resolve => { window.finishPublish = resolve; });
     if (opts.has('retry') && writes.length === 1) throw new Error('unknown');
     sessionStorage.submitted = JSON.stringify(writes);
-    draft = {...draft,snapshot:{...draft.snapshot,state:'published'},report:{available:true,id:'version'}};
+    draft = {...draft,simulationPlatforms:selection(),snapshot:{...draft.snapshot,state:'published'},report:{available:true,id:'version'}};
     return {accepted:true};
   }})}};
   if (opts.has('recover') || ['original', 'created'].includes(opts.get('business'))) {
@@ -633,6 +641,20 @@ it('keeps the selected order through review and opens both goals without a separ
     await ui(page.getByLabel('X 四周展示目标')).toHaveValue('1800');
     await ui(button('核对平台定位')).toHaveCount(0);
     expect(await writes(page)).toMatchObject([{values:{platform:{value:'Instagram、X'}}},{action:'publish'}]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it('uses both platforms for a new YouTube-first selection', async () => {
+  const { page, close, errors } = await load('platformText=' + encodeURIComponent('YouTube、X'));
+  try {
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await button('预览定位').click();
+    await nextToReport(page);
+    await button('确认定稿').click();
+    await button('确定定稿').click();
+    await ui(page.getByLabel('YouTube 四周播放目标')).toBeVisible();
+    await ui(page.getByLabel('X 四周展示目标')).toBeVisible();
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);

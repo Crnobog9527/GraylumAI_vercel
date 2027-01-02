@@ -15,7 +15,7 @@ BEGIN
  ids:=regexp_split_to_array(raw,'\s*[、,，·]\s*');
  IF ids <@ ARRAY['instagram','tiktok','youtube','x'] THEN
   IF cardinality(ids)=(SELECT count(DISTINCT id) FROM unnest(ids) id) THEN RETURN ids; END IF;
- ELSIF raw ~ '^youtube([^a-z0-9]|$)' AND raw !~ '[、·]' THEN
+ ELSIF raw ~ '^youtube([^a-z0-9]|$)' THEN
   -- Earlier single-platform drafts could contain notes after the name.
   RETURN ARRAY['youtube'];
  END IF;
