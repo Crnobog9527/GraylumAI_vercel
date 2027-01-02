@@ -21,11 +21,20 @@ const fixture = `
   const scenario = args.get('scenario');
   const channel = scenario === 'x' ? 'x' : 'instagram';
   let extra = false, revision = 1;
-  let offered, persisted, renewed = false;
+  let offered, persisted, renewed = false, dataUpdatedAt = 1;
   trpc.growth.reviewResults = { useQuery: ({ publicationIds }) => {
     if (!scenario) return answer(null);
+    const refetch = async () => {
+      log.push('refetch');
+      if (args.has('again') && tries[0]?.state === 'withdrawn') {
+        if (args.has('delayAdvice')) await new Promise(resolve => setTimeout(resolve, 1500));
+        renewed = true;
+      }
+      if (!args.has('readFail') && (!args.has('offline') || persisted)) dataUpdatedAt++;
+      refresh();
+    };
     if ((args.has('readFail') || args.has('offline') && !persisted) && log.includes('refetch'))
-      return { data:undefined, isFetchedAfterMount:true, isError:true, refetch:async () => log.push('refetch') };
+      return { dataUpdatedAt, data:undefined, isFetchedAfterMount:true, isError:true, refetch };
     const both = extra && publicationIds.length === 2 && publicationIds.includes('${id(30)}');
     if (!publicationIds.includes('${id(6)}') || (!both && publicationIds.length !== 1)) throw Error('Wrong publication');
     window.reviewIds = publicationIds;
@@ -62,15 +71,7 @@ const fixture = `
     if (persisted) original.saved = persisted;
     const latest = { ...original, id: '${id(30)}', revision: 1, reach: 246, comments: 1, shares: 0,
       interactions: 12, rate: 12 / 246, day7: null, place: null, attempt: null };
-    const refetch = async () => {
-      log.push('refetch');
-      if (args.has('again') && tries[0]?.state === 'withdrawn') {
-        if (args.has('delayAdvice')) await new Promise(resolve => setTimeout(resolve, 1500));
-        renewed = true;
-        refresh();
-      }
-    };
-    return { refetch, ...answer(both ? [latest, original] : [original]) };
+    return { dataUpdatedAt, refetch, ...answer(both ? [latest, original] : [original]) };
   } };
   const alternate = args.has('race') ? { ...item, workItemId: '${id(12)}', title: '第三件作品',
     content: [{ ...item.content[0], id: '${id(13)}' }] } : null;
@@ -1037,6 +1038,67 @@ it('desktop advice retains definitive outcomes on read failure and refreshes on 
         expect(await page.evaluate('window.deliveryLog.filter(x=>x.adviceKey).at(-1).digest')).toBe('b'.repeat(64));
       }
     }
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);
+
+it('desktop advice survives an immediate offline refetch with the real query client', async () => {
+  const entry = `
+    import { createElement as h, useState } from 'react';
+    import { createRoot } from 'react-dom/client';
+    import '@/app/globals.css';
+    import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+    import { trpc } from '@/trpc/client';
+    import { transportLink } from '@/trpc/transport-link';
+    import { Review } from '@/components/workspace-v3/delivery/review';
+    const businessId = '${businessId}', workItemId = '${id(2)}', slotId = '${id(5)}', platform = 'instagram';
+    const facts = { businessId, reviewAvailable:true, stage:null, today:'2026-12-26', asOf:'2026-12-26T06:00:00Z',
+      days:[], goals:[], lessons:[], connections:[], undated:[], waiting:[], tries:[],
+      publications:[{id:'${id(6)}', workItemId, platform, revision:1, publishedAt:'2026-11-18T10:00:00Z', state:'published', simulated:false}],
+      slots:[
+        {id:'${id(7)}', workItemId:null, revision:1, title:'周日手作', state:'open', plannedOn:'2026-12-27', platforms:[platform]},
+        {id:slotId, workItemId, revision:1, title:'周末手作', state:'taken', plannedOn:'2026-12-26', platforms:[platform]}] };
+    const results = [{id:'${id(6)}', revision:1, platform, reach:1077, comments:3, shares:3, interactions:56, rate:0.05,
+      day7:970, samples:6, place:1, suggestion:'opening', attempt:null, digest:'a'.repeat(64),
+      advice:[{ key:'format-0', variable:'format', reason:'第七天的数据低于平时', change:'改用前后对比', metric:'views',
+        facts:[{ name:'engage_rate', value:0.02, median:0.05, count:5, source:'computed' }] }] }];
+    let saved = false;
+    const link = transportLink({url:location.origin+'/api/trpc', maxItems:10, headers:()=>({}), fetch:async input => {
+      const url = new URL(input);
+      if (saved) {
+        if (url.pathname.includes('reviewResults')) window.readFailed = true;
+        throw new TypeError('Failed to fetch');
+      }
+      const payload = url.pathname.split('/').pop().split(',').map(path => {
+        if (path === 'growth.decideReview') saved = true;
+        return { result:{ data:path === 'growth.summary' ? facts : path === 'growth.reviewResults' ? results : {} } };
+      });
+      return Response.json(url.searchParams.has('batch') ? payload : payload[0]);
+    }});
+    const queryClient = new QueryClient({defaultOptions:{queries:{retry:false}}});
+    const client = trpc.createClient({links:[link]});
+    function Host() {
+      const q = trpc.growth.summary.useQuery({businessId});
+      const [closed, close] = useState(false);
+      return q.data && !closed ? h(Review,{closeReview:()=>close(true),view:{tab:'review',platform,brand:${JSON.stringify(brand)}},facts:q.data,slotId,open(){}}) : null;
+    }
+    createRoot(document.getElementById('root')).render(h(trpc.Provider,{client,queryClient},
+      h(QueryClientProvider,{client:queryClient},h(Host))));
+  `;
+  const bundle = await buildWorkspacePage('', entry);
+  if (process.env.WORKSPACE_V3_SHOTS) writeFileSync(process.env.WORKSPACE_V3_SHOTS + '/offline.html', bundle);
+  const { page, close, errors } = await openTab(browser, bundle);
+  try {
+    await page.goto(ORIGIN + '/review');
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: '下一条就试它' }).click();
+    await dialog.getByRole('button', { name: '确认采纳' }).click();
+    await page.waitForFunction('window.readFailed');
+    await browserExpect(dialog).toContainText('决定已保存');
+    await browserExpect(dialog).toContainText('互动率 2%');
+    await browserExpect(dialog).toContainText('周日手作');
+    await page.keyboard.press('Escape');
+    await browserExpect(dialog).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 30000);

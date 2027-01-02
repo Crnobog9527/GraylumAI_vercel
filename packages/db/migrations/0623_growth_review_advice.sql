@@ -1,6 +1,10 @@
 -- T-674. Server-only overloads. The original signatures and trial snapshots stay intact.
 -- Rollback: turn off WORKSPACE_REVIEW_ADVICE, retain the undo guard for saved direction and rehearsal trials.
 -- No table changes. After draining new clients the two overloads can be dropped independently.
+-- Apply before deployment. Compatible with old and new clients, safe to repeat.
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+
 CREATE OR REPLACE FUNCTION public.growth_review_results(a uuid,b uuid,p_ids uuid[],p_advice boolean)
  RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public','pg_temp'
 AS $function$
@@ -379,3 +383,5 @@ REVOKE ALL ON FUNCTION public.growth_review_results(uuid,uuid,uuid[],boolean),
  public.growth_decide_review(uuid,jsonb,jsonb) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.growth_review_results(uuid,uuid,uuid[],boolean),
  public.growth_decide_review(uuid,jsonb,jsonb) TO service_role;
+
+COMMIT;

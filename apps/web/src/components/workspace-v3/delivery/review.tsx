@@ -41,11 +41,11 @@ function ReviewQuery(props: LoopPageProps) {
   const { data, isError, isFetchedAfterMount, refetch } = query;
   const retry = () => Promise.allSettled([utils.growth.summary.invalidate({ businessId: facts.businessId }), refetch()]);
   return <ReviewPage {...props} results={(warm || isFetchedAfterMount) && !isError ? data ?? [] : []}
-    readFailed={isError} retryResults={retry} pending={!warm && !isFetchedAfterMount && !isError} />;
+    readAt={query.dataUpdatedAt} retryResults={retry} pending={!warm && !isFetchedAfterMount && !isError} />;
 }
 
 function ReviewPage(props: LoopPageProps & {
-  readFailed?: boolean; results?: readonly ReviewResult[]; pending?: boolean; retryResults?: () => Promise<unknown> }) {
+  readAt?: number; results?: readonly ReviewResult[]; pending?: boolean; retryResults?: () => Promise<unknown> }) {
   const { facts, slotId, view, open, results } = props;
   const resultFor = (pub: GrowthPublication) => results?.find(row =>
     row.id === pub.id && row.platform === pub.platform && row.revision === pub.revision);
@@ -74,20 +74,22 @@ function ReviewPage(props: LoopPageProps & {
     }));
   const publication = [facts.businessId, slotId, active?.pub.id, active?.pub.revision].join(':');
   const [locked, lock] = useState<{
-    publication: string; result?: ReviewResult; prior: typeof current; phase: 'saving' | Outcome['state'];
+    publication: string; result?: ReviewResult; prior: typeof current; readAt?: number; phase: 'saving' | Outcome['state'];
   }>();
   // Plan and evidence refresh independently. Keep the same dialog until both have settled.
   const changedDecision = locked?.prior?.id !== current?.id || locked?.prior?.revision !== current?.revision ||
     locked?.prior?.state !== current?.state;
+  // An immediate network error can reach the query observer after the mutation has settled.
+  const awaitingRead = locked?.result && locked.readAt === props.readAt;
   const retain = locked?.publication === publication && (locked.phase === 'saving' ||
-    (locked.phase === 'uncertain' ? !changedDecision : props.readFailed && (!changedDecision || locked.phase === 'confirmed')));
+    (locked.phase === 'uncertain' ? !changedDecision : awaitingRead && (!changedDecision || locked.phase === 'confirmed')));
   if (locked && !retain) lock(undefined);
   const saving = !!retain && (locked.phase === 'saving' || locked.phase === 'uncertain');
   const prior = retain ? locked.prior : current;
   const result = retain ? locked.result : latest;
   const key = [publication, prior?.id, prior?.revision, prior?.state].join(':');
   const setSaving: SaveLock['setSaving'] = phase => lock(previous =>
-    phase === 'saving' || previous?.publication === publication ? { publication, prior, result, phase } : previous);
+    phase === 'saving' || previous?.publication === publication ? { publication, prior, result, phase, readAt: props.readAt } : previous);
   const [screen, show] = useState({ key, step: 'card' as Step });
   if (screen.key !== key) show({ key, step: 'card' });
   const pickingEmpty = screen.step === 'pick' && active && !nextSlots(facts, active.pub).length;
