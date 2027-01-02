@@ -48,13 +48,14 @@ export function compare(measured, entry) {
 export async function measure(scenario, client, { noSeqScan = false } = {}) {
   let roundTrips = 0, relationLocks = 0;
   const lockClasses = {};
-  const functions = async () => Object.fromEntries(
-    (await client.query('SELECT funcname, total_time FROM pg_stat_user_functions')).rows.map(r => [r.funcname, Number(r.total_time)]));
+  const functions = async () => (await client.query(`SELECT funcid, funcname, total_time, pronargs, pronargdefaults
+    FROM pg_stat_user_functions JOIN pg_proc ON oid = funcid WHERE schemaname = 'public'`)).rows;
   const scans = async () => Object.fromEntries((await client.query('SELECT relname, seq_scan FROM pg_stat_user_tables WHERE relname = ANY($1)',
     [scenario.tables])).rows.map(r => [r.relname, Number(r.seq_scan)]));
-  const counted = new Set();
+  const counted = new Map();
   const call = async (name, args = []) => {
-    counted.add(name);
+    if (!counted.has(name)) counted.set(name, new Set());
+    counted.get(name).add(args.length);
     roundTrips++;
     await client.query('BEGIN');
     try {
@@ -82,8 +83,20 @@ export async function measure(scenario, client, { noSeqScan = false } = {}) {
   await client.query('RESET enable_seqscan');
   let dbTimeMs = 0;
   const byFunction = {};
-  for (const name of counted) {
-    byFunction[name] = Number(((afterFunctions[name] ?? 0) - (beforeFunctions[name] ?? 0)).toFixed(1));
+  // Overloads have separate counters. Match the direct calls by arity (turn_open has a default argument).
+  // Summing by name would double-count a turn_call_begin that calls the other overload internally.
+  const before = new Map(beforeFunctions.map(row => [row.funcid, Number(row.total_time)]));
+  for (const [name, arities] of counted) {
+    const ids = new Set();
+    let elapsed = 0;
+    for (const n of arities) {
+      const matches = afterFunctions.filter(r => r.funcname === name && n >= r.pronargs - r.pronargdefaults && n <= r.pronargs);
+      if (matches.length !== 1) throw new Error(`Expected one function counter for ${name}/${n}, found ${matches.length}`);
+      const row = matches[0];
+      if (!ids.has(row.funcid)) elapsed += Number(row.total_time) - (before.get(row.funcid) ?? 0);
+      ids.add(row.funcid);
+    }
+    byFunction[name] = Number(elapsed.toFixed(1));
     dbTimeMs += byFunction[name];
   }
   const hotSeqScans = scenario.tables.reduce((sum, table) => sum + ((afterScans[table] ?? 0) - (beforeScans[table] ?? 0)), 0);
