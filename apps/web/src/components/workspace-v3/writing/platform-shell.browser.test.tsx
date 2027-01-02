@@ -98,18 +98,34 @@ const fixture = `
       }},
       today:{query:async()=>{
         window.todayReads = (window.todayReads || 0) + 1;
-        if (window.failDaily) throw Error('network');
+        if (window.holdDaily) await new Promise(resolve => { window.finishDaily = resolve; });
+        if (window.failDaily || window.todayReads === window.failRead) throw Error('network');
+        if (window.listStatus) {
+          const message = window.listStatus === 408 ? 'TIMEOUT' : 'GROWTH_VERSION_CONFLICT';
+          throw Object.assign(Error(message), { data:{httpStatus:window.listStatus} });
+        }
+        if (window.denied) throw Object.assign(Error('denied'), { data:{httpStatus:403} });
         if (window.dayOff) {
           window.refusedDaily = true;
           throw Error('GROWTH_OFF');
         }
-        return {businessId,day:'2026-12-26',zone:'UTC',recorded:true,global:[0,0],selected:[0,0],simulated:[1,0],
-        tasks:task ? [{slotId:task==='outside'?null:'${daySlot}',workId:'${dayWork}',taskKey:'draft',platforms:['x'],label:'今日新稿',
+        return {businessId:window.wrongBrand ? 'other' : businessId,day:'2026-12-26',zone:'UTC',recorded:true,
+        global:[0,0],selected:[0,0],simulated:[1,0],
+        tasks:window.withdrawn ? [] : task ? [{slotId:task==='outside'?null:'${daySlot}',workId:'${dayWork}',taskKey:'draft',
+          platforms:[window.taskPlatform || 'x'],label:'今日新稿',
           stageId:task==='previous'?'old':task==='outside'?null:'stage',node:'final',simulated:false,status:'open',auto:'P1',manual:null}]
           : [{slotId:'old',workId:'old',taskKey:'attempt',publicationId:'old-receipt',platforms:['tiktok'],label:'核对成片',node:'publish',
           simulated:true,canvasReceipt:true,status:'unknown',auto:'P1',manual:null}]};
       }},
-      dayApply:{mutate:async p=>({day:p.day,op:p.op})}
+      dayApply:{mutate:async p=>{
+        if (window.syncFailure === 'sync') throw Error('network');
+        if (window.syncFailure === 'conflict') throw Object.assign(Error('GROWTH_VERSION_CONFLICT'), {data:{httpStatus:409}});
+        return {day:p.day,op:p.op};
+      }},
+      dayReceipt:{query:async()=>{
+        if (window.syncFailure === 'receipt') throw Error('network');
+        return null;
+      }}
     }},growth:{
       summary:{invalidate:async () => update()},
       scheduleRead:{invalidate:async () => update()},
@@ -1063,6 +1079,142 @@ it.each(['before', 'during', 'unseen', 'offline', 'save', 'discard', 'clean'])('
       await page.waitForFunction(n => Reflect.get(window,'todayReads') > n, reads);
       expect(!!await page.evaluate('window.refusedDaily')).toBe(timing === 'unseen');
     }
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it.each(['in flight', 'summary', 408, 409])('keeps a task-only editor when a daily read fails: %s', async timing => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  page.setDefaultTimeout(4000);
+  try {
+    await page.addInitScript(() => {
+      sessionStorage.dayTask = 'outside';
+      Reflect.set(window, 'secondPlatform', true);
+    });
+    await page.goto(base + 'topics');
+    const rail = page.getByLabel('今天的安排');
+    await rail.getByText('今日新稿').click();
+    const scope = page.getByLabel('稿件范围');
+    const body = page.getByRole('textbox', { name:'正文', exact:true });
+    await ui(body).toBeVisible();
+    const url = page.url();
+    if (timing === 'in flight') {
+      await scope.getByRole('button', { name:/TikTok/ }).click();
+      await page.evaluate('window.holdDaily = true');
+      await page.getByRole('button', { name:'另存一版', exact:true }).click();
+      await page.waitForFunction('!!window.finishDaily');
+      await scope.getByRole('button', { name:/X ·/ }).click();
+    }
+    await body.fill('尚未保存的今日正文');
+    await body.evaluate(el => (el as HTMLTextAreaElement).setSelectionRange(2, 5));
+    const editor = await body.elementHandle();
+    if (typeof timing === 'number') await page.evaluate(status => { Reflect.set(window, 'listStatus', status); }, timing);
+    else await page.evaluate('window.failDaily = true');
+    if (timing === 'in flight') await page.evaluate('window.holdDaily = false; window.finishDaily()');
+    else await page.evaluate('window.refreshCapabilities({stamp:2})');
+    await ui(rail).toContainText('任务已变化或暂时无法读取');
+    await ui(rail.getByText('今日新稿')).toHaveCount(0);
+    expect(page.url()).toBe(url);
+    expect(await editor.evaluate(el => el.isConnected)).toBe(true);
+    await ui(body).toHaveValue('尚未保存的今日正文');
+    await ui(body).toBeFocused();
+    expect(await body.evaluate(el => {
+      const text = el as HTMLTextAreaElement;
+      return [text.selectionStart, text.selectionEnd];
+    })).toEqual([2, 5]);
+    if (timing !== 'in flight') {
+      await page.evaluate('window.failDaily = false; window.listStatus = undefined; window.refreshCapabilities({stamp:3})');
+      await ui(rail.getByText('今日新稿')).toBeEnabled();
+      await ui(body).toHaveValue('尚未保存的今日正文');
+      await page.getByRole('button', { name:'保存平台稿', exact:true }).click();
+      await ui(page.getByRole('button', { name:'放弃修改', exact:true })).toHaveCount(0);
+    } else {
+      page.once('dialog', dialog => dialog.accept());
+      await page.getByRole('button', { name:'返回作品', exact:true }).click();
+      await ui(body).toHaveCount(0);
+      await page.goBack();
+      await ui(page).toHaveURL(url);
+      await ui(body).toHaveCount(0);
+    }
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it.each(['denied', 'dayOff', 'wrongBrand', 'withdrawn'])('does not retain a task-only draft after %s', async outcome => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  try {
+    await page.addInitScript(() => { sessionStorage.dayTask = 'outside'; });
+    await page.goto(base + 'topics');
+    const rail = page.getByLabel('今天的安排');
+    await rail.getByText('今日新稿').click();
+    const body = page.getByRole('textbox', { name:'正文', exact:true });
+    await body.fill('只属于当前作品');
+    await page.evaluate('window.failDaily = true; window.refreshCapabilities({stamp:2})');
+    await ui(rail).toContainText('任务已变化或暂时无法读取');
+    await ui(body).toHaveValue('只属于当前作品');
+    await page.evaluate('window.failDaily = false; window.' + outcome + ' = true; window.refreshCapabilities({stamp:3})');
+    await ui(body).toHaveCount(0);
+    await page.evaluate('window.failDaily = true; window.refreshCapabilities({stamp:4})');
+    await page.waitForFunction('window.todayReads >= 5');
+    await ui(rail).toHaveAttribute('aria-busy', 'false');
+    await ui(body).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it.each(['sync', 'receipt', 'second read', 'conflict'])('respects the first task list if the %s fails', async failure => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  try {
+    await page.addInitScript(() => { sessionStorage.dayTask = 'outside'; });
+    await page.goto(base + 'topics');
+    const rail = page.getByLabel('今天的安排');
+    await rail.getByText('今日新稿').click();
+    const body = page.getByRole('textbox', { name:'正文', exact:true });
+    await body.fill('同一项任务保留');
+    const refresh = async (mode: string, stamp: number, withdrawn: boolean) => {
+      const reads = await page.evaluate<number>('window.todayReads');
+      await page.evaluate(({ mode, stamp, withdrawn, reads }) => {
+        Object.assign(window, { syncFailure:mode, withdrawn, failRead:mode === 'second read' ? reads + 2 : 0 });
+        Reflect.get(window, 'refreshCapabilities')({ stamp });
+      }, { mode, stamp, withdrawn, reads });
+      await page.waitForFunction(n => Reflect.get(window, 'todayReads') >= n, reads + (mode === 'second read' ? 2 : 1));
+      await ui(rail).toHaveAttribute('aria-busy', 'false');
+    };
+    if (failure === 'receipt') await refresh('sync', 2, false);
+    await refresh(failure, 3, false);
+    await ui(body).toHaveValue('同一项任务保留');
+    await refresh(failure, 4, true);
+    await ui(rail.getByText('今日新稿')).toHaveCount(0);
+    expect(await body.count()).toBe(0);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 15000);
+
+it.each(['platform', 'address'])('never carries a task-only editor to another %s on failure', async change => {
+  const { page, close, errors } = await openTab(browser, html, { summary });
+  try {
+    await page.addInitScript(() => { sessionStorage.dayTask = 'outside'; });
+    await page.goto(base + 'topics');
+    const rail = page.getByLabel('今天的安排');
+    await rail.getByText('今日新稿').click();
+    const body = page.getByRole('textbox', { name:'正文', exact:true });
+    await ui(body).toBeVisible();
+    if (change === 'platform') {
+      await body.fill('仅限原平台');
+      await page.evaluate("window.taskPlatform='tiktok'; window.syncFailure='sync'; window.refreshCapabilities({stamp:2})");
+      await ui(rail).toContainText('这次操作的结果还没确认');
+    } else {
+      await page.evaluate('window.failDaily=true; window.refreshCapabilities({stamp:2})');
+      await ui(rail).toContainText('任务已变化或暂时无法读取');
+      await ui(body).toBeVisible();
+      await page.evaluate(() => {
+        const next = new URL(location.href);
+        next.searchParams.set('slot', 'work-other');
+        history.pushState({}, '', next);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+    }
+    await ui(body).toHaveCount(0, { timeout:1500 });
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 15000);
