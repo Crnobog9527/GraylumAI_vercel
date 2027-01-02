@@ -372,7 +372,7 @@ function Suggestion({ publicationId, step, go, result, refresh, pub, source, fac
         conflict = !!active && e instanceof Error && e.message === 'GROWTH_VERSION_CONFLICT';
         throw e;
       });
-    }, active && refresh ? refresh : () => utils.growth.summary.invalidate({ businessId: facts.businessId }),
+    }, result && refresh ? refresh : () => utils.growth.summary.invalidate({ businessId: facts.businessId }),
       slot || command.current?.target ? 'adopt' : false);
     pending.current = false;
     setSaving(outcome.state);

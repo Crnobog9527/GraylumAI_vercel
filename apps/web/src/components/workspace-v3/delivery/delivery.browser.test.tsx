@@ -1042,7 +1042,7 @@ it('desktop advice retains definitive outcomes on read failure and refreshes on 
   } finally { await close(); }
 }, 30000);
 
-it('desktop advice survives an immediate offline refetch with the real query client', async () => {
+it('desktop advice handles legacy decisions and immediate offline refetches with the real query client', async () => {
   const entry = `
     import { createElement as h, useState } from 'react';
     import { createRoot } from 'react-dom/client';
@@ -1062,16 +1062,28 @@ it('desktop advice survives an immediate offline refetch with the real query cli
       day7:970, samples:6, place:1, suggestion:'opening', attempt:null, digest:'a'.repeat(64),
       advice:[{ key:'format-0', variable:'format', reason:'第七天的数据低于平时', change:'改用前后对比', metric:'views',
         facts:[{ name:'engage_rate', value:0.02, median:0.05, count:5, source:'computed' }] }] }];
+    const args = new URLSearchParams(location.search);
+    const legacy = args.has('legacy'), draft = args.has('draft');
+    if (legacy) { delete results[0].advice; delete results[0].digest; }
+    if (draft) Object.assign(facts.slots[0], { workItemId:'${id(12)}', state:'taken' });
+    const item = { workItemId:'${id(12)}', sourceAvailable:true, contentType:'video', content:[{id:'${id(13)}', kind:'script', version:1}] };
+    const responses = { 'growth.summary':facts, 'growth.reviewResults':results, 'growth.workCopy':{copy:null},
+      'opc.library':{businesses:[{businessId, accounts:[{items:[item]}]}]} };
     let saved = false;
-    const link = transportLink({url:location.origin+'/api/trpc', maxItems:10, headers:()=>({}), fetch:async input => {
+    const link = transportLink({url:location.origin+'/api/trpc', maxItems:10, headers:()=>({}), fetch:async (input, init) => {
       const url = new URL(input);
-      if (saved) {
+      if (saved && !legacy && !draft) {
         if (url.pathname.includes('reviewResults')) window.readFailed = true;
         throw new TypeError('Failed to fetch');
       }
       const payload = url.pathname.split('/').pop().split(',').map(path => {
-        if (path === 'growth.decideReview') saved = true;
-        return { result:{ data:path === 'growth.summary' ? facts : path === 'growth.reviewResults' ? results : {} } };
+        if (path === 'growth.decideReview') {
+          saved = true;
+          const body = JSON.parse(init.body);
+          const cmd = body[0] ?? body;
+          facts.tries = [{ ...cmd, id:'${id(81)}', targetSlotId:cmd.target?.id, revision:1, platform, state:cmd.decision, sourceDeleted:false }];
+        }
+        return { result:{ data:responses[path] ?? {} } };
       });
       return Response.json(url.searchParams.has('batch') ? payload : payload[0]);
     }});
@@ -1099,6 +1111,23 @@ it('desktop advice survives an immediate offline refetch with the real query cli
     await browserExpect(dialog).toContainText('周日手作');
     await page.keyboard.press('Escape');
     await browserExpect(dialog).toHaveCount(0);
+    for (const mode of ['legacy', 'legacy&draft', 'draft']) {
+      for (const accept of [true, false]) {
+        await page.goto(ORIGIN + '/review?' + mode);
+        const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+        if (accept) {
+          await button('下一条就试它').click();
+          await button('确认采纳').click();
+          await browserExpect(dialog).toContainText('已采纳');
+          await browserExpect(button('撤回采纳')).toBeEnabled();
+        } else {
+          await button('先不试').click();
+          await browserExpect(dialog).toContainText('先不试，原计划保持不变');
+          await browserExpect(button('重新选一处')).toBeEnabled();
+        }
+        await browserExpect(dialog).not.toContainText('刷新后查看');
+      }
+    }
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 30000);
