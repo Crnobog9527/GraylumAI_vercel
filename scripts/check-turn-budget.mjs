@@ -10,7 +10,7 @@
 // scenario with "enforce": true must not exceed its baseline -- the baseline is a ratchet that only gets smaller, and raising it
 // needs the Owner's approval. New-path scenarios (turn_open / turn_call_* / turn_close) are picked up from the same directory
 // once V2-3 adds them; until then there is none and the check says so.
-// Usage: node scripts/check-turn-budget.mjs --ci | --local-only [--update-baseline] [--only <name>] [--json]
+// Usage: node scripts/check-turn-budget.mjs --ci | --local-only [--host-stats] [--update-baseline] [--only <name>] [--json]
 import { readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -112,12 +112,20 @@ export async function loadScenarios(dir = join(ROOT, 'scripts/turn-budget')) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
+  const stats = (args.includes('--ci') || args.includes('--host-stats')) && !args.includes('--json')
+    ? await import('./turn-budget-host-stats.mjs').catch(() => null) : null;
+  // Diagnostics must never change the verdict or prevent cleanup.
+  function observe(probe) {
+    try { return probe?.(); } catch { return undefined; }
+  }
+  if (stats) process.once('exit', () => observe(stats.reportStepTime));
   const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
   const scenarios = (await loadScenarios()).filter(s => !only || s.name === only);
   if (!scenarios.length) { console.log('check-turn-budget: no scenario to run'); process.exit(0); }
   const { localDb } = await import('../packages/db/tests/runtime-view-perf/local-db.mjs');
   const baseline = existsSync(BASELINE) ? JSON.parse(readFileSync(BASELINE, 'utf8')) : {};
   const db = await localDb();
+  const finishStats = observe(() => stats?.startHostStats(db));
   const results = {};
   const failures = [];
   try {
@@ -154,7 +162,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         failures.push(...problems.map(p => `${scenario.name}: ${p}`));
       }
     }
-  } finally { await db.close(); }
+  } finally {
+    observe(finishStats);
+    await db.close();
+  }
   if (args.includes('--update-baseline')) {
     const next = { ...baseline };
     for (const [name, m] of Object.entries(results)) {
