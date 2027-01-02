@@ -30,7 +30,7 @@ test('measure counts each call as one round trip, takes the largest lock set and
   const client = {
     async query(sql, args) {
       queries.push(sql.trim().split(/\s+/).slice(0, 2).join(' '));
-      if (/FROM pg_stat_user_functions/.test(sql)) return { rows: [{ funcname: 'f', total_time: queries.filter(q => q === 'SELECT f($1)').length * 2.5 }] };
+      if (/FROM pg_stat_user_functions/.test(sql)) return { rows: [{ funcid: 1, funcname: 'f', pronargs: 1, pronargdefaults: 0, total_time: queries.filter(q => q === 'SELECT f($1)').length * 2.5 }] };
       if (/FROM pg_stat_user_tables/.test(sql)) return { rows: [{ relname: 't', seq_scan: 3 }] };
       if (/pg_locks/.test(sql)) {
         const n = queries.filter(q => q === 'SELECT f($1)').length * 10;
@@ -59,4 +59,43 @@ test('relation locks are classed as main path, ledger or the kind\'s own, and ea
   assert.deepEqual(compare({ roundTrips: 5, dbTimeMs: 60, relationLocks: 30, hotSeqScans: 0, lockClasses: { main: 10, mentor: 20 } }, e), []);
   assert.deepEqual(compare({ roundTrips: 5, dbTimeMs: 60, relationLocks: 30, hotSeqScans: 0, lockClasses: { main: 11, mentor: 20 } }, e),
     ['main locks 11 > baseline 10']);
+});
+
+test('charge the called overload regardless of row order, including calls with default arguments', async () => {
+  for (const arity of [10, 16]) {
+    for (const reverse of [false, true]) {
+      let after = false;
+      const client = { async query(sql) {
+        if (/FROM pg_stat_user_functions/.test(sql)) {
+          const rows = [
+            { funcid: 1, funcname: 'turn_call_begin', pronargs: 10, pronargdefaults: 0, total_time: 100 + (after && arity === 10 ? 7 : 0) },
+            // The 10-argument version may delegate to the 16-argument one. Its total already includes the nested call.
+            { funcid: 2, funcname: 'turn_call_begin', pronargs: 16, pronargdefaults: 0, total_time: 200 + (after ? 5 : 0) },
+            { funcid: 3, funcname: 'turn_open', pronargs: 6, pronargdefaults: 1, total_time: after ? 30 : 2 },
+          ];
+          after = true;
+          return { rows: reverse ? rows.reverse() : rows };
+        }
+        return { rows: [] };
+      } };
+      const result = await measure({ tables: [], async setup() {}, async run({ call }) {
+        await call('turn_open', Array(5).fill(null));
+        await call('turn_call_begin', Array(arity).fill(null));
+      } }, client);
+      assert.deepEqual(result.byFunction, { turn_open: 28, turn_call_begin: arity === 10 ? 7 : 5 });
+      assert.equal(result.dbTimeMs, arity === 10 ? 35 : 33);
+      assert.match(compare(result, { ...entry, dbTimeMs: 21.7 })[0], /dbTimeMs/);
+    }
+  }
+});
+
+test('missing or ambiguous function statistics cannot turn into a passing zero', async () => {
+  for (const ids of [[], [1, 2]]) {
+    const client = { async query(sql) {
+      return { rows: /FROM pg_stat_user_functions/.test(sql)
+        ? ids.map(funcid => ({ funcid, funcname: 'f', pronargs: 1, pronargdefaults: 0, total_time: 3 })) : [] };
+    } };
+    await assert.rejects(measure({ tables: [], async setup() {}, async run({ call }) { await call('f', [1]); } }, client),
+      /Expected one function counter for f\/1/);
+  }
 });
