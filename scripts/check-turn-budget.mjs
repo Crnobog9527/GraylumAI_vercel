@@ -48,13 +48,14 @@ export function compare(measured, entry) {
 export async function measure(scenario, client, { noSeqScan = false } = {}) {
   let roundTrips = 0, relationLocks = 0;
   const lockClasses = {};
-  const functions = async () => Object.fromEntries(
-    (await client.query('SELECT funcname, total_time FROM pg_stat_user_functions')).rows.map(r => [r.funcname, Number(r.total_time)]));
+  const functions = async () => (await client.query(`SELECT funcid, funcname, total_time, pronargs, pronargdefaults
+    FROM pg_stat_user_functions JOIN pg_proc ON oid = funcid WHERE schemaname = 'public'`)).rows;
   const scans = async () => Object.fromEntries((await client.query('SELECT relname, seq_scan FROM pg_stat_user_tables WHERE relname = ANY($1)',
     [scenario.tables])).rows.map(r => [r.relname, Number(r.seq_scan)]));
-  const counted = new Set();
+  const counted = new Map();
   const call = async (name, args = []) => {
-    counted.add(name);
+    if (!counted.has(name)) counted.set(name, new Set());
+    counted.get(name).add(args.length);
     roundTrips++;
     await client.query('BEGIN');
     try {
@@ -82,8 +83,20 @@ export async function measure(scenario, client, { noSeqScan = false } = {}) {
   await client.query('RESET enable_seqscan');
   let dbTimeMs = 0;
   const byFunction = {};
-  for (const name of counted) {
-    byFunction[name] = Number(((afterFunctions[name] ?? 0) - (beforeFunctions[name] ?? 0)).toFixed(1));
+  // Overloads have separate counters. Match the direct calls by arity (turn_open has a default argument).
+  // Summing by name would double-count a turn_call_begin that calls the other overload internally.
+  const before = new Map(beforeFunctions.map(row => [row.funcid, Number(row.total_time)]));
+  for (const [name, arities] of counted) {
+    const ids = new Set();
+    let elapsed = 0;
+    for (const n of arities) {
+      const matches = afterFunctions.filter(r => r.funcname === name && n >= r.pronargs - r.pronargdefaults && n <= r.pronargs);
+      if (matches.length !== 1) throw new Error(`Expected one function counter for ${name}/${n}, found ${matches.length}`);
+      const row = matches[0];
+      if (!ids.has(row.funcid)) elapsed += Number(row.total_time) - (before.get(row.funcid) ?? 0);
+      ids.add(row.funcid);
+    }
+    byFunction[name] = Number(elapsed.toFixed(1));
     dbTimeMs += byFunction[name];
   }
   const hotSeqScans = scenario.tables.reduce((sum, table) => sum + ((afterScans[table] ?? 0) - (beforeScans[table] ?? 0)), 0);
@@ -114,15 +127,19 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       // connection and reuses a cached plan after (locking the indexes it uses), so the lock counts read 136, 139, 124 on three runs in a
       // row. Then best of three on time (the counts are identical once warm); the scenario sets up its own data each run.
       for (let i = 0; i < WARMUP_RUNS; i++) await measure(scenario, db.client);
+      const timings = [];
       let best = null;
       for (let i = 0; i < 3; i++) {
         const m = await measure(scenario, db.client);
+        timings.push({ dbTimeMs: m.dbTimeMs, byFunction: m.byFunction });
         if (!best || m.dbTimeMs < best.dbTimeMs) best = m;
       }
       // One more run with sequential scans switched off: a scan that still happens has no index to use at all.
       best.hotSeqScans = (await measure(scenario, db.client, { noSeqScan: true })).hotSeqScans;
       const seconds = Number(((Date.now() - started) / 1000).toFixed(1));
       results[scenario.name] = { path: scenario.path, ...best, seconds };
+      // Keep the three measured samples for diagnosis, without logging call arguments or changing --json.
+      if (!args.includes('--json')) console.log(`Timing samples ${scenario.name}: ${JSON.stringify(timings)}`);
       const entry = baseline[scenario.name];
       const line = `${scenario.name} (${scenario.path}): ${best.roundTrips} round trips, ${best.dbTimeMs} ms in the database, `
         + `${best.relationLocks} relations locked at most (${Object.entries(best.lockClasses).map(([c, n]) => `${c} ${n}`).join(', ')}), `
