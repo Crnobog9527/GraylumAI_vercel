@@ -29,10 +29,14 @@ const client = `
   };
   trpc.opc.library.useQuery=()=>answer({businesses:[{businessId,accounts:[{items:[{workItemId,title:'拉坯'}]}]}]});
   for (const op of ['saveSlots','acceptGoals']) trpc.growth[op]={useMutation:()=>({})};
-  trpc.growth.reviewResults={useQuery:({publicationIds})=>answer(publications.filter(p=>publicationIds.includes(p.id)).map(p=>({
+  let resultsUpdatedAt = 1;
+  trpc.growth.reviewResults={useQuery:({publicationIds})=>({
+    dataUpdatedAt: resultsUpdatedAt,
+    refetch: async () => { resultsUpdatedAt++; refresh(); },
+    ...answer(publications.filter(p=>publicationIds.includes(p.id)).map(p=>({
     id:p.id,revision:p.revision,platform:p.platform,manual:true,reach:p===old?123:987,comments:3,shares:1,
     interactions:11,rate:0.1,includesSaves:true,day7:null,samples:1,place:null,suggestion:'opening',attempt:null
-  })))};
+  })))})};
   trpc.growth.simulationReceipt={useQuery:({publicationId})=>answer({contentVersion:publicationId===old.id?3:7,copyVersion:1})};
   trpc.growth.decideReview={useMutation:()=>({mutateAsync:async p=>{
     decisions.push(p);

@@ -402,3 +402,10 @@ export async function readPlanReceipt(db: Db, actor: string, input: z.output<typ
   if (error) throw refused('growth_plan_receipt', error);
   return planReceipt.nullable().parse(data);
 }
+
+/** Null server data probes the receipt only. A decision keeps computed evidence out of the client fingerprint. */
+export async function reviewWrite(db: Db, actor: string, input: object, server: object | null) {
+  const { data, error } = await db.rpc('growth_decide_review', { a: actor, p: input, p_server: server });
+  if (error) throw refused('growth_decide_review', error);
+  return data as WriteResults['growth_decide_review'] | null;
+}

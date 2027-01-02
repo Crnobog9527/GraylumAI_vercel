@@ -83,3 +83,135 @@ BEGIN
  LEFT JOIN ranked r ON r.id=p.id;
  RETURN result;
 END $function$;
+
+-- growth_review_results(uuid,uuid,uuid[],boolean)
+CREATE OR REPLACE FUNCTION public.growth_review_results(a uuid, b uuid, p_ids uuid[], p_advice boolean)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE old_rows jsonb:=growth_review_results(a,b,p_ids); result jsonb;
+BEGIN
+ IF p_advice IS NOT TRUE THEN RETURN old_rows; END IF;
+ WITH requested AS (
+  SELECT g.*,v AS original FROM jsonb_array_elements(old_rows) v JOIN growth_publications g ON g.id=(v->>'id')::uuid
+  WHERE g.actor_id=a AND g.business_id=b AND NOT EXISTS(
+   SELECT FROM opc_work_ui u WHERE u.actor_id=a AND u.work_item_id=g.work_item_id AND u.deleted)
+ ), eligible AS (
+  SELECT p.id,p.platform_post_id,p.posted_at,p.connection_id,p.source,p.updated_at,c.platform,coalesce(p.post_url,p.platform_post_id) link
+  FROM social_posts p JOIN social_connections c ON c.id=p.connection_id AND c.actor_id=a AND c.business_id=b
+  WHERE p.actor_id=a AND c.role='own' AND c.status IN ('connected','reauth_required','quarantined')
+    AND c.id IN (SELECT connection_id FROM requested) AND NOT p.work_erased AND p.posted_at<=now()
+    AND NOT EXISTS(SELECT FROM growth_publications x LEFT JOIN opc_work_ui u ON u.actor_id=a AND u.work_item_id=x.work_item_id
+      WHERE x.actor_id=a AND x.post_id=p.id AND (x.simulated OR u.deleted))
+ ), canonical AS (
+  SELECT DISTINCT ON(connection_id,platform_post_id) * FROM eligible
+  ORDER BY connection_id,platform_post_id,source='manual',updated_at DESC,id
+ ), requested_links AS MATERIALIZED (
+  -- Resolve only requested publications before matching by link, not every canonical post against the entire account.
+  SELECT g.*,o.link FROM requested g
+   LEFT JOIN eligible e ON e.id=g.post_id AND e.connection_id=g.connection_id AND e.platform=g.platform
+   LEFT JOIN canonical o ON o.connection_id=e.connection_id AND o.platform_post_id=e.platform_post_id
+ ), posts AS (
+  SELECT DISTINCT ON(connection_id,link) * FROM canonical ORDER BY connection_id,link,source='manual',updated_at DESC,id
+ ), raw AS (
+  SELECT p.*,f.day7 m FROM posts p JOIN social_post_facts f ON f.post_id=p.id AND f.actor_id=a AND f.business_id=b
+   AND f.connection_id=p.connection_id AND f.platform=p.platform AND f.posted_at=p.posted_at
+  WHERE f.day7_on<=(now() AT TIME ZONE 'UTC')::date AND p.posted_at<=now()-interval '7 days'
+ ), normalized AS (
+  SELECT id,connection_id,posted_at,source,platform,
+   CASE WHEN platform='x' THEN coalesce(m->'public_metrics.impression_count',m->'impressions',m->'views')
+    WHEN platform='tiktok' THEN coalesce(m->'view_count',m->'views') ELSE m->'views' END reach,
+   CASE platform WHEN 'x' THEN coalesce(m->'public_metrics.like_count',m->'likes')
+    WHEN 'tiktok' THEN coalesce(m->'like_count',m->'likes') ELSE m->'likes' END likes,
+   CASE platform WHEN 'x' THEN coalesce(m->'public_metrics.reply_count',m->'comments')
+    WHEN 'tiktok' THEN coalesce(m->'comment_count',m->'comments') ELSE m->'comments' END comments,
+   CASE platform WHEN 'x' THEN coalesce(m->'public_metrics.retweet_count',m->'shares')
+    WHEN 'tiktok' THEN coalesce(m->'share_count',m->'shares') ELSE m->'shares' END shares,
+   CASE platform WHEN 'x' THEN coalesce(m->'public_metrics.bookmark_count',m->'saves')
+    WHEN 'instagram' THEN coalesce(m->'saved',m->'saves') ELSE m->'saves' END saves
+  FROM raw
+ ), numbers AS MATERIALIZED (
+  SELECT id,connection_id,posted_at,source,platform,reach::numeric n,
+   CASE WHEN jsonb_typeof(likes)='number' AND likes>='0'::jsonb THEN likes::numeric END l,
+   CASE WHEN jsonb_typeof(comments)='number' AND comments>='0'::jsonb THEN comments::numeric END c,
+   CASE WHEN jsonb_typeof(shares)='number' AND shares>='0'::jsonb THEN shares::numeric END s,
+   CASE WHEN jsonb_typeof(saves)='number' AND saves>='0'::jsonb THEN saves::numeric END saved
+  FROM normalized WHERE jsonb_typeof(reach)='number' AND reach>='0'::jsonb
+ ), rates AS MATERIALIZED (
+  SELECT id,connection_id,posted_at,source,platform,n,(saved IS NOT NULL) has_saves,
+    (l+c+s+coalesce(saved,0))/nullif(n,0) engagement,c/nullif(n,0) comments,
+    s/nullif(n,0) shares,saved/nullif(n,0) saves
+  FROM numbers
+ ), peers AS MATERIALIZED (
+  -- percentile_cont takes doubles. Convert each historical value once, keeping exact current values for the snapshot.
+  SELECT connection_id,posted_at,has_saves,n::float8 n,engagement::float8 engagement,
+    comments::float8 comments,shares::float8 shares,saves::float8 saves FROM rates
+ ), shots AS (
+  SELECT DISTINCT ON(p.id) p.id,p.posted_at,p.connection_id,jsonb_build_object('id',d.id,'postId',p.id,'platform',d.platform,
+    'source',d.source,'rates',d.rates,'openingText',null,'videoSeconds',d.video_seconds,'dropSecond',d.drop_second,
+    'capturedOn',d.captured_on,'reviewRunId',null) shot
+  FROM posts p JOIN social_post_diagnostics d ON d.actor_id=a AND d.business_id=b AND d.post_id=p.id AND d.platform=p.platform
+  WHERE d.source='screenshot' AND d.captured_on<=(now() AT TIME ZONE 'UTC')::date ORDER BY p.id,d.captured_on DESC,d.id
+ ), enriched AS MATERIALIZED (
+  SELECT g.id,g.original || jsonb_build_object(
+   'mature',coalesce(p.posted_at,g.published_at)<=now()-interval '7 days','direction',src.direction,
+   -- One history scan per requested post for all five metrics. Keep each sample count independent.
+   'dayFacts',coalesce((SELECT jsonb_agg(jsonb_build_object('name',f.k,'value',f.val,'median',f.mid,'count',f.n,
+    'source',CASE WHEN x.source='manual' THEN 'user' ELSE 'computed' END) ORDER BY f.k)
+    FROM rates x CROSS JOIN LATERAL (
+     SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY y.n) reach,count(*) nr,
+      percentile_cont(0.5) WITHIN GROUP (ORDER BY y.engagement) FILTER(WHERE y.has_saves=x.has_saves) engagement,
+      count(y.engagement) FILTER(WHERE y.has_saves=x.has_saves) ne,
+      percentile_cont(0.5) WITHIN GROUP (ORDER BY y.comments) comments,count(y.comments) nc,
+      percentile_cont(0.5) WITHIN GROUP (ORDER BY y.shares) shares,count(y.shares) ns,
+      percentile_cont(0.5) WITHIN GROUP (ORDER BY y.saves) saves,count(y.saves) nv
+     FROM peers y WHERE y.connection_id=x.connection_id AND y.posted_at<x.posted_at
+    ) peer CROSS JOIN LATERAL (VALUES
+      (CASE WHEN x.platform='x' THEN 'impressions' ELSE 'views' END,x.n,peer.reach,peer.nr),
+      ('engage_rate',x.engagement,peer.engagement,peer.ne),('comment_rate',x.comments,peer.comments,peer.nc),
+      ('share_rate',x.shares,peer.shares,peer.ns),('save_rate',x.saves,peer.saves,peer.nv)
+    ) f(k,val,mid,n) WHERE x.id=p.id AND f.val IS NOT NULL),'[]'),
+   'shot',(SELECT shot FROM shots WHERE id=p.id),
+   'history',coalesce((SELECT jsonb_agg(shot ORDER BY posted_at DESC,id) FROM (
+    SELECT * FROM shots s WHERE s.connection_id=p.connection_id AND s.posted_at<p.posted_at AND s.id<>p.id
+    ORDER BY s.posted_at DESC,s.id LIMIT 10) h),'[]'),
+   'next',(SELECT jsonb_build_object('id',s.id,'direction',s.direction,'phase',CASE WHEN s.direction IS NOT NULL AND
+      (s.planned_on<st.starts_on+14 OR NOT EXISTS(SELECT FROM growth_plan_slots earlier WHERE earlier.stage_id=s.stage_id
+        AND earlier.direction=s.direction AND earlier.planned_on<s.planned_on AND earlier.state IN ('open','taken') AND NOT earlier.undone_add))
+      THEN 'direction' WHEN s.planned_on<st.starts_on+21 THEN 'opening' ELSE 'length' END)
+     FROM growth_plan_slots s JOIN growth_stages st ON st.id=s.stage_id
+     WHERE s.stage_id=src.stage_id AND s.actor_id=a AND s.business_id=b AND s.state='open' AND NOT s.undone_add AND s.reminder_enabled
+       AND s.work_item_id IS NULL AND g.platform=ANY(s.platforms) AND s.planned_on>=src.planned_on
+       AND NOT EXISTS(SELECT FROM growth_tries t WHERE t.target_slot_id=s.id AND t.state='accepted')
+     ORDER BY s.planned_on,s.id LIMIT 1),
+   'saved',(SELECT jsonb_build_object('tryId',t.id,'item',t.basis->'advice') FROM growth_tries t
+     WHERE t.actor_id=a AND t.business_id=b AND t.publication_id=g.id AND t.platform=g.platform AND NOT t.source_deleted
+      AND t.state='accepted' AND jsonb_typeof(t.basis->'advice')='object' ORDER BY t.decided_at DESC,t.id LIMIT 1),
+   'tried',coalesce((SELECT jsonb_agg(x.statement ORDER BY x.statement) FROM (
+     SELECT l.statement FROM growth_lessons l WHERE l.business_id=b AND l.actor_id=a
+       AND (l.platform IS NULL OR l.platform=g.platform) AND l.choice='off'
+     UNION
+     SELECT t.change FROM growth_tries t JOIN growth_publications src_pub ON src_pub.id=t.publication_id
+       AND src_pub.actor_id=a AND src_pub.business_id=b AND src_pub.platform=g.platform AND NOT src_pub.simulated
+       AND src_pub.state='published'
+      WHERE t.actor_id=a AND t.business_id=b AND t.platform=g.platform AND NOT t.source_deleted
+       AND (t.state='accepted' OR (t.state='settled' AND t.carried_out IS TRUE))
+   ) x),'[]'),
+   'current',(SELECT jsonb_build_object('variable',t.variable,'metric',t.metric,'change',t.change,
+       'lessonId',l.id,'results',l.better+l.same+l.worse)
+     FROM growth_tries t JOIN growth_lessons l ON l.id=t.lesson_id AND l.actor_id=a AND l.business_id=b
+     JOIN growth_publications orig ON orig.id=t.publication_id AND NOT orig.simulated AND orig.state='published'
+     WHERE t.actor_id=a AND t.business_id=b AND t.target_work_item_id=g.work_item_id AND t.platform=g.platform
+      AND NOT t.source_deleted AND NOT l.source_deleted AND l.choice<>'off' AND l.statement=t.change
+      AND t.carried_out IS NOT FALSE AND ((t.state='settled' AND t.result_publication_id=g.id)
+       OR (t.state='accepted' AND t.decided_at<=g.published_at)) ORDER BY t.decided_at DESC,t.id LIMIT 1)
+  ) body
+  FROM requested_links g LEFT JOIN growth_plan_slots src ON src.work_item_id=g.work_item_id AND src.actor_id=a AND src.business_id=b
+   LEFT JOIN posts p ON p.connection_id=g.connection_id AND p.link=g.link
+ )
+ SELECT coalesce(jsonb_agg(body || jsonb_build_object('snapshot',encode(sha256(convert_to(body::text,'utf8')),'hex')) ORDER BY id),'[]')
+ INTO result FROM enriched;
+ RETURN result;
+END $function$;

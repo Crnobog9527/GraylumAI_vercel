@@ -49,6 +49,10 @@ export function reviewOn(env: Record<string, string | undefined> = process.env) 
   return firstLoopHost(env) === 'local' || positionsOn(env);
 }
 
+export function adviceOn(env: Record<string, string | undefined> = process.env) {
+  return reviewOn(env) && env.WORKSPACE_REVIEW_ADVICE === '1';
+}
+
 export function workVersionsOn(env: Record<string, string | undefined> = process.env) {
   return env.WORKSPACE_WORK_VERSIONS === '1' && positionsOn(env);
 }

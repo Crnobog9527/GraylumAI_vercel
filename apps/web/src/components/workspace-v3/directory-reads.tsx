@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { trpc } from '@/trpc/client';
 import { temporaryFailure, useDelayedRefresh, useGoalReads, useNavigationRefresh } from './account-reads';
 import type { GrowthSummary } from '@repo/api/src/shared/growth';
+import type { ReviewResult } from './delivery/publication-result';
 import { liveReviewEnabled, reviewSources } from './delivery/plan';
 import { useWorkspaceHistory } from './workspace-history';
 import type { WorkspaceView } from './workspace-url';
@@ -90,11 +91,13 @@ function WarmDraft({ visit, ready, drafts, version, first = false, wait = false 
 const reviewKey = (ids: string[]) => 'review:' + ids.join(',');
 const RememberReview = createContext<WarmProps['ready'] | null>(null);
 
-export function useReviewResults(businessId: string, publicationIds: string[], pinned = false) {
+export function useReviewResults(businessId: string, publicationIds: string[], pinned = false): {
+  query: ReturnType<typeof trpc.growth.reviewResults.useQuery<ReviewResult[] | null>>; warm: boolean;
+} {
   const id = reviewKey(publicationIds);
   const ready = useContext(RememberReview);
   const warm = useVerifiedRead(id) && !pinned;
-  const query = trpc.growth.reviewResults.useQuery({ businessId, publicationIds }, {
+  const query = trpc.growth.reviewResults.useQuery({ businessId, publicationIds, advice: true }, {
     enabled: !!publicationIds.length, retry: false, staleTime: 30_000, refetchOnMount: warm ? true : 'always',
     refetchOnWindowFocus: false, refetchOnReconnect: false,
   });

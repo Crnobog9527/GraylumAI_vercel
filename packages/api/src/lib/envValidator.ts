@@ -190,6 +190,7 @@ const envSchema = z.object({
   WORKSPACE_GOAL_COACH: z.enum(['0', '1']).optional(),
   NEXT_PUBLIC_COACH_PREVIEW: z.enum(['0', '1']).optional(),
   // These server flags also require an eligible workspace host.
+  WORKSPACE_REVIEW_ADVICE: z.enum(['0', '1']).optional(),
   WORKSPACE_PLATFORM_POSITION: z.enum(['0', '1']).optional(),
   WORKSPACE_WORK_VERSIONS: z.enum(['0', '1']).optional(),
   WORKSPACE_PLAN_CHANGES: z.enum(['0', '1']).optional(),

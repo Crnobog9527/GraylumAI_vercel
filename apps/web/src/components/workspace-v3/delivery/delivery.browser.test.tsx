@@ -21,8 +21,20 @@ const fixture = `
   const scenario = args.get('scenario');
   const channel = scenario === 'x' ? 'x' : 'instagram';
   let extra = false, revision = 1;
+  let offered, persisted, renewed = false, dataUpdatedAt = 1;
   trpc.growth.reviewResults = { useQuery: ({ publicationIds }) => {
     if (!scenario) return answer(null);
+    const refetch = async () => {
+      log.push('refetch');
+      if (args.has('again') && tries[0]?.state === 'withdrawn') {
+        if (args.has('delayAdvice')) await new Promise(resolve => setTimeout(resolve, 1500));
+        renewed = true;
+      }
+      if (!args.has('readFail') && (!args.has('offline') || persisted)) dataUpdatedAt++;
+      refresh();
+    };
+    if ((args.has('readFail') || args.has('offline') && !persisted) && log.includes('refetch'))
+      return { dataUpdatedAt, data:undefined, isFetchedAfterMount:true, isError:true, refetch };
     const both = extra && publicationIds.length === 2 && publicationIds.includes('${id(30)}');
     if (!publicationIds.includes('${id(6)}') || (!both && publicationIds.length !== 1)) throw Error('Wrong publication');
     window.reviewIds = publicationIds;
@@ -35,9 +47,31 @@ const fixture = `
       samples: absent ? 0 : single ? 1 : 6,
       place: single || absent ? null : last ? 6 : 1, suggestion: 'opening',
       attempt: single ? null : { variable: 'opening', metric: x ? 'impressions' : last ? 'comments' : 'views', adopted: 2 } };
+    if (args.has('advice')) {
+      original.digest = (renewed ? 'b' : 'a').repeat(64);
+      if (args.has('wait')) Object.assign(original, { day7: null, samples: 0, place: null });
+      original.advice = [
+        args.has('wait') ? { key:'wait', variable:null, reason:'还不到 7 天，数据稳定后再判断', facts:[] }
+          : { key:'format-0', variable:'format', reason:'第七天的数据低于平时，可以先试', change:'改用前后对比来说明做法',
+              metric:'views', hint:true, facts:[{name:'engage_rate',value:0.02,median:0.05,count:5,source:'computed'}] },
+        { key:'length-0', variable:'length', change:'缩短铺垫，把重点往前放', metric:'views', reason:'只是猜想', facts:[] }
+      ];
+    }
+    if (args.has('direction')) {
+      original.directionSlot = '${id(7)}';
+      original.advice.unshift({ key:'direction-0', variable:'direction', change:'按计划换方向，先不改拍法',
+        metric:'views', reason:'下一条还在试方向', facts:[] });
+    }
+    if (args.has('exhausted')) original.advice = [{ key:'wait', variable:null, reason:'能试的几处都试过了，可以和教练商量换个方向', facts:[] }];
+    if (args.has('same')) Object.assign(original.advice[0], { key:'direction-1', change:'按计划换一个例子，先不改拍法' });
+    if (args.has('advice') && args.has('race')) original.advice.push({
+      key:'ending-0', variable:'ending', change:'结尾只问一个问题，让人愿意留言', metric:'comments', reason:'评论少', facts:[]
+    });
+    offered = original.advice;
+    if (persisted) original.saved = persisted;
     const latest = { ...original, id: '${id(30)}', revision: 1, reach: 246, comments: 1, shares: 0,
       interactions: 12, rate: 12 / 246, day7: null, place: null, attempt: null };
-    return { refetch: async () => log.push('refetch'), ...answer(both ? [latest, original] : [original]) };
+    return { dataUpdatedAt, refetch, ...answer(both ? [latest, original] : [original]) };
   } };
   const alternate = args.has('race') ? { ...item, workItemId: '${id(12)}', title: '第三件作品',
     content: [{ ...item.content[0], id: '${id(13)}' }] } : null;
@@ -54,14 +88,14 @@ const fixture = `
   }
   if (args.has('noBody')) item.content = [];
   let tries = args.has('accepted') ? [attempt] : [];
-  let refresh;
+  let refresh, planTries;
   trpc.growth.summary.useQuery = input => {
     const [, setVersion] = useSummaryState(0);
     refresh = () => setVersion(v => v + 1);
     window.publishAnother = () => { extra = true; refresh(); };
     const moved = args.has('move') && localStorage.getItem('moved') === 'yes';
     const failed = args.has('failureAfter') && log.includes('check');
-    return answer({ ...readSummary(input).data, reviewAvailable: !!scenario, asOf: '2026-12-26T12:00:00Z', tries,
+    return answer({ ...readSummary(input).data, reviewAvailable: !!scenario, asOf: '2026-12-26T12:00:00Z', tries: planTries ?? tries,
       ...(args.has('fromGoals') ? {
         stage: { id: 'stage', number: 1, startsOn: '2026-12-25', revision: 1, planRevision: 1, timeZone: 'Asia/Shanghai' },
         goals: [{ platform: 'instagram', weeks: [100,200,300,400], positioningVersionId: 'v1' }],
@@ -100,9 +134,21 @@ const fixture = `
       item.content[0] = { ...item.content[0], version: 4, id: '${id(10)}', body: '另一个窗口刚保存的新稿' };
       throw new Error('GROWTH_VERSION_CONFLICT');
     }
+    if (args.has('offline') && !log.includes('refetch')) throw new Error('response lost');
+    if (args.has('readFail') && !args.has('commit')) return {};
     if (args.has('commit')) {
       const state = cmd.result?.kind || cmd.decision;
+      if (cmd.adviceKey) {
+        if (args.has('again') && tries[0]?.state === 'withdrawn' && cmd.digest !== 'b'.repeat(64))
+          throw new Error('GROWTH_VERSION_CONFLICT');
+        const chosen = offered.find(x => x.key === cmd.adviceKey);
+        persisted = { tryId:attempt.id, item:chosen };
+        tries = [{ ...attempt, ...cmd, ...chosen, state }];
+        return { tryId:attempt.id };
+      }
+      if (args.has('delayPlan') && state === 'withdrawn') planTries = tries;
       tries = [{ ...attempt, ...cmd, state }];
+      if (args.has('again') && state === 'withdrawn') { persisted = undefined; return {}; }
     }
     throw new Error('response lost');
   } }) };
@@ -117,10 +163,14 @@ const fixture = `
     opc: { library: { fetch: async () => ({ businesses: [{ businessId, accounts: [{ items: [item,nextWork,alternate].filter(Boolean) }] }] }) } },
     growth: {
       workCopy: { fetch: async input => {
-        if (alternate && input.workItemId === nextWork.workItemId) await new Promise(resolve => window.finishFirst = resolve);
+        if (alternate && input.workItemId === nextWork?.workItemId) await new Promise(resolve => window.finishFirst = resolve);
         return { copy: null };
       } },
-      summary: { invalidate: async () => { log.push('check'); if (scenario === 'stale') revision = 2; refresh(); } }
+      summary: { invalidate: async () => { log.push('check');
+        if (args.has('delayPlan') && tries[0]?.state === 'withdrawn') await new Promise(resolve => setTimeout(resolve, 700));
+        planTries = undefined;
+        if (scenario === 'stale') revision = 2;
+        refresh(); } }
     }
   });
 `;
@@ -847,3 +897,237 @@ it('returns from a preview to both publications without adopting or mixing their
     expect(errors).toEqual([]);
   } finally { await close(); }
 }, 20000);
+
+it('desktop advice shows evidence, withholds wait-only adoption and retries only the original choice', async () => {
+  const { page, close, errors } = await openTab(browser, html, { width: 1440, height: 900, summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(5000);
+    const url = ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&real&scenario=full&advice&slot=' + id(5);
+    const dialog = page.getByRole('dialog');
+    const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+    await page.goto(url + '&exhausted');
+    await browserExpect(dialog).toContainText('能试的几处都试过了');
+    expect(await button('换一处试').count()).toBe(0);
+    expect(await button('下一条就试它').count()).toBe(0);
+    await page.goto(url + '&direction&commit');
+    await button('下一条就试它').click();
+    await browserExpect(dialog).not.toContainText('记为待验证的经验');
+    await button('确认采纳').click();
+    await browserExpect(dialog).toContainText('已采纳');
+    await page.goto(url + '&wait');
+    await browserExpect(dialog).toContainText('还不到 7 天');
+    expect(await button('下一条就试它').count()).toBe(0);
+    await button('换一处试').click();
+    await button('就试这一处').click();
+    await browserExpect(dialog).toContainText('缩短铺垫');
+    await page.goto(url);
+    await browserExpect(dialog).toContainText('互动率 2%，以往 5 条的中位数 5%');
+    await browserExpect(dialog).toContainText('补一张后台截图');
+    await button('下一条就试它').click();
+    await button('确认采纳').click();
+    await button('重试同一决定').click();
+    const saves = await page.evaluate<unknown[]>('window.deliveryLog.filter(x=>typeof x==="object")');
+    expect(saves).toHaveLength(2);
+    expect(saves[1]).toEqual(saves[0]);
+    expect(saves[0]).toMatchObject({ adviceKey: 'format-0', digest: 'a'.repeat(64), target: { id: id(7) } });
+    expect(saves[0]).not.toHaveProperty('basis');
+    await page.goto(url + '&refuse');
+    await button('下一条就试它').click();
+    await button('确认采纳').click();
+    await browserExpect(dialog).toContainText('重新查看建议');
+    expect(await button('确认采纳').count()).toBe(0);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);
+
+it('desktop advice retains saved evidence and never substitutes a draft-incompatible choice', async () => {
+  const { page, close, errors } = await openTab(browser, html, { width: 1440, height: 900, summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(5000);
+    const url = ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&real&scenario=full&advice&slot=' + id(5);
+    const dialog = page.getByRole('dialog');
+    const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+    for (const mode of ['&commit', '&readFail&commit']) for (const [suffix, title, evidence] of [
+      ['&race&format', '改形式', '互动率 2%，以往 5 条的中位数 5%'],
+      ['', '改形式', '互动率 2%，以往 5 条的中位数 5%'],
+      ['&direction', '按计划换方向', '下一条还在试方向'],
+      ['&direction&same', '按计划换一个例子', '下一条还在试方向'],
+      ['&race', '改长度', '只是猜想'],
+    ] as const) {
+      await page.goto(url + mode + suffix);
+      if (suffix === '&race') {
+        await button('换一处试').click();
+        await dialog.getByText('长度', { exact: true }).click();
+        await button('就试这一处').click();
+      }
+      await button('下一条就试它').click();
+      await browserExpect(dialog.locator('option')).toHaveCount(1);
+      await button('确认采纳').click();
+      await browserExpect(dialog).toContainText(mode === '&commit' ? '已采纳' : '决定已保存');
+      await browserExpect(dialog).toContainText('周日手作');
+      await browserExpect(dialog).not.toContainText(/请重新选择下一条|没有可用的下一条安排/);
+      await browserExpect(dialog).toContainText(title);
+      await browserExpect(dialog).toContainText(evidence);
+    }
+    await page.goto(url + '&race');
+    await button('换一处试').click();
+    await dialog.getByText('结尾', { exact: true }).click();
+    await button('就试这一处').click();
+    await button('下一条就试它').click();
+    await dialog.locator('select').selectOption(id(14));
+    await browserExpect(dialog).toContainText('改结尾');
+    await button('确认采纳').click();
+    expect(await page.evaluate('window.deliveryLog.find(x=>typeof x==="object")'))
+      .toMatchObject({ variable: 'ending', metric: 'comments', target: { id: id(14) } });
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);
+
+it('desktop advice preserves a decision when both save response and refetch are lost', async () => {
+  const { page, close, errors } = await openTab(browser, html, { width: 1440, height: 900, summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(5000);
+    const url = ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&real&scenario=full&advice&slot=' + id(5);
+    const dialog = page.getByRole('dialog');
+    const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+    await page.goto(url + '&offline&commit');
+    await button('下一条就试它').click();
+    await button('确认采纳').click();
+    await browserExpect(button('重试同一决定')).toBeEnabled();
+    await browserExpect(dialog).toContainText('互动率 2%，以往 5 条的中位数 5%');
+    await button('重试同一决定').click();
+    await browserExpect(dialog).toContainText('已采纳');
+    await browserExpect(dialog).toContainText('互动率 2%，以往 5 条的中位数 5%');
+    const saves = await page.evaluate<unknown[]>('window.deliveryLog.filter(x=>typeof x==="object")');
+    expect(saves).toHaveLength(2);
+    expect(saves[0]).toHaveProperty('requestId');
+    expect(saves[1]).toEqual(saves[0]);
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);
+
+it('desktop advice retains definitive outcomes on read failure and refreshes on withdrawal', async () => {
+  const { page, close, errors } = await openTab(browser, html, { width: 1440, height: 900, summary: { source: 'live', brands: [brand] } });
+  try {
+    page.setDefaultTimeout(5000);
+    const url = ORIGIN + '/app/workspace?business=' + businessId + '&tab=review&platform=instagram&real&scenario=full&advice&slot=' + id(5);
+    const dialog = page.getByRole('dialog');
+    const click = (name: string) => dialog.getByRole('button', { name, exact: true }).click();
+    for (const suffix of ['&readFail', '&readFail&refuse', '&readFail&commit',
+      '&again&commit', '&again&commit&delayPlan', '&again&commit&delayAdvice']) {
+      await page.goto(url + suffix);
+      await click('下一条就试它');
+      await click('确认采纳');
+      if (suffix.includes('readFail')) {
+        await browserExpect(dialog).toContainText(suffix.includes('refuse') ? '未保存' : '决定已保存');
+        await browserExpect(dialog).toContainText('互动率 2%');
+        await page.keyboard.press('Escape');
+        await browserExpect(dialog).toHaveCount(0);
+      } else {
+        await click('撤回采纳');
+        await click('确认撤回');
+        if (suffix.includes('delayAdvice')) {
+          await page.waitForTimeout(350);
+          await browserExpect(dialog.getByText('下一条就试它')).toHaveCount(0);
+        }
+        await browserExpect(dialog).toContainText('已撤回');
+        expect(await page.evaluate('window.deliveryLog.filter(x=>x==="refetch").length')).toBe(2);
+        await click('下一条就试它');
+        await click('确认采纳');
+        await browserExpect(dialog).toContainText('已采纳');
+        expect(await page.evaluate('window.deliveryLog.filter(x=>x.adviceKey).at(-1).digest')).toBe('b'.repeat(64));
+      }
+    }
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);
+
+it('desktop advice handles legacy decisions and immediate offline refetches with the real query client', async () => {
+  const entry = `
+    import { createElement as h, useState } from 'react';
+    import { createRoot } from 'react-dom/client';
+    import '@/app/globals.css';
+    import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+    import { trpc } from '@/trpc/client';
+    import { transportLink } from '@/trpc/transport-link';
+    import { Review } from '@/components/workspace-v3/delivery/review';
+    const businessId = '${businessId}', workItemId = '${id(2)}', slotId = '${id(5)}', platform = 'instagram';
+    const facts = { businessId, reviewAvailable:true, stage:null, today:'2026-12-26', asOf:'2026-12-26T06:00:00Z',
+      days:[], goals:[], lessons:[], connections:[], undated:[], waiting:[], tries:[],
+      publications:[{id:'${id(6)}', workItemId, platform, revision:1, publishedAt:'2026-11-18T10:00:00Z', state:'published', simulated:false}],
+      slots:[
+        {id:'${id(7)}', workItemId:null, revision:1, title:'周日手作', state:'open', plannedOn:'2026-12-27', platforms:[platform]},
+        {id:slotId, workItemId, revision:1, title:'周末手作', state:'taken', plannedOn:'2026-12-26', platforms:[platform]}] };
+    const results = [{id:'${id(6)}', revision:1, platform, reach:1077, comments:3, shares:3, interactions:56, rate:0.05,
+      day7:970, samples:6, place:1, suggestion:'opening', attempt:null, digest:'a'.repeat(64),
+      advice:[{ key:'format-0', variable:'format', reason:'第七天的数据低于平时', change:'改用前后对比', metric:'views',
+        facts:[{ name:'engage_rate', value:0.02, median:0.05, count:5, source:'computed' }] }] }];
+    const args = new URLSearchParams(location.search);
+    const legacy = args.has('legacy'), draft = args.has('draft');
+    if (legacy) { delete results[0].advice; delete results[0].digest; }
+    if (draft) Object.assign(facts.slots[0], { workItemId:'${id(12)}', state:'taken' });
+    const item = { workItemId:'${id(12)}', sourceAvailable:true, contentType:'video', content:[{id:'${id(13)}', kind:'script', version:1}] };
+    const responses = { 'growth.summary':facts, 'growth.reviewResults':results, 'growth.workCopy':{copy:null},
+      'opc.library':{businesses:[{businessId, accounts:[{items:[item]}]}]} };
+    let saved = false;
+    const link = transportLink({url:location.origin+'/api/trpc', maxItems:10, headers:()=>({}), fetch:async (input, init) => {
+      const url = new URL(input);
+      if (saved && !legacy && !draft) {
+        if (url.pathname.includes('reviewResults')) window.readFailed = true;
+        throw new TypeError('Failed to fetch');
+      }
+      const payload = url.pathname.split('/').pop().split(',').map(path => {
+        if (path === 'growth.decideReview') {
+          saved = true;
+          const body = JSON.parse(init.body);
+          const cmd = body[0] ?? body;
+          facts.tries = [{ ...cmd, id:'${id(81)}', targetSlotId:cmd.target?.id, revision:1, platform, state:cmd.decision, sourceDeleted:false }];
+        }
+        return { result:{ data:responses[path] ?? {} } };
+      });
+      return Response.json(url.searchParams.has('batch') ? payload : payload[0]);
+    }});
+    const queryClient = new QueryClient({defaultOptions:{queries:{retry:false}}});
+    const client = trpc.createClient({links:[link]});
+    function Host() {
+      const q = trpc.growth.summary.useQuery({businessId});
+      const [closed, close] = useState(false);
+      return q.data && !closed ? h(Review,{closeReview:()=>close(true),view:{tab:'review',platform,brand:${JSON.stringify(brand)}},facts:q.data,slotId,open(){}}) : null;
+    }
+    createRoot(document.getElementById('root')).render(h(trpc.Provider,{client,queryClient},
+      h(QueryClientProvider,{client:queryClient},h(Host))));
+  `;
+  const bundle = await buildWorkspacePage('', entry);
+  if (process.env.WORKSPACE_V3_SHOTS) writeFileSync(process.env.WORKSPACE_V3_SHOTS + '/offline.html', bundle);
+  const { page, close, errors } = await openTab(browser, bundle);
+  try {
+    await page.goto(ORIGIN + '/review');
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: '下一条就试它' }).click();
+    await dialog.getByRole('button', { name: '确认采纳' }).click();
+    await page.waitForFunction('window.readFailed');
+    await browserExpect(dialog).toContainText('决定已保存');
+    await browserExpect(dialog).toContainText('互动率 2%');
+    await browserExpect(dialog).toContainText('周日手作');
+    await page.keyboard.press('Escape');
+    await browserExpect(dialog).toHaveCount(0);
+    for (const mode of ['legacy', 'legacy&draft', 'draft']) {
+      for (const accept of [true, false]) {
+        await page.goto(ORIGIN + '/review?' + mode);
+        const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+        if (accept) {
+          await button('下一条就试它').click();
+          await button('确认采纳').click();
+          await browserExpect(dialog).toContainText('已采纳');
+          await browserExpect(button('撤回采纳')).toBeEnabled();
+        } else {
+          await button('先不试').click();
+          await browserExpect(dialog).toContainText('先不试，原计划保持不变');
+          await browserExpect(button('重新选一处')).toBeEnabled();
+        }
+        await browserExpect(dialog).not.toContainText('刷新后查看');
+      }
+    }
+    expect(errors).toEqual([]);
+  } finally { await close(); }
+}, 30000);

@@ -12,7 +12,8 @@ import { type ReviewResult, evidence, PublicationMetrics, PublicationResult, rea
 import { ReviewProgress } from './review-progress';
 import r from './review-progress.module.css';
 import { coverNote, metricName, parts, suggestionsByPart, watch, type Part } from './plan';
-import { decision, latestLive, liveReviewEnabled, nextSlots, planSlots, priorDecision, reviewSources, slotName, type Slot } from './plan';
+import { labels, Evidence, AdviceOptions } from './advice';
+import { adviceDecision, decision, latestLive, liveReviewEnabled, nextSlots, planSlots, priorDecision, reviewSources, slotName, type Slot } from './plan';
 import { useReviewResults } from '../directory-reads';
 import { Receipt } from './publish';
 import { findWork } from '../writing/model';
@@ -38,15 +39,13 @@ function ReviewQuery(props: LoopPageProps) {
   const publicationIds = selected.length && selected.every(x => initialIds.includes(x.pub.id)) ? initialIds : ids;
   const { query, warm } = useReviewResults(facts.businessId, publicationIds, !!slotId);
   const { data, isError, isFetchedAfterMount, refetch } = query;
-  const retry = () => {
-    void utils.growth.summary.invalidate({ businessId: facts.businessId });
-    void refetch();
-  };
+  const retry = () => Promise.allSettled([utils.growth.summary.invalidate({ businessId: facts.businessId }), refetch()]);
   return <ReviewPage {...props} results={(warm || isFetchedAfterMount) && !isError ? data ?? [] : []}
-    retryResults={retry} pending={!warm && !isFetchedAfterMount && !isError} />;
+    readAt={query.dataUpdatedAt} retryResults={retry} pending={!warm && !isFetchedAfterMount && !isError} />;
 }
 
-function ReviewPage(props: LoopPageProps & { results?: readonly ReviewResult[]; pending?: boolean; retryResults?: () => void }) {
+function ReviewPage(props: LoopPageProps & {
+  readAt?: number; results?: readonly ReviewResult[]; pending?: boolean; retryResults?: () => Promise<unknown> }) {
   const { facts, slotId, view, open, results } = props;
   const resultFor = (pub: GrowthPublication) => results?.find(row =>
     row.id === pub.id && row.platform === pub.platform && row.revision === pub.revision);
@@ -59,8 +58,8 @@ function ReviewPage(props: LoopPageProps & { results?: readonly ReviewResult[]; 
   const selected = works.find(row => row.id === slotId);
   const matches = sources.filter(row => row.source.id === slotId);
   const active = matches.length === 1 ? matches[0] : undefined;
-  const result = active && resultFor(active.pub);
-  const prior = active && priorDecision(facts, active.pub);
+  const latest = active && resultFor(active.pub);
+  const current = active && priorDecision(facts, active.pub);
   const rows = works.flatMap(source => source.platforms.filter(p => scope === 'all' || p === scope)
     .map(platform => {
       const records = facts.publications.filter(pub => pub.workItemId === source.workItemId && pub.platform === platform);
@@ -73,11 +72,24 @@ function ReviewPage(props: LoopPageProps & { results?: readonly ReviewResult[]; 
         .filter(p => p.platform === platform && p.status === 'published') : undefined;
       return { source, platform, status, practice, scheduled, live, posts, current: live && resultFor(live) };
     }));
-  const [lockedKey, lock] = useState<string>();
-  const key = [slotId, active?.pub.id, active?.pub.revision, prior?.id, prior?.revision, prior?.state].join(':');
-  // A refreshed decision can replace the dialog contents before the old request settles.
-  const saving = lockedKey === key;
-  const setSaving = (busy: boolean) => lock(current => busy ? key : current === key ? undefined : current);
+  const publication = [facts.businessId, slotId, active?.pub.id, active?.pub.revision].join(':');
+  const [locked, lock] = useState<{
+    publication: string; result?: ReviewResult; prior: typeof current; readAt?: number; phase: 'saving' | Outcome['state'];
+  }>();
+  // Plan and evidence refresh independently. Keep the same dialog until both have settled.
+  const changedDecision = locked?.prior?.id !== current?.id || locked?.prior?.revision !== current?.revision ||
+    locked?.prior?.state !== current?.state;
+  // An immediate network error can reach the query observer after the mutation has settled.
+  const awaitingRead = locked?.result && locked.readAt === props.readAt;
+  const retain = locked?.publication === publication && (locked.phase === 'saving' ||
+    (locked.phase === 'uncertain' ? !changedDecision : awaitingRead && (!changedDecision || locked.phase === 'confirmed')));
+  if (locked && !retain) lock(undefined);
+  const saving = !!retain && (locked.phase === 'saving' || locked.phase === 'uncertain');
+  const prior = retain ? locked.prior : current;
+  const result = retain ? locked.result : latest;
+  const key = [publication, prior?.id, prior?.revision, prior?.state].join(':');
+  const setSaving: SaveLock['setSaving'] = phase => lock(previous =>
+    phase === 'saving' || previous?.publication === publication ? { publication, prior, result, phase, readAt: props.readAt } : previous);
   const [screen, show] = useState({ key, step: 'card' as Step });
   if (screen.key !== key) show({ key, step: 'card' });
   const pickingEmpty = screen.step === 'pick' && active && !nextSlots(facts, active.pub).length;
@@ -147,7 +159,8 @@ function ReviewPage(props: LoopPageProps & { results?: readonly ReviewResult[]; 
         </section>
       </>}
       </>}
-      {active && (active.pub.simulated || result) && <Suggestion result={result} key={key} step={step} go={next => show({ key, step: next })}
+      {active && (active.pub.simulated || result) && <Suggestion result={result} refresh={props.retryResults} key={key}
+        step={step} go={next => show({ key, step: next })}
         {...props} pub={active.pub} source={active.source} prior={prior} saving={saving} setSaving={setSaving} />}
       {result && step === 'card' && <PublicationMetrics row={result} />}
     </ReviewDialog>
@@ -205,12 +218,12 @@ function ReviewDialog({ step, page, saving, title, children }: {
   </dialog>;
 }
 
-type SaveLock = { setSaving: (saving: boolean) => void };
+type SaveLock = { setSaving: (phase: 'saving' | Outcome['state']) => void };
 const namedTarget = (slot: Slot) => 'nameUnavailable' in slot ? '这条作品' : '「' + slotName(slot) + '」';
 
-function Suggestion({ publicationId, step, go, result, pub, source, facts, open, prior, readOnly, saving, setSaving }: LoopPageProps & SaveLock & {
+function Suggestion({ publicationId, step, go, result, refresh, pub, source, facts, open, prior, readOnly, saving, setSaving }: LoopPageProps & SaveLock & {
   step: Step; go: (step: Step) => void;
-  result?: ReviewResult; pub: GrowthPublication; source: Slot; saving: boolean; prior: ReturnType<typeof priorDecision>;
+  refresh?: () => Promise<unknown>; result?: ReviewResult; pub: GrowthPublication; source: Slot; saving: boolean; prior: ReturnType<typeof priorDecision>;
 }) {
   const [part, setPart] = useState<Part>(result?.suggestion ?? 'opening');
   const [draft, pick] = useState<Part>(result?.suggestion ?? 'opening');
@@ -218,7 +231,19 @@ function Suggestion({ publicationId, step, go, result, pub, source, facts, open,
   const trigger = useRef<HTMLButtonElement>(null);
   const adopt = useRef<HTMLButtonElement>(null);
   const read = useRef(0);
-  const candidates = nextSlots(facts, pub);
+  // The plan removes an adopted slot before the evidence query necessarily succeeds.
+  const [submittedSlots, rememberSlots] = useState<ReturnType<typeof nextSlots>>();
+  const slots = submittedSlots ?? nextSlots(facts, pub);
+  const [selected, setSelected] = useState<string>();
+  const [choice, chooseKey] = useState<string>();
+  const options = !pub.simulated && prior?.state !== 'accepted' && (!slots.length || slots.some(slot => !slot.workItemId))
+    ? result?.advice : undefined;
+  const item = options?.find(x => x.key === selected) ?? options?.[0];
+  const compatible = parts(pub.platform).find(key => key === item?.variable
+    && suggestionsByPart[key][1] === item.change && watch(pub.platform, key) === item.metric);
+  const candidates = item?.variable === 'direction' ? slots.filter(s => !s.workItemId && s.id === result?.directionSlot)
+    : options ? [...slots.filter(s => !s.workItemId), ...slots.filter(s => compatible && s.workItemId)] : slots;
+  const [seen, setSeen] = useState(result?.digest);
   if (!candidates.length && reconsider && step === 'card' && !saving) setReconsider(false);
   const [slotId, select] = useState(candidates[0]?.id);
   const target = candidates.find(slot => slot.id === slotId);
@@ -227,22 +252,24 @@ function Suggestion({ publicationId, step, go, result, pub, source, facts, open,
   const [status, setStatus] = useState<'ready' | 'saving' | Outcome['state']>('ready');
   const [error, setError] = useState<string>();
   const pending = useRef(false);
-  const command = useRef<ReturnType<typeof decision> | null>(null);
+  const command = useRef<ReturnType<typeof decision | typeof adviceDecision> | null>(null);
   const save = trpc.growth.decideReview.useMutation({ retry: false });
   const utils = trpc.useUtils();
-  const variable = prior?.state === 'accepted' ? prior.variable : part;
-  const label = Object.hasOwn(suggestionsByPart, variable) ? suggestionsByPart[variable as Part][0] : null;
-  const metric = prior?.state === 'accepted' ? prior.metric : watch(pub.platform, part);
+  const active = prior?.state === 'accepted' ? (result?.saved?.tryId === prior.id ? result.saved.item : undefined) : item;
+  const variable = prior?.state === 'accepted' ? prior.variable : active?.variable ?? part;
+  const label = Object.hasOwn(labels, variable) ? labels[variable as keyof typeof labels] : null;
+  const metric = prior?.state === 'accepted' ? prior.metric : active?.metric ?? watch(pub.platform, part);
   const destination = prior?.state === 'accepted' ? facts.slots.find(row =>
     row.id === prior.targetSlotId && row.platforms.includes(pub.platform)
     && (!prior.targetWorkItemId || row.workItemId === prior.targetWorkItemId)
     && (row.state === 'open' || row.state === 'taken')) : step === 'preview' ? target : candidates[0];
-  const advice = prior?.state === 'accepted' ? prior.change : suggestionsByPart[part][1];
+  const advice = prior?.state === 'accepted' ? prior.change : active?.change ?? suggestionsByPart[part][1];
   const sourceName = slotName(source);
   const destinationName = destination ? slotName(destination) : '暂无可用安排';
-  const basis = <>
+  const basis = active?.variable === null ? <p>{active.reason}</p> : <>
     <h3><Sparkles aria-hidden="true" size={16} />下一条，我建议只试一处</h3>
-    <strong>{result && label ? '可以试试改' + label : label ? '先改' + label : '下一条只改一处'}，其他部分照旧</strong>
+    <strong>{variable === 'direction' ? (advice.startsWith('按计划换一个例子') ? '按计划换一个例子' : '按计划换方向')
+      : result && label ? '可以试试改' + label : label ? '先改' + label : '下一条只改一处'}，其他部分照旧</strong>
     <div className={s.comparison}>
       <div>
         <FileText size={16} aria-hidden="true" />
@@ -256,7 +283,7 @@ function Suggestion({ publicationId, step, go, result, pub, source, facts, open,
     </div>
     <dl className={s.evidence}>
       <div><dt>怎么做</dt><dd>{advice}{variable === 'cover' && <><br />{coverNote}</>}</dd></div>
-      <div><dt>依据</dt><dd>{result ? evidence(result) : '一次只改一处，方便下次比较。'}</dd></div>
+      <div><dt>依据</dt><dd>{active ? <Evidence item={active} /> : result ? evidence(result) : '一次只改一处，方便下次比较。'}</dd></div>
       <div><dt>看哪个数</dt><dd>观察{metricName(metric)}</dd></div>
     </dl>
   </>;
@@ -271,12 +298,17 @@ function Suggestion({ publicationId, step, go, result, pub, source, facts, open,
           onClick={() => open('topics', destination.id, pub.platform)}>
           {readOnly ? '查看下一条' : '打开下一条'}
         </button>}
-        {!readOnly && <Withdraw businessId={facts.businessId} attempt={prior} setSaving={setSaving} />}
+        {!readOnly && <Withdraw refresh={refresh} businessId={facts.businessId} attempt={prior} setSaving={setSaving} />}
       </div>
     </div>;
   }
   const rejected = prior?.state === 'rejected';
-  const choose = () => { pick(part); go('pick'); setError(undefined); };
+  const choose = () => {
+    chooseKey(item?.variable ? item.key : options?.find(x => x.variable)?.key);
+    pick(part);
+    go('pick');
+    setError(undefined);
+  };
   const back = () => {
     read.current++;
     setLoading(false);
@@ -295,6 +327,7 @@ function Suggestion({ publicationId, step, go, result, pub, source, facts, open,
   const showPreview = async (slot: Slot) => {
     const token = ++read.current;
     select(slot.id);
+    setSeen(result?.digest);
     setPreview(null);
     setError(undefined);
     setLoading(false);
@@ -326,27 +359,40 @@ function Suggestion({ publicationId, step, go, result, pub, source, facts, open,
   const respond = async (slot: Slot | null) => {
     if (pending.current) return;
     pending.current = true;
-    setSaving(true);
+    setSaving('saving');
+    if (!command.current) rememberSlots(slots);
     setStatus('saving');
     setError(undefined);
-    const result = await checkedWrite(() => {
-      command.current ??= decision(facts, pub, slot, crypto.randomUUID(), preview ?? undefined, part, publicationId);
-      return save.mutateAsync(command.current);
-    }, () => utils.growth.summary.invalidate({ businessId: facts.businessId }), slot || command.current?.target ? 'adopt' : false);
+    let conflict = false;
+    const outcome = await checkedWrite(() => {
+      command.current ??= active?.variable && result?.digest && !slot?.workItemId
+        ? adviceDecision(facts, pub, slot, active.key, result.digest)
+        : decision(facts, pub, slot, crypto.randomUUID(), preview ?? undefined, compatible ?? part, publicationId);
+      return save.mutateAsync(command.current).catch(e => {
+        conflict = !!active && e instanceof Error && e.message === 'GROWTH_VERSION_CONFLICT';
+        throw e;
+      });
+    }, result && refresh ? refresh : () => utils.growth.summary.invalidate({ businessId: facts.businessId }),
+      slot || command.current?.target ? 'adopt' : false);
     pending.current = false;
-    setSaving(result.state === 'uncertain');
-    if (result.state === 'refused') {
+    setSaving(outcome.state);
+    if (outcome.state === 'refused') {
+      rememberSlots(undefined);
       command.current = null;
       setPreview(null);
-      setError(result.message);
+      if (active) {
+        go('card');
+        setSelected(undefined);
+      }
+      setError(conflict ? '数据或安排已变化，请重新查看建议再采纳。' : outcome.message);
       setStatus('ready');
-    } else setStatus(result.state);
+    } else setStatus(outcome.state);
   };
-  const changed = preview && (target?.id !== preview.slot.id || target.revision !== preview.slot.revision
+  const changed = preview && (seen !== result?.digest || target?.id !== preview.slot.id || target.revision !== preview.slot.revision
     || target.workItemId !== preview.slot.workItemId || target.plannedOn !== preview.slot.plannedOn);
   if (step === 'pick' && candidates.length) return <div className={s.stack}>
     <p className={s.origin}>来自《{sourceName}》 · 只试一处，方便下次比较</p>
-    {parts(pub.platform).map(key => <label className={s.choice} key={key}>
+    {options ? <AdviceOptions items={options} draft={choice} pick={chooseKey} /> : parts(pub.platform).map(key => <label className={s.choice} key={key}>
       <input type="radio" name="part" checked={draft === key} onChange={() => pick(key)} />
       <span><small>{suggestionsByPart[key][0]}{key === (result?.suggestion ?? 'opening') && ' · 建议'}</small>
         <strong>{suggestionsByPart[key][1]}</strong>
@@ -355,6 +401,7 @@ function Suggestion({ publicationId, step, go, result, pub, source, facts, open,
     </label>)}
     <div className={s.row}>
       <button type="button" className={s.main} onClick={() => {
+        setSelected(choice);
         setPart(draft);
         setReconsider(true);
         go('card');
@@ -365,7 +412,7 @@ function Suggestion({ publicationId, step, go, result, pub, source, facts, open,
   const locked = status !== 'ready';
   const next = target ?? candidates[0];
   return <div className={s.suggestion}>
-    {step === 'preview' && <label>用在哪一条
+    {step === 'preview' && status !== 'confirmed' && <label>用在哪一条
       <select value={target?.id ?? ''} disabled={locked} onChange={e => {
         const row = candidates.find(item => item.id === e.target.value);
         if (row) void showPreview(row);
@@ -375,16 +422,17 @@ function Suggestion({ publicationId, step, go, result, pub, source, facts, open,
       </select>
     </label>}
     {basis}
-    {prior?.state === 'withdrawn' && <p role="status">已撤回，下一条不再关联这条建议。已存稿件保留。</p>}
+    {!locked && prior?.state === 'withdrawn' && <p role="status">已撤回，下一条不再关联这条建议。已存稿件保留。</p>}
     {error && <p role="alert" className={s.warning}>未保存。{error}</p>}
-    {changed && !locked && <p role="alert" className={s.warning}>下一条的安排有变化，请重新预览。</p>}
+    {changed && !locked && <p role="alert" className={s.warning}>{active ? '数据或安排' : '下一条的安排'}有变化，请重新预览。</p>}
     {!next && <p>当前平台没有可用的下一条安排。</p>}
     {status === 'confirmed' ? <p role="status">决定已保存，刷新后查看。</p> : status === 'saving' ? <p role="status">正在核对决定…</p> : status === 'uncertain' ? <>
       <p role="alert">未收到明确回复，还没确认是否保存。</p>
       <div className={s.row}><button type="button" onClick={() => respond(null)}>重试同一决定</button></div>
     </> : step === 'preview' ? <>
       {loading && <p role="status">核对下一条的稿件版本…</p>}
-      {target && preview && !changed && <p>将带到 {displayDate(target.plannedOn)} 的{namedTarget(target)}，同时记为待验证的经验。选题和日期不变。</p>}
+      {target && preview && !changed && <p>将带到 {displayDate(target.plannedOn)} 的{namedTarget(target)}
+        {active?.variable === 'direction' ? '。' : '，同时记为待验证的经验。'}选题和日期不变。</p>}
       <div className={s.row}>
         {target && (error || changed) ? <button type="button" onClick={() => void showPreview(target)}>重新预览</button>
           : <button className={s.main} type="button" disabled={!target || !preview || loading}
@@ -392,25 +440,27 @@ function Suggestion({ publicationId, step, go, result, pub, source, facts, open,
         <button className={s.secondary} type="button" onClick={back}>返回</button>
       </div>
     </> : <div className={s.row}>
-      {next && <>
+      {next && active?.variable !== null && <>
         <button className={s.main} type="button" ref={adopt} onClick={() => {
           go('preview');
           void showPreview(candidates[0]!);
         }}>下一条就试它</button>
-        <button type="button" ref={trigger} onClick={choose}>换一处试</button>
       </>}
-      <button className={s.secondary} type="button" onClick={() => {
+      {next && (!options || options.some(x => x.variable && x.key !== active?.key)) &&
+        <button type="button" ref={trigger} onClick={choose}>换一处试</button>}
+      {active?.variable !== null && <button className={s.secondary} type="button" onClick={() => {
         if (rejected) {
           setReconsider(false);
           requestAnimationFrame(() => trigger.current?.focus());
         }
         else void respond(null);
-      }}>先不试</button>
+      }}>先不试</button>}
     </div>}
   </div>;
 }
 
-function Withdraw({ businessId, attempt, setSaving }: SaveLock & { businessId: string; attempt: GrowthSummary['tries'][number] }) {
+function Withdraw({ businessId, attempt, setSaving, refresh }: SaveLock & {
+  refresh?: () => Promise<unknown>; businessId: string; attempt: GrowthSummary['tries'][number] }) {
   const settle = trpc.growth.settleTry.useMutation({ retry: false });
   const utils = trpc.useUtils();
   const pending = useRef(false);
@@ -420,15 +470,15 @@ function Withdraw({ businessId, attempt, setSaving }: SaveLock & { businessId: s
   const submit = async () => {
     if (pending.current) return;
     pending.current = true;
-    setSaving(true);
+    setSaving('saving');
     setPhase('saving');
     request.current ??= crypto.randomUUID();
     const requestId = request.current;
     const result = await checkedWrite(() => settle.mutateAsync({
       businessId, requestId, tryId: attempt.id, expectedRevision: attempt.revision, result: { kind: 'withdrawn' },
-    }), () => utils.growth.summary.invalidate({ businessId }));
+    }), refresh ?? (() => utils.growth.summary.invalidate({ businessId })));
     pending.current = false;
-    setSaving(result.state === 'uncertain');
+    setSaving(result.state);
     if (result.state === 'refused') setError(result.message);
     setPhase(result.state);
   };
